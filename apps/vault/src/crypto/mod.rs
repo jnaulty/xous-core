@@ -31,7 +31,7 @@ pub use qr::{generate_qr, generate_qr_ascii};
 
 // Re-export Sui types (when feature is enabled)
 #[cfg(feature = "crypto-wallet")]
-pub use sui::{SuiSigner, SuiRpcClient, SuiTransaction, sign_transaction, create_transfer_transaction};
+pub use sui::{SuiEd25519Signer, SuiRpcClient, sign_transaction, parse_address};
 
 /// Supported blockchain networks
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

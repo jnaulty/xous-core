@@ -16,10 +16,10 @@ use bao1x_emu::trng::Trng;
 #[cfg(feature = "bao1x")]
 use bao1x_hal_service::trng::Trng;
 use bit_field::BitField;
-#[cfg(not(any(feature = "hosted-baosec", feature = "board-baosec")))]
+#[cfg(all(not(any(feature = "hosted-baosec", feature = "board-baosec")), feature = "gam"))]
 use gam::*;
 use num_traits::*;
-#[cfg(all(not(feature = "bao1x"), not(feature = "doc-deps"), not(feature = "hosted-baosec")))]
+#[cfg(all(not(feature = "bao1x"), not(feature = "doc-deps"), not(feature = "hosted-baosec"), feature = "trng"))]
 use trng::Trng;
 #[cfg(any(feature = "hosted-baosec", feature = "board-baosec"))]
 use ux_api::widgets::*;

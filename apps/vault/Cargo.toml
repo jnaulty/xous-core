@@ -97,9 +97,9 @@ bcs = { version = "0.1.6", optional = true }
 enum-iterator = "0.6.0"
 
 [features]
-precursor = ["ux-api/precursor"]
-hosted = ["ux-api/hosted"]
-renode = ["ux-api/renode"]
+precursor = ["ux-api/precursor", "modals/precursor", "pddb/precursor"]
+hosted = ["ux-api/hosted", "modals/hosted", "pddb/hosted"]
+renode = ["ux-api/renode", "modals/renode", "pddb/renode"]
 tts = []
 with_ctap1 = ["ctap-crypto/with_ctap1"]
 vendor_hid = []

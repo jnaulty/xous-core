@@ -3,6 +3,7 @@ use core::ops::{Deref, DerefMut};
 /// AES operation definitions
 use zeroize::Zeroize;
 
+#[cfg(any(feature = "gen1", feature = "gen2"))]
 use crate::TOTAL_CHECKSUMS;
 pub use crate::rkyv_enum::*;
 
@@ -121,14 +122,17 @@ pub struct KeyWrapper {
 /// 128 bits is still "strong" for a checksum and allows us to get the region
 /// size down to 1MiB, which is a reasonably sized region for a retry-download
 /// in case a checksum error is found.
+#[cfg(any(feature = "gen1", feature = "gen2"))]
 #[derive(Debug, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 #[repr(C, align(8))]
 pub struct Checksums {
     pub checksums: [[u8; 16]; TOTAL_CHECKSUMS as usize],
 }
+#[cfg(any(feature = "gen1", feature = "gen2"))]
 impl Default for Checksums {
     fn default() -> Self { Checksums { checksums: [[0u8; 16]; TOTAL_CHECKSUMS as usize] } }
 }
+#[cfg(any(feature = "gen1", feature = "gen2"))]
 impl Deref for Checksums {
     type Target = [u8];
 
@@ -139,6 +143,7 @@ impl Deref for Checksums {
         }
     }
 }
+#[cfg(any(feature = "gen1", feature = "gen2"))]
 impl DerefMut for Checksums {
     fn deref_mut(&mut self) -> &mut [u8] {
         unsafe {

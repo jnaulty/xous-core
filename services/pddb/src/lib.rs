@@ -21,6 +21,7 @@ use core::ops::DerefMut;
 use std::cell::RefCell;
 use std::convert::TryInto;
 
+#[cfg(any(feature = "gen1", feature = "gen2"))]
 use keystore_api::Checksums;
 
 #[derive(num_derive::FromPrimitive, num_derive::ToPrimitive, Debug)]
@@ -270,6 +271,7 @@ impl Pddb {
     /// Computes checksums on the entire PDDB database. This operation can take some time and causes a
     /// progress bar to pop up. This should be called only after the PDDB has been unmounted, to ensure
     /// that the disk contents do not change after the checksums have been computed.
+    #[cfg(any(feature = "gen1", feature = "gen2"))]
     pub fn compute_checksums(&self) -> Checksums {
         let alloc = Checksums::default();
         let mut buf = Buffer::into_buf(alloc).expect("Couldn't convert memory structure");

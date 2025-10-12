@@ -125,14 +125,15 @@ impl From<serde_json::Error> for CryptoError {
 
 #[cfg(feature = "crypto-wallet")]
 impl From<bcs::Error> for CryptoError {
-    fn from(e: bcs::Error) -> Self {
+    fn from(_e: bcs::Error) -> Self {
         CryptoError::SerializationError
     }
 }
 
 #[cfg(feature = "crypto-wallet")]
-impl From<sui_sdk_types::UserSignatureError> for CryptoError {
-    fn from(e: sui_sdk_types::UserSignatureError) -> Self {
-        CryptoError::SigningError(format!("Sui signature error: {:?}", e))
+impl From<std::io::Error> for CryptoError {
+    fn from(e: std::io::Error) -> Self {
+        CryptoError::RpcError(format!("IO error: {}", e))
     }
 }
+

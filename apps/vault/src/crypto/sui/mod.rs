@@ -9,6 +9,6 @@ pub mod signer;
 pub mod rpc;
 pub mod transaction;
 
-pub use signer::SuiSigner;
+pub use signer::SuiEd25519Signer;
 pub use rpc::SuiRpcClient;
-pub use transaction::{SuiTransaction, sign_transaction, create_transfer_transaction};
+pub use transaction::{sign_transaction, parse_address};
