@@ -219,6 +219,20 @@ impl VaultUx {
                     0,
                 );
             }
+            #[cfg(feature = "crypto-wallet")]
+            VaultMode::Crypto => {
+                // Crypto mode: only add new is available (no autotype)
+                self.menu_mgr.insert_item(
+                    MenuItem {
+                        name: String::from(t!("vault.menu_addnew", locales::LANG)),
+                        action_conn: Some(self.actions_conn),
+                        action_opcode: ActionOp::MenuAddnew.to_u32().unwrap(),
+                        action_payload: MenuPayload::Scalar([0, 0, 0, 0]),
+                        close_on_select: true,
+                    },
+                    0,
+                );
+            }
         }
     }
 
@@ -458,6 +472,8 @@ impl VaultUx {
                 VaultMode::Fido => write!(title_text, "FIDO").ok(),
                 VaultMode::Totp => write!(title_text, "⏳1234").ok(),
                 VaultMode::Password => write!(title_text, "🔐****").ok(),
+                #[cfg(feature = "crypto-wallet")]
+                VaultMode::Crypto => write!(title_text, "💰CRYPTO").ok(),
             };
             self.gam.post_textview(&mut title_text).expect("couldn't post title");
             if mode_at_entry == VaultMode::Totp {
@@ -541,6 +557,10 @@ impl VaultUx {
                 }
                 match mode_at_entry {
                     VaultMode::Fido | VaultMode::Password => {
+                        write!(box_text, "{}\n{}", item.name(), item.extra).ok();
+                    }
+                    #[cfg(feature = "crypto-wallet")]
+                    VaultMode::Crypto => {
                         write!(box_text, "{}\n{}", item.name(), item.extra).ok();
                     }
                     VaultMode::Totp => {

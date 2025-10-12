@@ -432,6 +432,8 @@ pub struct ItemLists {
     fido: FilteredListView,
     totp: FilteredListView,
     pw: FilteredListView,
+    #[cfg(feature = "crypto-wallet")]
+    crypto: FilteredListView,
 }
 impl ItemLists {
     pub fn new() -> Self {
@@ -439,6 +441,8 @@ impl ItemLists {
             fido: FilteredListView::new(),
             totp: FilteredListView::new(),
             pw: FilteredListView::new(),
+            #[cfg(feature = "crypto-wallet")]
+            crypto: FilteredListView::new(),
         }
     }
 
@@ -449,6 +453,8 @@ impl ItemLists {
             VaultMode::Fido => &mut self.fido,
             VaultMode::Totp => &mut self.totp,
             VaultMode::Password => &mut self.pw,
+            #[cfg(feature = "crypto-wallet")]
+            VaultMode::Crypto => &mut self.crypto,
         }
     }
 
@@ -457,6 +463,8 @@ impl ItemLists {
             VaultMode::Fido => &self.fido,
             VaultMode::Totp => &self.totp,
             VaultMode::Password => &self.pw,
+            #[cfg(feature = "crypto-wallet")]
+            VaultMode::Crypto => &self.crypto,
         }
     }
 
@@ -482,12 +490,16 @@ impl ItemLists {
         self.fido.set_items_per_screen(ips as usize);
         self.totp.set_items_per_screen(ips as usize);
         self.pw.set_items_per_screen(ips as usize);
+        #[cfg(feature = "crypto-wallet")]
+        self.crypto.set_items_per_screen(ips as usize);
     }
 
     pub fn mark_all_dirty(&mut self) {
         self.fido.mark_all_dirty();
         self.totp.mark_all_dirty();
         self.pw.mark_all_dirty();
+        #[cfg(feature = "crypto-wallet")]
+        self.crypto.mark_all_dirty();
     }
 
     pub fn clear_filter(&mut self) {}
@@ -498,6 +510,8 @@ impl ItemLists {
         self.fido.clear();
         self.pw.clear();
         self.totp.clear();
+        #[cfg(feature = "crypto-wallet")]
+        self.crypto.clear();
     }
 
     /// Sets up a filter for the selected list type, returns a default selection index.

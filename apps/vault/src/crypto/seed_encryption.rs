@@ -55,6 +55,25 @@ impl Argon2Params {
             parallelism: 1,
         }
     }
+
+    /// Production-strength parameters (balanced security/performance)
+    /// Uses OWASP recommendations for password hashing
+    pub fn production() -> Self {
+        Argon2Params {
+            memory_cost: 47104,  // 46 MiB (OWASP minimum recommendation)
+            time_cost: 3,        // 3 iterations
+            parallelism: 1,
+        }
+    }
+
+    /// High-security parameters (slower but more secure)
+    pub fn high_security() -> Self {
+        Argon2Params {
+            memory_cost: 65536,  // 64 MiB
+            time_cost: 4,
+            parallelism: 1,
+        }
+    }
 }
 
 /// Seed encryption manager

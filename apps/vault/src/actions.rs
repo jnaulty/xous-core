@@ -20,6 +20,8 @@ use vault::{
     AppInfo, VAULT_ALLOC_HINT, VAULT_PASSWORD_DICT, VAULT_TOTP_DICT, atime_to_str, basis_change,
     ctap::data_formats::PublicKeyCredentialSource, deserialize_app_info, serialize_app_info, utc_now,
 };
+#[cfg(feature = "crypto-wallet")]
+use crate::storage::VAULT_CRYPTOSEED_DICT;
 use xous::{Message, send_message};
 
 use crate::storage::{self, PasswordRecord, StorageContent};
@@ -495,6 +497,163 @@ impl<'a> ActionManager<'a> {
                 let li = make_totp_item_from_record(&storage::hex(totp.hash()), totp);
                 self.item_lists.lock().unwrap().insert_unique(self.mode_cache, li);
             }
+            #[cfg(feature = "crypto-wallet")]
+            VaultMode::Crypto => {
+                use crate::crypto::{Chain, ExtendedKey, KeyDerivationType, SeedEncryption};
+                use crate::crypto::seed_encryption::Argon2Params;
+                use bip39::Mnemonic;
+
+                // Ask user: Generate new or import existing
+                self.modals
+                    .add_list(vec!["Generate new seed", "Import existing seed"])
+                    .expect("couldn't create seed source modal");
+
+                let choice = match self.modals.get_radiobutton("Create or Import Wallet?") {
+                    Ok(response) => response,
+                    Err(_) => {
+                        log::error!("Modal selection error");
+                        return;
+                    }
+                };
+
+                let generate_new = choice == "Generate new seed";
+
+                // Get wallet name
+                let name = match self
+                    .modals
+                    .alert_builder("Wallet Name")
+                    .field(Some("My Wallet".to_string()), Some(password_validator))
+                    .build()
+                {
+                    Ok(text) => text.content()[0].content.clone(),
+                    _ => {
+                        log::error!("Name entry failed");
+                        return;
+                    }
+                };
+
+                // Generate or import mnemonic
+                let mnemonic = if generate_new {
+                    // Generate 12-word mnemonic (128 bits)
+                    let mut entropy = [0u8; 16];
+                    let xns = xous_names::XousNames::new().unwrap();
+                    trng::Trng::new(&xns).unwrap().fill_bytes_via_next(&mut entropy);
+
+                    match Mnemonic::from_entropy(&entropy) {
+                        Ok(m) => m,
+                        Err(e) => {
+                            self.report_err("Failed to generate mnemonic", Some(e));
+                            return;
+                        }
+                    }
+                } else {
+                    // Import existing mnemonic
+                    let phrase = match self
+                        .modals
+                        .alert_builder("Enter recovery phrase (12 or 24 words, space-separated)")
+                        .field(None, Some(password_validator))
+                        .build()
+                    {
+                        Ok(text) => text.content()[0].content.clone(),
+                        Err(_) => {
+                            log::error!("Phrase entry failed");
+                            return;
+                        }
+                    };
+
+                    match phrase.parse::<Mnemonic>() {
+                        Ok(m) => m,
+                        Err(e) => {
+                            self.report_err("Invalid recovery phrase", Some(e));
+                            return;
+                        }
+                    }
+                };
+
+                // Show seed to user for backup (only if generated, not imported)
+                if generate_new {
+                    self.modals
+                        .show_notification(
+                            &format!("WRITE THIS DOWN:\n\n{}\n\nThis is your recovery phrase!\n\nYou will need this to recover your wallet.", mnemonic.to_string()),
+                            None,
+                        )
+                        .ok();
+
+                    // Require user to confirm they wrote it down
+                    if !self.yes_no_approval("Have you written down your recovery phrase?\n\nWithout it, you CANNOT recover your wallet if the device is lost.") {
+                        self.report_err("Wallet creation cancelled - backup not confirmed", None::<std::io::Error>);
+                        return;
+                    }
+                }
+
+                // Get password for encryption
+                let password = match self.prompt_seed_password("Enter password to encrypt seed:") {
+                    Some(pw) => pw,
+                    None => {
+                        self.report_err("Password required to encrypt seed", None::<std::io::Error>);
+                        return;
+                    }
+                };
+
+                // Confirm password
+                let password_confirm = match self.prompt_seed_password("Confirm password:") {
+                    Some(pw) => pw,
+                    None => return,
+                };
+
+                if password != password_confirm {
+                    self.report_err("Passwords do not match", None::<std::io::Error>);
+                    return;
+                }
+
+                // Encrypt the mnemonic with production-strength parameters
+                let encrypted = match SeedEncryption::encrypt_with_params(
+                    mnemonic.to_string().as_bytes(),
+                    &password,
+                    Argon2Params::default(), // Use default production params (19 MiB, 2 iterations)
+                ) {
+                    Ok(enc) => enc,
+                    Err(e) => {
+                        self.report_err("Encryption failed", Some(e));
+                        return;
+                    }
+                };
+
+                // Get master key fingerprint
+                let seed = mnemonic.to_seed("");
+                let master_key = match ExtendedKey::from_seed(&seed, KeyDerivationType::Secp256k1) {
+                    Ok(key) => key,
+                    Err(e) => {
+                        self.report_err("Key derivation failed", Some(e));
+                        return;
+                    }
+                };
+
+                // Create record
+                let mut record = storage::CryptoSeedRecord {
+                    version: 1,
+                    name,
+                    mnemonic_encrypted: encrypted.to_bytes(),
+                    passphrase_hash: [0u8; 32], // Empty passphrase
+                    fingerprint: master_key.parent_fingerprint,
+                    networks: vec!["Bitcoin".to_string(), "Ethereum".to_string()],
+                    default_account: 0,
+                    notes: "".to_string(),
+                    ctime: 0,
+                    atime: 0,
+                };
+
+                match self.storage.borrow_mut().new_record(&mut record, None, true) {
+                    Ok(_) => {
+                        let li = make_crypto_item_from_record(&storage::hex(record.hash()), &record);
+                        self.item_lists.lock().unwrap().insert_unique(self.mode_cache, li);
+                        self.modals.show_notification("Wallet created successfully!", None).ok();
+                    }
+                    Err(error) => {
+                        self.report_err("Failed to save wallet", Some(error));
+                    }
+                }
+            }
         }
     }
 
@@ -508,6 +667,8 @@ impl<'a> ActionManager<'a> {
                 VaultMode::Password => Some(storage::ContentKind::Password),
                 VaultMode::Totp => Some(storage::ContentKind::TOTP),
                 VaultMode::Fido => None,
+                #[cfg(feature = "crypto-wallet")]
+                VaultMode::Crypto => Some(storage::ContentKind::CryptoSeed),
             };
 
             if choice.is_none() {
@@ -628,6 +789,8 @@ impl<'a> ActionManager<'a> {
             VaultMode::Password => Some(storage::ContentKind::Password),
             VaultMode::Totp => Some(storage::ContentKind::TOTP),
             VaultMode::Fido => None,
+            #[cfg(feature = "crypto-wallet")]
+            VaultMode::Crypto => Some(storage::ContentKind::CryptoSeed),
         };
 
         if choice.is_none() {
@@ -1010,6 +1173,111 @@ impl<'a> ActionManager<'a> {
                 }
                 ret
             }
+            #[cfg(feature = "crypto-wallet")]
+            storage::ContentKind::CryptoSeed => {
+                // For crypto seeds, "edit" means viewing addresses, not editing the seed
+                let mut record: storage::CryptoSeedRecord = match storage.get_record(&choice, key_guid) {
+                    Ok(record) => record,
+                    Err(error) => {
+                        self.report_err("Failed to load crypto seed", Some(error));
+                        return;
+                    }
+                };
+
+                // For MVP, just show basic info and first address for each network
+                use crate::crypto::{SeedEncryption, ExtendedKey, Chain, EncryptedSeed};
+                use crate::crypto::addresses::{Network, AddressGenerator};
+                use crate::crypto::bip32::DerivationPath;
+                use bip39::Mnemonic;
+
+                // Get password to decrypt seed
+                let password = match self.prompt_seed_password("Enter password to decrypt seed:") {
+                    Some(pw) => pw,
+                    None => return,
+                };
+
+                // Decrypt the mnemonic
+                let encrypted_seed = match EncryptedSeed::from_bytes(&record.mnemonic_encrypted) {
+                    Ok(enc) => enc,
+                    Err(e) => {
+                        self.report_err("Failed to parse encrypted seed", Some(e));
+                        return;
+                    }
+                };
+
+                let mnemonic_bytes = match SeedEncryption::decrypt(&encrypted_seed, &password) {
+                    Ok(bytes) => bytes,
+                    Err(e) => {
+                        self.report_err("Failed to decrypt seed (wrong password?)", Some(e));
+                        return;
+                    }
+                };
+
+                let mnemonic_str = match String::from_utf8(mnemonic_bytes.as_slice().to_vec()) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        self.report_err("Invalid mnemonic encoding", Some(e));
+                        return;
+                    }
+                };
+
+                let mnemonic = match mnemonic_str.parse::<Mnemonic>() {
+                    Ok(m) => m,
+                    Err(e) => {
+                        self.report_err("Invalid mnemonic", Some(e));
+                        return;
+                    }
+                };
+
+                // Generate addresses for each network
+                let seed = mnemonic.to_seed("");
+                let mut address_info = format!("Wallet: {}\n\n", record.name);
+
+                for network_name in &record.networks {
+                    let (chain, network) = match network_name.as_str() {
+                        "Bitcoin" => (Chain::Bitcoin, Network::Bitcoin),
+                        "Ethereum" => (Chain::Ethereum, Network::Ethereum),
+                        "Solana" => (Chain::Solana, Network::Solana),
+                        "Sui" => (Chain::Sui, Network::Sui),
+                        _ => continue,
+                    };
+
+                    let path_str = chain.standard_path(record.default_account, 0, 0);
+
+                    // Derive the key at this path
+                    let master_key = match ExtendedKey::from_seed(&seed, network.derivation_type()) {
+                        Ok(k) => k,
+                        Err(_) => continue,
+                    };
+
+                    let derived_key = match master_key.derive_path(&path_str) {
+                        Ok(k) => k,
+                        Err(_) => continue,
+                    };
+
+                    // Generate address from derived key
+                    if let Ok(address) = AddressGenerator::generate(&derived_key, network) {
+                        address_info.push_str(&format!(
+                            "{}: {}\nPath: {}\n\n",
+                            network_name,
+                            address,
+                            path_str
+                        ));
+                    }
+                }
+
+                // Show addresses to user
+                self.modals.show_notification(&address_info, None).ok();
+
+                // Update access time
+                record.atime = utc_now().timestamp() as u64;
+                let ret = storage.update(&choice, key_guid, &mut record);
+                if ret.is_ok() {
+                    let li = make_crypto_item_from_record(&storage::hex(record.hash()), &record);
+                    self.item_lists.lock().unwrap().insert_unique(self.mode_cache, li);
+                }
+                ret
+            }
         };
 
         match maybe_edited {
@@ -1033,6 +1301,30 @@ impl<'a> ActionManager<'a> {
             _ => {
                 log::error!("get approval failed");
                 false
+            }
+        }
+    }
+
+    #[cfg(feature = "crypto-wallet")]
+    fn prompt_seed_password(&self, prompt: &str) -> Option<String> {
+        match self
+            .modals
+            .alert_builder(prompt)
+            .field(None, Some(password_validator))
+            .build()
+        {
+            Ok(text) => {
+                let password = text.content()[0].content.clone();
+                if password.is_empty() {
+                    self.report_err("Password cannot be empty", None::<std::io::Error>);
+                    None
+                } else {
+                    Some(password)
+                }
+            }
+            Err(_) => {
+                log::error!("Password entry failed");
+                None
             }
         }
     }
@@ -1393,6 +1685,55 @@ impl<'a> ActionManager<'a> {
                             _ => {
                                 log::error!("Error opening FIDO2 dictionary");
                                 self.report_err("Error opening FIDO2 dictionary", Some(e))
+                            }
+                        }
+                    }
+                }
+            }
+            #[cfg(feature = "crypto-wallet")]
+            VaultMode::Crypto => {
+                self.item_lists.lock().unwrap().clear(self.mode_cache);
+                match self.pddb.borrow().read_dict(VAULT_CRYPTOSEED_DICT, None, Some(256 * 1024)) {
+                    Ok(keys) => {
+                        let mut oom_keys = 0;
+                        for key in keys {
+                            if let Some(data) = key.data {
+                                if let Some(record) = storage::CryptoSeedRecord::try_from(data).ok() {
+                                    let li = make_crypto_item_from_record(&key.name, &record);
+                                    self.item_lists.lock().unwrap().insert_unique(self.mode_cache, li);
+                                } else {
+                                    let err = format!(
+                                        "{}:{}:{}: ({})[moved data]...",
+                                        key.basis, VAULT_CRYPTOSEED_DICT, key.name, key.len
+                                    );
+                                    self.report_err("Couldn't deserialize crypto seed:", Some(err));
+                                }
+                            } else {
+                                oom_keys += 1;
+                            }
+                        }
+                        if oom_keys != 0 {
+                            log::warn!(
+                                "Ran out of cache space handling crypto seeds. {} seeds are not loaded.",
+                                oom_keys
+                            );
+                            self.report_err(
+                                &format!(
+                                    "Ran out of cache space handling crypto seeds. {} seeds not loaded",
+                                    oom_keys
+                                ),
+                                None::<crate::storage::Error>,
+                            );
+                        }
+                    }
+                    Err(e) => {
+                        match e.kind() {
+                            ErrorKind::NotFound => {
+                                // this is fine, it just means no entries have been entered yet
+                            }
+                            _ => {
+                                log::error!("Error opening crypto seeds dictionary");
+                                self.report_err("Error opening crypto seeds dictionary", Some(e))
                             }
                         }
                     }
@@ -1955,4 +2296,15 @@ fn make_pw_item_from_record(guid: &str, pw: PasswordRecord) -> ListItem {
         pw.atime,
         pw.count,
     )
+}
+
+#[cfg(feature = "crypto-wallet")]
+fn make_crypto_item_from_record(guid: &str, record: &storage::CryptoSeedRecord) -> ListItem {
+    let desc = format!("{} (Crypto)", record.name);
+    let extra = format!(
+        "Networks: {}; Created: {}",
+        record.networks.join(", "),
+        atime_to_str(record.ctime)
+    );
+    ListItem::new(desc, extra, true, guid.to_string(), record.atime, 0)
 }

@@ -65,6 +65,18 @@ utralib = { version = "0.1.27", optional = true, default-features = false }
 
 # testing
 random-pick = { version = "1.2.15", optional = true }
+
+# crypto wallet dependencies (BIP39/BIP32 HD wallets)
+bip39 = { version = "2.0", default-features = false, features = ["std"], optional = true }
+k256 = { version = "0.13", default-features = false, features = ["ecdsa", "arithmetic"], optional = true }
+ripemd = { version = "0.1", default-features = false, optional = true }
+bech32 = { version = "0.9", default-features = false, optional = true }
+sha3 = { version = "0.10", default-features = false, optional = true }
+bs58 = { version = "0.5", default-features = false, features = ["alloc"], optional = true }
+blake2 = { version = "0.10", default-features = false, optional = true }
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"], optional = true }
+argon2 = { version = "0.5", default-features = false, features = ["alloc"], optional = true }
+zeroize = { version = "1.7", default-features = false, features = ["derive"], optional = true }
 [dev-dependencies]
 enum-iterator = "0.6.0"
 
@@ -94,4 +106,16 @@ osk-upgrade = [
 xous = [
 ] # marks xous-specific code segments deep inside the CTAP crate. Mostly to help evaluate if a patch is even feasible in the future.
 ed25519 = ["ed25519-compact"]
+crypto-wallet = [
+    "bip39",
+    "k256",
+    "ripemd",
+    "bech32",
+    "sha3",
+    "bs58",
+    "blake2",
+    "chacha20poly1305",
+    "argon2",
+    "zeroize",
+] # BIP39/BIP32 HD wallet support for Bitcoin, Ethereum, Solana, and Sui
 default = ["with_ctap1", "ed25519", "xous"] # testing removed for release tag

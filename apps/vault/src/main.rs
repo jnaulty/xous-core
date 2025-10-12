@@ -2,6 +2,8 @@
 #![cfg_attr(target_os = "none", no_main)]
 
 mod actions;
+#[cfg(feature = "crypto-wallet")]
+mod crypto;
 mod itemcache;
 mod migration_v1;
 mod prereqs;
@@ -95,6 +97,8 @@ pub enum VaultMode {
     Fido,
     Totp,
     Password,
+    #[cfg(feature = "crypto-wallet")]
+    Crypto,
 }
 
 #[derive(Debug, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone)]
@@ -562,6 +566,23 @@ fn main() -> ! {
                         .ok();
                         vaultux.update_mode();
                     }
+                    #[cfg(feature = "crypto-wallet")]
+                    "\u{0014}" => {
+                        *mode.lock().unwrap() = VaultMode::Crypto;
+                        send_message(
+                            actions_conn,
+                            Message::new_blocking_scalar(
+                                ActionOp::UpdateMode.to_usize().unwrap(),
+                                0,
+                                0,
+                                0,
+                                0,
+                            ),
+                        )
+                        .ok();
+                        vaultux.update_mode();
+                    }
+                    #[cfg(not(feature = "crypto-wallet"))]
                     "\u{0014}" => {
                         vaultux.raise_menu();
                     }

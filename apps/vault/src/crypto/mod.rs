@@ -18,7 +18,7 @@ pub use seed_encryption::{SeedEncryption, EncryptedSeed};
 
 /// Supported blockchain networks
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u8)]
+#[repr(u32)]
 pub enum Chain {
     Bitcoin = 0,
     Ethereum = 60,

@@ -69,6 +69,8 @@ pub struct ContentPDDBSettings {
 pub enum ContentKind {
     TOTP,
     Password,
+    #[cfg(feature = "crypto-wallet")]
+    CryptoSeed,
 }
 
 impl ContentKind {
@@ -76,6 +78,8 @@ impl ContentKind {
         match self {
             ContentKind::TOTP => TotpRecord::default().settings(),
             ContentKind::Password => PasswordRecord::default().settings(),
+            #[cfg(feature = "crypto-wallet")]
+            ContentKind::CryptoSeed => CryptoSeedRecord::default().settings(),
         }
     }
 }
@@ -760,6 +764,226 @@ impl From<PasswordRecord> for Vec<u8> {
             pr.count,
         )
         .into_bytes()
+    }
+}
+
+// Crypto wallet seed record (BIP39)
+#[cfg(feature = "crypto-wallet")]
+pub const VAULT_CRYPTOSEED_DICT: &'static str = "vault.cryptoseeds";
+#[cfg(feature = "crypto-wallet")]
+const VAULT_CRYPTOSEED_ALLOC_HINT: usize = 1024;
+#[cfg(feature = "crypto-wallet")]
+const VAULT_CRYPTOSEED_REC_VERSION: u32 = 1;
+
+#[cfg(feature = "crypto-wallet")]
+#[derive(Default)]
+pub struct CryptoSeedRecord {
+    pub version: u32,
+    pub name: String,
+    pub mnemonic_encrypted: Vec<u8>,
+    pub passphrase_hash: [u8; 32],
+    pub fingerprint: [u8; 4],
+    pub networks: Vec<String>,
+    pub default_account: u32,
+    pub notes: String,
+    pub ctime: u64,
+    pub atime: u64,
+}
+
+#[cfg(feature = "crypto-wallet")]
+#[derive(Debug)]
+pub enum CryptoSeedSerializationError {
+    MalformedInput,
+    BadVersion,
+    BadCtime,
+    BadAtime,
+    BadFingerprint,
+    BadPassphraseHash,
+    BadEncryptedMnemonic,
+    BadDefaultAccount,
+}
+
+#[cfg(feature = "crypto-wallet")]
+impl StorageContent for CryptoSeedRecord {
+    fn settings(&self) -> ContentPDDBSettings {
+        ContentPDDBSettings {
+            dict: VAULT_CRYPTOSEED_DICT.to_string(),
+            alloc_hint: Some(VAULT_CRYPTOSEED_ALLOC_HINT),
+        }
+    }
+
+    fn set_ctime(&mut self, value: u64) {
+        self.ctime = value;
+    }
+
+    fn from_vec(&mut self, data: Vec<u8>) -> Result<(), Error> {
+        let desc_str = std::str::from_utf8(&data)
+            .or(Err(CryptoSeedSerializationError::MalformedInput))?;
+
+        let mut record = CryptoSeedRecord::default();
+
+        let lines = desc_str.split('\n');
+        for line in lines {
+            if let Some((tag, data)) = line.split_once(':') {
+                match tag {
+                    "version" => {
+                        record.version = u32::from_str_radix(data, 10)
+                            .or(Err(CryptoSeedSerializationError::BadVersion))?;
+                    }
+                    "name" => record.name.push_str(data),
+                    "mnemonic_encrypted" => {
+                        record.mnemonic_encrypted = hex::decode(data)
+                            .or(Err(CryptoSeedSerializationError::BadEncryptedMnemonic))?;
+                    }
+                    "passphrase_hash" => {
+                        let hash_vec = hex::decode(data)
+                            .or(Err(CryptoSeedSerializationError::BadPassphraseHash))?;
+                        if hash_vec.len() != 32 {
+                            return Err(CryptoSeedSerializationError::BadPassphraseHash)?;
+                        }
+                        record.passphrase_hash.copy_from_slice(&hash_vec);
+                    }
+                    "fingerprint" => {
+                        let fp_vec = hex::decode(data)
+                            .or(Err(CryptoSeedSerializationError::BadFingerprint))?;
+                        if fp_vec.len() != 4 {
+                            return Err(CryptoSeedSerializationError::BadFingerprint)?;
+                        }
+                        record.fingerprint.copy_from_slice(&fp_vec);
+                    }
+                    "networks" => {
+                        if !data.is_empty() {
+                            record.networks = data.split(',').map(|s| s.to_string()).collect();
+                        }
+                    }
+                    "default_account" => {
+                        record.default_account = u32::from_str_radix(data, 10)
+                            .or(Err(CryptoSeedSerializationError::BadDefaultAccount))?;
+                    }
+                    "notes" => record.notes.push_str(data),
+                    "ctime" => {
+                        record.ctime = u64::from_str_radix(data, 10)
+                            .or(Err(CryptoSeedSerializationError::BadCtime))?;
+                    }
+                    "atime" => {
+                        record.atime = u64::from_str_radix(data, 10)
+                            .or(Err(CryptoSeedSerializationError::BadAtime))?;
+                    }
+                    _ => {
+                        log::warn!("unexpected tag {} encountered parsing crypto seed info, ignoring", tag);
+                    }
+                }
+            }
+        }
+
+        *self = record;
+        Ok(())
+    }
+
+    fn to_vec(&self) -> Vec<u8> {
+        format!(
+            "{}:{}\n{}:{}\n{}:{}\n{}:{}\n{}:{}\n{}:{}\n{}:{}\n{}:{}\n{}:{}\n{}:{}\n",
+            "version",
+            self.version,
+            "name",
+            self.name,
+            "mnemonic_encrypted",
+            hex::encode(&self.mnemonic_encrypted),
+            "passphrase_hash",
+            hex::encode(&self.passphrase_hash),
+            "fingerprint",
+            hex::encode(&self.fingerprint),
+            "networks",
+            self.networks.join(","),
+            "default_account",
+            self.default_account,
+            "notes",
+            self.notes,
+            "ctime",
+            self.ctime,
+            "atime",
+            self.atime,
+        )
+        .into_bytes()
+    }
+
+    fn hash(&self) -> Vec<u8> {
+        // Use fingerprint as unique identifier
+        self.fingerprint.to_vec()
+    }
+}
+
+#[cfg(feature = "crypto-wallet")]
+impl From<CryptoSeedSerializationError> for Error {
+    fn from(e: CryptoSeedSerializationError) -> Self {
+        Self::IoError(std::io::Error::new(std::io::ErrorKind::InvalidData, format!("{:?}", e)))
+    }
+}
+
+#[cfg(feature = "crypto-wallet")]
+impl TryFrom<Vec<u8>> for CryptoSeedRecord {
+    type Error = CryptoSeedSerializationError;
+
+    fn try_from(data: Vec<u8>) -> Result<Self, Self::Error> {
+        let desc_str = std::str::from_utf8(&data).or(Err(CryptoSeedSerializationError::MalformedInput))?;
+
+        let mut record = CryptoSeedRecord::default();
+
+        let lines = desc_str.split('\n');
+        for line in lines {
+            if let Some((tag, data)) = line.split_once(':') {
+                match tag {
+                    "version" => {
+                        record.version = u32::from_str_radix(data, 10)
+                            .or(Err(CryptoSeedSerializationError::BadVersion))?;
+                    }
+                    "name" => record.name.push_str(data),
+                    "mnemonic_encrypted" => {
+                        record.mnemonic_encrypted = hex::decode(data)
+                            .or(Err(CryptoSeedSerializationError::BadEncryptedMnemonic))?;
+                    }
+                    "passphrase_hash" => {
+                        let hash_vec = hex::decode(data)
+                            .or(Err(CryptoSeedSerializationError::BadPassphraseHash))?;
+                        if hash_vec.len() != 32 {
+                            return Err(CryptoSeedSerializationError::BadPassphraseHash);
+                        }
+                        record.passphrase_hash.copy_from_slice(&hash_vec);
+                    }
+                    "fingerprint" => {
+                        let fp_vec = hex::decode(data)
+                            .or(Err(CryptoSeedSerializationError::BadFingerprint))?;
+                        if fp_vec.len() != 4 {
+                            return Err(CryptoSeedSerializationError::BadFingerprint);
+                        }
+                        record.fingerprint.copy_from_slice(&fp_vec);
+                    }
+                    "networks" => {
+                        if !data.is_empty() {
+                            record.networks = data.split(',').map(|s| s.to_string()).collect();
+                        }
+                    }
+                    "default_account" => {
+                        record.default_account = u32::from_str_radix(data, 10)
+                            .or(Err(CryptoSeedSerializationError::BadDefaultAccount))?;
+                    }
+                    "notes" => record.notes.push_str(data),
+                    "ctime" => {
+                        record.ctime = u64::from_str_radix(data, 10)
+                            .or(Err(CryptoSeedSerializationError::BadCtime))?;
+                    }
+                    "atime" => {
+                        record.atime = u64::from_str_radix(data, 10)
+                            .or(Err(CryptoSeedSerializationError::BadAtime))?;
+                    }
+                    _ => {
+                        log::warn!("unexpected tag {} encountered parsing crypto seed info, ignoring", tag);
+                    }
+                }
+            }
+        }
+
+        Ok(record)
     }
 }
 
