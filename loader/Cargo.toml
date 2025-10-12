@@ -64,7 +64,7 @@ riscv = { version = "0.14.0", features = ["critical-section-single-hart"] }
 hex = { version = "0.4.3", default-features = false, features = ["alloc"] }
 
 [dependencies.ed25519-dalek]
-version = "=2.1.0"
+version = "^2.1.0"  # Changed from =2.1.0 to be compatible with sui-crypto ^2.1.1
 optional = true
 default-features = false
 features = ["rand_core", "digest"]

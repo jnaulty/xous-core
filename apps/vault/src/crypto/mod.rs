@@ -10,11 +10,28 @@ pub mod seed_encryption;
 #[cfg(test)]
 pub mod test_vectors;
 
+// New modules for signing and blockchain-specific functionality
+pub mod signing;
+pub mod qr;
+
+#[cfg(feature = "crypto-wallet")]
+pub mod sui;
+
 // Re-export main types
 pub use error::{CryptoError, Result};
 pub use bip32::{ExtendedKey, KeyType, KeyDerivationType, DerivationPath};
 pub use addresses::{Network, Address, AddressGenerator};
 pub use seed_encryption::{SeedEncryption, EncryptedSeed};
+
+// Re-export signing trait
+pub use signing::Signer;
+
+// Re-export QR functions
+pub use qr::{generate_qr, generate_qr_ascii};
+
+// Re-export Sui types (when feature is enabled)
+#[cfg(feature = "crypto-wallet")]
+pub use sui::{SuiSigner, SuiRpcClient, SuiTransaction, sign_transaction, create_transfer_transaction};
 
 /// Supported blockchain networks
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

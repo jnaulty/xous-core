@@ -41,6 +41,21 @@ pub enum CryptoError {
     /// Unsupported operation
     Unsupported(String),
 
+    /// QR code generation error
+    Qr(String),
+
+    /// Signing operation failed
+    SigningError(String),
+
+    /// RPC call failed
+    RpcError(String),
+
+    /// Not supported (feature disabled)
+    NotSupported(String),
+
+    /// Sui-specific error
+    SuiError(String),
+
     /// Generic error with message
     Other(String),
 }
@@ -59,6 +74,11 @@ impl fmt::Display for CryptoError {
             CryptoError::Bip39Error(msg) => write!(f, "BIP39 error: {}", msg),
             CryptoError::SerializationError => write!(f, "Serialization error"),
             CryptoError::Unsupported(msg) => write!(f, "Unsupported: {}", msg),
+            CryptoError::Qr(msg) => write!(f, "QR code error: {}", msg),
+            CryptoError::SigningError(msg) => write!(f, "Signing failed: {}", msg),
+            CryptoError::RpcError(msg) => write!(f, "RPC call failed: {}", msg),
+            CryptoError::NotSupported(msg) => write!(f, "Not supported: {}", msg),
+            CryptoError::SuiError(msg) => write!(f, "Sui error: {}", msg),
             CryptoError::Other(msg) => write!(f, "{}", msg),
         }
     }
@@ -86,5 +106,33 @@ impl From<k256::ecdsa::Error> for CryptoError {
 impl From<ed25519_compact::Error> for CryptoError {
     fn from(e: ed25519_compact::Error) -> Self {
         CryptoError::Other(format!("ed25519 error: {:?}", e))
+    }
+}
+
+#[cfg(feature = "crypto-wallet")]
+impl From<ureq::Error> for CryptoError {
+    fn from(e: ureq::Error) -> Self {
+        CryptoError::RpcError(format!("HTTP error: {}", e))
+    }
+}
+
+#[cfg(feature = "crypto-wallet")]
+impl From<serde_json::Error> for CryptoError {
+    fn from(e: serde_json::Error) -> Self {
+        CryptoError::RpcError(format!("JSON error: {}", e))
+    }
+}
+
+#[cfg(feature = "crypto-wallet")]
+impl From<bcs::Error> for CryptoError {
+    fn from(e: bcs::Error) -> Self {
+        CryptoError::SerializationError
+    }
+}
+
+#[cfg(feature = "crypto-wallet")]
+impl From<sui_sdk_types::UserSignatureError> for CryptoError {
+    fn from(e: sui_sdk_types::UserSignatureError) -> Self {
+        CryptoError::SigningError(format!("Sui signature error: {:?}", e))
     }
 }

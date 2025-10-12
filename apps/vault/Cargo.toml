@@ -77,6 +77,22 @@ blake2 = { version = "0.10", default-features = false, optional = true }
 chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"], optional = true }
 argon2 = { version = "0.5", default-features = false, features = ["alloc"], optional = true }
 zeroize = { version = "1.7", default-features = false, features = ["derive"], optional = true }
+
+# Sui SDK support (transaction signing - NO async/tokio)
+sui-sdk-types = { path = "/home/pacific/github.com/mystenlabs/sui-rust-sdk/crates/sui-sdk-types", default-features = false, features = ["serde", "hash"], optional = true }
+sui-crypto = { path = "/home/pacific/github.com/mystenlabs/sui-rust-sdk/crates/sui-crypto", default-features = false, features = ["ed25519"], optional = true }
+sui-transaction-builder = { path = "/home/pacific/github.com/mystenlabs/sui-rust-sdk/crates/sui-transaction-builder", optional = true }
+
+# Synchronous HTTP client (like mtxchat)
+ureq = { version = "2.9.4", features = ["json"], optional = true }
+serde_json = { version = "1.0", optional = true }
+
+# QR code support
+qrcode = { version = "0.14", default-features = false, optional = true }
+base64ct = { version = "1.6", features = ["std"], optional = true }
+
+# BCS serialization (for Sui transactions)
+bcs = { version = "0.1.6", optional = true }
 [dev-dependencies]
 enum-iterator = "0.6.0"
 
@@ -117,5 +133,13 @@ crypto-wallet = [
     "chacha20poly1305",
     "argon2",
     "zeroize",
-] # BIP39/BIP32 HD wallet support for Bitcoin, Ethereum, Solana, and Sui
+    "sui-sdk-types",
+    "sui-crypto",
+    "sui-transaction-builder",
+    "ureq",
+    "serde_json",
+    "qrcode",
+    "base64ct",
+    "bcs",
+] # BIP39/BIP32 HD wallet + Sui signing (sync RPC with ureq, no tokio)
 default = ["with_ctap1", "ed25519", "xous"] # testing removed for release tag

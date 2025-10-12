@@ -119,7 +119,7 @@ default-features = false
 features = ["static_secrets"]
 
 [dependencies.ed25519-dalek]
-version = "=2.1.0"
+version = "^2.1.0"  # Changed from =2.1.0 to be compatible with sui-crypto ^2.1.1
 #path = "../../../ed25519-dalek"
 default-features = false
 features = ["rand_core"]
