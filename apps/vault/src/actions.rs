@@ -2290,32 +2290,30 @@ impl<'a> ActionManager<'a> {
         let address_str = signer.address_string();
         log::info!("***CRYPTO*** Address generated: {}", address_str);
 
-        // Generate QR code
-        log::info!("***CRYPTO*** Generating QR code...");
-        let qr_code = match generate_qr_ascii(&address_str) {
-            Ok(qr) => {
-                log::info!("***CRYPTO*** QR code generated successfully");
-                qr
-            },
-            Err(e) => {
-                log::info!("***CRYPTO*** QR code generation failed: {:?}", e);
-                self.report_err("Failed to generate QR code", Some(e));
-                return;
-            }
-        };
-
-        // Display address with QR code
-        log::info!("***CRYPTO*** Displaying address with QR code...");
+        // Display address information (without QR for now - notification size limit)
+        log::info!("***CRYPTO*** Displaying address...");
         let message = format!(
-            "Sui Address (Account {}):\n\n{}\n\nPath: {}\n\nQR Code:\n{}",
+            "Sui Address (Account {}):\n\n{}\n\nDerivation Path:\n{}\n\nNetwork: Sui Mainnet\n\nYou can scan this address with a QR code reader by exporting it to another app.",
             record.default_account,
             address_str,
-            sui_path,
-            qr_code
+            sui_path
         );
 
         log::info!("***CRYPTO*** Showing notification with address");
-        self.modals.show_notification(&message, None).ok();
+        log::info!("***CRYPTO*** Message length: {} chars", message.len());
+        match self.modals.show_notification(&message, None) {
+            Ok(_) => log::info!("***CRYPTO*** Notification displayed successfully"),
+            Err(e) => {
+                log::info!("***CRYPTO*** Notification failed: {:?}", e);
+                // Try a shorter version if it fails
+                let short_message = format!(
+                    "Sui Address:\n\n{}\n\nPath: {}",
+                    address_str,
+                    sui_path
+                );
+                self.modals.show_notification(&short_message, None).ok();
+            },
+        }
         log::info!("***CRYPTO*** View Address completed!");
     }
 
