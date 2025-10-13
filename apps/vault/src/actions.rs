@@ -47,7 +47,7 @@ pub enum ActionOp {
     MenuUnlockBasis,
     MenuManageBasis,
     #[cfg(feature = "crypto-wallet")]
-    MenuViewAddress,
+    MenuViewAddressStage2,
     #[cfg(feature = "crypto-wallet")]
     MenuSignMessage,
     #[cfg(feature = "crypto-wallet")]
@@ -2137,11 +2137,186 @@ impl<'a> ActionManager<'a> {
     }
 
     #[cfg(feature = "crypto-wallet")]
-    pub(crate) fn menu_view_address(&mut self) {
-        self.modals.show_notification(
-            "View Addresses feature coming soon!\n\nThis will display your Sui addresses with QR codes.",
-            None
-        ).ok();
+    pub(crate) fn menu_view_address_stage2(&mut self, entry: SelectedEntry) {
+        use crate::crypto::{
+            SeedEncryption, EncryptedSeed, ExtendedKey, KeyDerivationType,
+            Chain, SuiEd25519Signer, generate_qr_ascii,
+        };
+        use bip39::Mnemonic;
+
+        log::info!("***CRYPTO*** View Address Stage 2 - processing entry: {}", entry.description);
+
+        // Verify this is a crypto entry
+        if entry.mode != VaultMode::Crypto {
+            log::info!("***CRYPTO*** Invalid entry mode: {:?}", entry.mode);
+            self.report_err("Invalid entry type", None::<std::io::Error>);
+            return;
+        }
+
+        log::info!("***CRYPTO*** Loading seed record...");
+
+        // Get the crypto seed record
+        let guid = entry.key_guid.as_str();
+        let storage = self.storage.borrow_mut();
+        let record: storage::CryptoSeedRecord = match storage.get_record(&storage::ContentKind::CryptoSeed, guid) {
+            Ok(record) => {
+                log::info!("***CRYPTO*** Record loaded successfully");
+                record
+            },
+            Err(error) => {
+                log::info!("***CRYPTO*** Failed to load record: {:?}", error);
+                self.report_err("Failed to load wallet", Some(error));
+                return;
+            }
+        };
+        drop(storage);
+
+        log::info!("***CRYPTO*** Prompting for password...");
+
+        // Prompt for password to decrypt the seed
+        let password_prompt = self.modals
+            .alert_builder(&format!("Enter password to decrypt wallet:\n{}", entry.description))
+            .field(None, Some(password_validator))
+            .build()
+            .expect("modals error");
+
+        log::info!("***CRYPTO*** Password prompt completed");
+
+        let content = password_prompt.content();
+        if content.len() == 0 || content[0].content.is_empty() {
+            log::info!("***CRYPTO*** User cancelled (empty password)");
+            return; // User cancelled
+        }
+        let password = content[0].content.as_str();
+        log::info!("***CRYPTO*** Password received, length: {}", password.len());
+
+        // Decrypt the mnemonic
+        log::info!("***CRYPTO*** Parsing encrypted seed...");
+        let encrypted_seed = match EncryptedSeed::from_bytes(&record.mnemonic_encrypted) {
+            Ok(seed) => {
+                log::info!("***CRYPTO*** Encrypted seed parsed successfully");
+                seed
+            },
+            Err(e) => {
+                log::info!("***CRYPTO*** Failed to parse encrypted seed: {:?}", e);
+                self.report_err("Invalid encrypted seed format", Some(e));
+                return;
+            }
+        };
+
+        log::info!("***CRYPTO*** Decrypting seed...");
+        let decrypted_bytes = match SeedEncryption::decrypt(&encrypted_seed, password) {
+            Ok(bytes) => {
+                log::info!("***CRYPTO*** Seed decrypted successfully, length: {}", bytes.len());
+                bytes
+            },
+            Err(e) => {
+                log::info!("***CRYPTO*** Failed to decrypt seed: {:?}", e);
+                self.report_err("Failed to decrypt seed (wrong password?)", Some(e));
+                return;
+            }
+        };
+
+        log::info!("***CRYPTO*** Converting to UTF-8 string...");
+        let mnemonic_str = match String::from_utf8(decrypted_bytes.as_slice().to_vec()) {
+            Ok(s) => {
+                log::info!("***CRYPTO*** UTF-8 conversion successful");
+                s
+            },
+            Err(e) => {
+                log::info!("***CRYPTO*** UTF-8 conversion failed: {:?}", e);
+                self.report_err("Invalid mnemonic format", Some(e));
+                return;
+            }
+        };
+
+        log::info!("***CRYPTO*** Parsing mnemonic...");
+        let mnemonic = match Mnemonic::parse(&mnemonic_str) {
+            Ok(m) => {
+                log::info!("***CRYPTO*** Mnemonic parsed successfully");
+                m
+            },
+            Err(e) => {
+                log::info!("***CRYPTO*** Mnemonic parsing failed: {:?}", e);
+                self.report_err("Invalid mnemonic", Some(e));
+                return;
+            }
+        };
+
+        // Derive Sui key (m/44'/784'/0'/0'/0')
+        log::info!("***CRYPTO*** Deriving master key from seed...");
+        let seed = mnemonic.to_seed("");
+        let master_key = match ExtendedKey::from_seed(&seed, KeyDerivationType::Ed25519) {
+            Ok(key) => {
+                log::info!("***CRYPTO*** Master key derived successfully");
+                key
+            },
+            Err(e) => {
+                log::info!("***CRYPTO*** Master key derivation failed: {:?}", e);
+                self.report_err("Key derivation failed", Some(e));
+                return;
+            }
+        };
+
+        let sui_path = Chain::Sui.standard_path(record.default_account, 0, 0);
+        log::info!("***CRYPTO*** Deriving Sui key at path: {}", sui_path);
+
+        let sui_key = match master_key.derive_path(&sui_path) {
+            Ok(key) => {
+                log::info!("***CRYPTO*** Sui key derived successfully");
+                key
+            },
+            Err(e) => {
+                log::info!("***CRYPTO*** Sui key derivation failed: {:?}", e);
+                self.report_err("Failed to derive Sui key", Some(e));
+                return;
+            }
+        };
+
+        // Create Sui signer and get address
+        log::info!("***CRYPTO*** Creating Sui signer...");
+        let signer = match SuiEd25519Signer::new(&sui_key) {
+            Ok(s) => {
+                log::info!("***CRYPTO*** Sui signer created successfully");
+                s
+            },
+            Err(e) => {
+                log::info!("***CRYPTO*** Sui signer creation failed: {:?}", e);
+                self.report_err("Failed to create Sui signer", Some(e));
+                return;
+            }
+        };
+
+        let address_str = signer.address_string();
+        log::info!("***CRYPTO*** Address generated: {}", address_str);
+
+        // Generate QR code
+        log::info!("***CRYPTO*** Generating QR code...");
+        let qr_code = match generate_qr_ascii(&address_str) {
+            Ok(qr) => {
+                log::info!("***CRYPTO*** QR code generated successfully");
+                qr
+            },
+            Err(e) => {
+                log::info!("***CRYPTO*** QR code generation failed: {:?}", e);
+                self.report_err("Failed to generate QR code", Some(e));
+                return;
+            }
+        };
+
+        // Display address with QR code
+        log::info!("***CRYPTO*** Displaying address with QR code...");
+        let message = format!(
+            "Sui Address (Account {}):\n\n{}\n\nPath: {}\n\nQR Code:\n{}",
+            record.default_account,
+            address_str,
+            sui_path,
+            qr_code
+        );
+
+        log::info!("***CRYPTO*** Showing notification with address");
+        self.modals.show_notification(&message, None).ok();
+        log::info!("***CRYPTO*** View Address completed!");
     }
 
     #[cfg(feature = "crypto-wallet")]

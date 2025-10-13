@@ -40,6 +40,14 @@ pub enum VaultOp {
     MenuAutotypeRate,
     MenuLeftyMode,
 
+    /// Crypto wallet menu operations
+    #[cfg(feature = "crypto-wallet")]
+    MenuViewAddressStage1,
+    #[cfg(feature = "crypto-wallet")]
+    MenuSignMessageStage1,
+    #[cfg(feature = "crypto-wallet")]
+    MenuConfigureRpc,
+
     /// PDDB basis change
     BasisChange,
 
