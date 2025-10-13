@@ -199,9 +199,12 @@ fn main() -> ! {
                         manager.deactivate();
                     }
                     #[cfg(feature = "crypto-wallet")]
-                    Some(ActionOp::MenuSignMessage) => {
+                    Some(ActionOp::MenuSignMessageStage2) => {
+                        let buffer =
+                            unsafe { Buffer::from_memory_message(msg.body.memory_message().unwrap()) };
+                        let entry = buffer.to_original::<SelectedEntry, _>().unwrap();
                         manager.activate();
-                        manager.menu_sign_message();
+                        manager.menu_sign_message_stage2(entry);
                         manager.deactivate();
                     }
                     #[cfg(feature = "crypto-wallet")]
@@ -824,6 +827,25 @@ fn main() -> ! {
                     log::info!("***CRYPTO*** Entry selected: {} (mode: {:?})", entry.description, entry.mode);
                     let buf = Buffer::into_buf(entry).expect("IPC error");
                     buf.send(actions_conn, ActionOp::MenuViewAddressStage2.to_u32().unwrap())
+                        .expect("messaging error");
+                    log::info!("***CRYPTO*** Sent to Stage 2 handler");
+                } else {
+                    log::info!("***CRYPTO*** No entry selected!");
+                    // this will block redraws
+                    allow_totp_rendering.store(false, Ordering::SeqCst);
+                    modals.show_notification(t!("vault.error.nothing_selected", locales::LANG), None).ok();
+                    allow_totp_rendering.store(true, Ordering::SeqCst);
+                }
+            }
+            #[cfg(feature = "crypto-wallet")]
+            Some(VaultOp::MenuSignMessageStage1) => {
+                // stage 1 happens here because the filtered list and selection entry are in the responsive UX
+                // section.
+                log::info!("***CRYPTO*** Sign Message Stage 1 - selecting entry");
+                if let Some(entry) = vaultux.selected_entry() {
+                    log::info!("***CRYPTO*** Entry selected: {} (mode: {:?})", entry.description, entry.mode);
+                    let buf = Buffer::into_buf(entry).expect("IPC error");
+                    buf.send(actions_conn, ActionOp::MenuSignMessageStage2.to_u32().unwrap())
                         .expect("messaging error");
                     log::info!("***CRYPTO*** Sent to Stage 2 handler");
                 } else {

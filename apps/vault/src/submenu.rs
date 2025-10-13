@@ -83,8 +83,8 @@ pub fn create_submenu(vault_conn: xous::CID, actions_conn: xous::CID, menu_mgr: 
     #[cfg(feature = "crypto-wallet")]
     menu_items.push(MenuItem {
         name: String::from("Sign Message"),
-        action_conn: Some(actions_conn),
-        action_opcode: ActionOp::MenuSignMessage.to_u32().unwrap(),
+        action_conn: Some(vault_conn),
+        action_opcode: VaultOp::MenuSignMessageStage1.to_u32().unwrap(),
         action_payload: MenuPayload::Scalar([0, 0, 0, 0]),
         close_on_select: true,
     });
