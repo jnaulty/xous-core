@@ -46,6 +46,12 @@ pub enum ActionOp {
     MenuClose,
     MenuUnlockBasis,
     MenuManageBasis,
+    #[cfg(feature = "crypto-wallet")]
+    MenuViewAddress,
+    #[cfg(feature = "crypto-wallet")]
+    MenuSignMessage,
+    #[cfg(feature = "crypto-wallet")]
+    MenuConfigureRpc,
     /// Internal ops
     UpdateMode,
     UpdateOneItem,
@@ -2128,6 +2134,39 @@ impl<'a> ActionManager<'a> {
         } else {
             self.modals.show_notification(&format!("{}", note), None).ok();
         }
+    }
+
+    #[cfg(feature = "crypto-wallet")]
+    pub(crate) fn menu_view_address(&mut self) {
+        self.modals.show_notification(
+            "View Addresses feature coming soon!\n\nThis will display your Sui addresses with QR codes.",
+            None
+        ).ok();
+    }
+
+    #[cfg(feature = "crypto-wallet")]
+    pub(crate) fn menu_sign_message(&mut self) {
+        self.modals.show_notification(
+            "Sign Message feature coming soon!\n\nThis will allow you to sign messages with your Sui wallet.",
+            None
+        ).ok();
+    }
+
+    #[cfg(feature = "crypto-wallet")]
+    pub(crate) fn menu_configure_rpc(&mut self) {
+        // For now, just show a placeholder message
+        // In a full implementation, this would allow configuring:
+        // - RPC endpoint URL
+        // - Network selection (mainnet/testnet/devnet)
+        // - Gas budget settings
+
+        let current_endpoint = "https://fullnode.mainnet.sui.io:443";
+        let message = format!(
+            "RPC Configuration\n\nCurrent endpoint:\n{}\n\n(Configuration UI coming soon)",
+            current_endpoint
+        );
+
+        self.modals.show_notification(&message, None).ok();
     }
 }
 

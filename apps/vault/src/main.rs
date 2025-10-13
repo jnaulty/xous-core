@@ -189,6 +189,24 @@ fn main() -> ! {
                         manager.retrieve_db();
                         manager.deactivate();
                     }
+                    #[cfg(feature = "crypto-wallet")]
+                    Some(ActionOp::MenuViewAddress) => {
+                        manager.activate();
+                        manager.menu_view_address();
+                        manager.deactivate();
+                    }
+                    #[cfg(feature = "crypto-wallet")]
+                    Some(ActionOp::MenuSignMessage) => {
+                        manager.activate();
+                        manager.menu_sign_message();
+                        manager.deactivate();
+                    }
+                    #[cfg(feature = "crypto-wallet")]
+                    Some(ActionOp::MenuConfigureRpc) => {
+                        manager.activate();
+                        manager.menu_configure_rpc();
+                        manager.deactivate();
+                    }
                     Some(ActionOp::MenuClose) => {
                         // dummy activate/de-activate cycle because we have to trigger a redraw of the
                         // underlying UX
