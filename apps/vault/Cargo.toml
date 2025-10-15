@@ -85,6 +85,7 @@ sui-transaction-builder = { path = "/home/pacific/github.com/mystenlabs/sui-rust
 
 # Synchronous HTTP client (like mtxchat)
 ureq = { version = "2.9.4", features = ["json"], optional = true }
+serde = { version = "1.0", features = ["derive"], optional = true }
 serde_json = { version = "1.0", optional = true }
 
 # QR code support
@@ -137,6 +138,7 @@ crypto-wallet = [
     "sui-crypto",
     "sui-transaction-builder",
     "ureq",
+    "serde",
     "serde_json",
     "qrcode",
     "base64ct",

@@ -775,6 +775,12 @@ const VAULT_CRYPTOSEED_ALLOC_HINT: usize = 1024;
 #[cfg(feature = "crypto-wallet")]
 const VAULT_CRYPTOSEED_REC_VERSION: u32 = 1;
 
+// Crypto wallet preferences
+#[cfg(feature = "crypto-wallet")]
+pub const VAULT_CRYPTO_PREFS_DICT: &'static str = "vault.prefs";
+#[cfg(feature = "crypto-wallet")]
+pub const VAULT_CRYPTO_NETWORK_KEY: &'static str = "sui_network";
+
 #[cfg(feature = "crypto-wallet")]
 #[derive(Default)]
 pub struct CryptoSeedRecord {

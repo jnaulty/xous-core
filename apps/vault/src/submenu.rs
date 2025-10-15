@@ -90,6 +90,22 @@ pub fn create_submenu(vault_conn: xous::CID, actions_conn: xous::CID, menu_mgr: 
     });
     #[cfg(feature = "crypto-wallet")]
     menu_items.push(MenuItem {
+        name: String::from("View Gas Objects"),
+        action_conn: Some(vault_conn),
+        action_opcode: VaultOp::MenuViewGasObjectsStage1.to_u32().unwrap(),
+        action_payload: MenuPayload::Scalar([0, 0, 0, 0]),
+        close_on_select: true,
+    });
+    #[cfg(feature = "crypto-wallet")]
+    menu_items.push(MenuItem {
+        name: String::from("Transfer SUI"),
+        action_conn: Some(vault_conn),
+        action_opcode: VaultOp::MenuTransferSuiStage1.to_u32().unwrap(),
+        action_payload: MenuPayload::Scalar([0, 0, 0, 0]),
+        close_on_select: true,
+    });
+    #[cfg(feature = "crypto-wallet")]
+    menu_items.push(MenuItem {
         name: String::from("Configure RPC"),
         action_conn: Some(actions_conn),
         action_opcode: ActionOp::MenuConfigureRpc.to_u32().unwrap(),

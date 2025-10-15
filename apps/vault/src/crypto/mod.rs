@@ -33,9 +33,9 @@ pub use qr::{generate_qr, generate_qr_ascii};
 #[cfg(feature = "crypto-wallet")]
 pub use sui::signer::SuiEd25519Signer;
 #[cfg(feature = "crypto-wallet")]
-pub use sui::rpc::SuiRpcClient;
+pub use sui::rpc::{SuiRpcClient, SuiNetwork};
 #[cfg(feature = "crypto-wallet")]
-pub use sui::transaction::sign_transaction;
+pub use sui::transaction::{sign_transaction, build_transfer_transaction};
 
 /// Supported blockchain networks
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
