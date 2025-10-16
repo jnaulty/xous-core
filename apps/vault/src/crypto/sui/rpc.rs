@@ -61,8 +61,10 @@ impl Default for SuiNetwork {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CoinObject {
     /// Coin type (e.g., "0x2::sui::SUI")
+    #[serde(rename = "coinType")]
     pub coin_type: String,
     /// Object ID
+    #[serde(rename = "coinObjectId")]
     pub coin_object_id: String,
     /// Object version
     pub version: String,
@@ -102,7 +104,9 @@ impl CoinObject {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GetCoinsResponse {
     pub data: Vec<CoinObject>,
+    #[serde(rename = "nextCursor")]
     pub next_cursor: Option<String>,
+    #[serde(rename = "hasNextPage")]
     pub has_next_page: bool,
 }
 
