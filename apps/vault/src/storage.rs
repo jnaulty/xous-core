@@ -914,8 +914,16 @@ impl StorageContent for CryptoSeedRecord {
     }
 
     fn hash(&self) -> Vec<u8> {
-        // Use fingerprint as unique identifier
-        self.fingerprint.to_vec()
+        // Identity must be unique per wallet. The old code used `fingerprint`,
+        // which was always [0,0,0,0] (the master key's parent fingerprint) — so
+        // every crypto seed collided onto the same PDDB key and overwrote the
+        // previous wallet. Hash over the name plus the encrypted mnemonic instead:
+        // the per-encryption random salt/nonce make the ciphertext unique, so
+        // distinct wallets get distinct identities (matching PasswordRecord).
+        let mut h = ctap_crypto::sha256::Sha256::new();
+        h.update(self.name.as_bytes());
+        h.update(&self.mnemonic_encrypted);
+        h.finalize().to_vec()
     }
 }
 

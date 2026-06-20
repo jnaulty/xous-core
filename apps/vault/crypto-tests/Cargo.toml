@@ -7,32 +7,50 @@ publish = false
 # Keep this crate out of the xous-core workspace
 [workspace]
 
-# This is a standalone test crate for the vault crypto modules.
-# It runs on the host (not Xous) to enable CI/local testing.
+# Standalone host harness for the vault crypto modules.
+#
+# IMPORTANT: this crate does NOT copy the crypto source. `src/lib.rs` pulls in the
+# REAL modules from `../src/crypto/` via `#[path]`, so these tests exercise exactly
+# the code that ships in the vault app. Keep the dependency versions below in sync
+# with the `crypto-wallet` feature deps in `../Cargo.toml`.
+
+[features]
+default = ["crypto-wallet"]
+# Mirrors vault's `crypto-wallet` feature gate so the Sui + QR modules compile.
+crypto-wallet = []
 
 [dependencies]
-# Core crypto dependencies (same as vault's crypto-wallet feature)
+# Versions intentionally match ../Cargo.toml (vault) so the real source compiles
+# identically here.
 bip39 = { version = "2.0", default-features = false, features = ["std"] }
 k256 = { version = "0.13", default-features = false, features = ["ecdsa", "arithmetic"] }
 ripemd = { version = "0.1", default-features = false }
 bech32 = { version = "0.9", default-features = false }
 sha3 = { version = "0.10", default-features = false }
-sha2 = { version = "0.10" }
+sha2 = { version = "0.10.8" }
 bs58 = { version = "0.5", default-features = false, features = ["alloc"] }
 blake2 = { version = "0.10", default-features = false }
 chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
 argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
 zeroize = { version = "1.7", default-features = false, features = ["derive"] }
-hmac = "0.12"
-digest = "0.10"
+hmac = "0.12.1"
+digest = "0.9.0"
+rand_core = { version = "0.6.3", features = ["getrandom"] }
+ed25519-dalek = { version = "2", default-features = false }
 
-# Serialization
+# Sui SDK (path deps, matching vault)
+sui-sdk-types = { path = "/home/pacific/github.com/mystenlabs/sui-rust-sdk/crates/sui-sdk-types", default-features = false, features = ["serde", "hash"] }
+sui-crypto = { path = "/home/pacific/github.com/mystenlabs/sui-rust-sdk/crates/sui-crypto", default-features = false, features = ["ed25519"] }
+sui-transaction-builder = { path = "/home/pacific/github.com/mystenlabs/sui-rust-sdk/crates/sui-transaction-builder" }
+
+# RPC / serialization / encoding
+ureq = { version = "2.9.4", features = ["json"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-
-# Encoding utilities
-hex = { version = "0.4", default-features = false, features = ["alloc"] }
+qrcode = { version = "0.14", default-features = false }
+hex = { version = "0.4.3", default-features = false, features = ["alloc"] }
 base64ct = { version = "1.6", features = ["std"] }
+bcs = "0.1.6"
 
 # Random (for tests)
 rand = "0.8"

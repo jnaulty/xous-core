@@ -78,6 +78,9 @@ chacha20poly1305 = { version = "0.10", default-features = false, features = ["al
 argon2 = { version = "0.5", default-features = false, features = ["alloc"], optional = true }
 zeroize = { version = "1.7", default-features = false, features = ["derive"], optional = true }
 
+# Ed25519 public-key derivation for SLIP-0010 (Solana/Sui address generation)
+ed25519-dalek = { version = "2", default-features = false, optional = true }
+
 # Sui SDK support (transaction signing - NO async/tokio)
 sui-sdk-types = { path = "/home/pacific/github.com/mystenlabs/sui-rust-sdk/crates/sui-sdk-types", default-features = false, features = ["serde", "hash"], optional = true }
 sui-crypto = { path = "/home/pacific/github.com/mystenlabs/sui-rust-sdk/crates/sui-crypto", default-features = false, features = ["ed25519"], optional = true }
@@ -134,6 +137,7 @@ crypto-wallet = [
     "chacha20poly1305",
     "argon2",
     "zeroize",
+    "ed25519-dalek",
     "sui-sdk-types",
     "sui-crypto",
     "sui-transaction-builder",

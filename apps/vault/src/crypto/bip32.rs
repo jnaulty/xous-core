@@ -11,6 +11,18 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 
 type HmacSha512 = Hmac<Sha512>;
 
+/// Derive the 32-byte Ed25519 public key from a SLIP-0010 private key.
+///
+/// In SLIP-0010 the 32 bytes stored as the Ed25519 "private key" are the Ed25519
+/// secret-key seed; the public key is the standard Ed25519 expansion of that seed
+/// (SHA-512 + clamp + scalar·basepoint). Returning the private key as the public
+/// key (the previous behaviour) leaked the secret and produced wrong addresses.
+#[cfg(feature = "crypto-wallet")]
+fn ed25519_public_key(private_key: &[u8; 32]) -> [u8; 32] {
+    use ed25519_dalek::SigningKey;
+    SigningKey::from_bytes(private_key).verifying_key().to_bytes()
+}
+
 /// Type of cryptographic key
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyDerivationType {
@@ -151,59 +163,78 @@ impl ExtendedKey {
         let private_key = self.key.private_key()
             .ok_or(CryptoError::InvalidKey)?;
 
-        let mut mac = HmacSha512::new_from_slice(&self.chain_code)
-            .map_err(|_| CryptoError::InvalidKey)?;
-
-        if is_hardened {
-            // Hardened: HMAC-SHA512(chain_code, 0x00 || private_key || index)
-            mac.update(&[0x00]);
-            mac.update(private_key);
-        } else {
-            // Normal: HMAC-SHA512(chain_code, public_key || index)
-            let secret = SecretKey::from_bytes(&(*private_key).into())?;
-            let public = secret.public_key();
-            let encoded = public.to_encoded_point(true); // Compressed
-            mac.update(encoded.as_bytes());
-        }
-        mac.update(&index.to_be_bytes());
-
-        let result = mac.finalize().into_bytes();
-        let mut tweak = [0u8; 32];
-        tweak.copy_from_slice(&result[..32]);
-
-        let mut new_chain_code = [0u8; 32];
-        new_chain_code.copy_from_slice(&result[32..]);
-
-        // Add tweak to parent private key using scalar arithmetic
+        // Index-independent parent material.
         let parent_secret = SecretKey::from_bytes(&(*private_key).into())?;
         let parent_scalar = parent_secret.to_nonzero_scalar();
-
-        // Convert tweak bytes to Scalar using SecretKey (which handles the conversion)
-        let tweak_secret = SecretKey::from_bytes(&tweak.into())?;
-        let tweak_scalar = tweak_secret.to_nonzero_scalar();
-
-        let child_scalar = parent_scalar.as_ref() + tweak_scalar.as_ref();
-        let child_nonzero = Option::<NonZeroScalar<k256::Secp256k1>>::from(NonZeroScalar::new(child_scalar))
-            .ok_or(CryptoError::InvalidKey)?;
-        let child_secret = SecretKey::from(child_nonzero);
-
-        let mut child_key = [0u8; 32];
-        child_key.copy_from_slice(child_secret.to_bytes().as_slice());
-
-        // Calculate fingerprint
         let parent_public = parent_secret.public_key();
-        let encoded = parent_public.to_encoded_point(true);
         let mut parent_fingerprint = [0u8; 4];
-        parent_fingerprint.copy_from_slice(&hash160(encoded.as_bytes())[..4]);
+        parent_fingerprint
+            .copy_from_slice(&hash160(parent_public.to_encoded_point(true).as_bytes())[..4]);
 
-        Ok(ExtendedKey {
-            depth: self.depth + 1,
-            parent_fingerprint,
-            child_number: index,
-            chain_code: new_chain_code,
-            key: KeyType::Private(child_key),
-            derivation_type: self.derivation_type,
-        })
+        // BIP32: if parse256(IL) >= n or the child key is zero, the key is invalid
+        // and we must proceed with the next index value. This is astronomically
+        // rare (~2^-127), so the first iteration matches the normal happy path.
+        let mut cur_index = index;
+        for _ in 0..4 {
+            let mut mac = HmacSha512::new_from_slice(&self.chain_code)
+                .map_err(|_| CryptoError::InvalidKey)?;
+
+            if is_hardened {
+                // Hardened: HMAC-SHA512(chain_code, 0x00 || private_key || index)
+                mac.update(&[0x00]);
+                mac.update(private_key);
+            } else {
+                // Normal: HMAC-SHA512(chain_code, public_key || index)
+                let encoded = parent_public.to_encoded_point(true); // Compressed
+                mac.update(encoded.as_bytes());
+            }
+            mac.update(&cur_index.to_be_bytes());
+
+            let result = mac.finalize().into_bytes();
+            let mut tweak = [0u8; 32];
+            tweak.copy_from_slice(&result[..32]);
+
+            let mut new_chain_code = [0u8; 32];
+            new_chain_code.copy_from_slice(&result[32..]);
+
+            // parse256(IL) >= n -> invalid, retry with next index.
+            let tweak_secret = match SecretKey::from_bytes(&tweak.into()) {
+                Ok(s) => s,
+                Err(_) => {
+                    cur_index = cur_index.checked_add(1).ok_or(CryptoError::InvalidKey)?;
+                    continue;
+                }
+            };
+            let tweak_scalar = tweak_secret.to_nonzero_scalar();
+
+            let child_scalar = parent_scalar.as_ref() + tweak_scalar.as_ref();
+            // child key == 0 -> invalid, retry with next index.
+            let child_nonzero =
+                match Option::<NonZeroScalar<k256::Secp256k1>>::from(NonZeroScalar::new(child_scalar)) {
+                    Some(s) => s,
+                    None => {
+                        cur_index = cur_index.checked_add(1).ok_or(CryptoError::InvalidKey)?;
+                        continue;
+                    }
+                };
+            let child_secret = SecretKey::from(child_nonzero);
+
+            let mut child_key = [0u8; 32];
+            child_key.copy_from_slice(child_secret.to_bytes().as_slice());
+
+            return Ok(ExtendedKey {
+                depth: self.depth + 1,
+                parent_fingerprint,
+                child_number: cur_index,
+                chain_code: new_chain_code,
+                key: KeyType::Private(child_key),
+                derivation_type: self.derivation_type,
+            });
+        }
+
+        Err(CryptoError::DerivationFailed(
+            "could not derive a valid secp256k1 child key".into(),
+        ))
     }
 
     fn derive_child_ed25519(&self, index: u32) -> Result<Self> {
@@ -232,9 +263,15 @@ impl ExtendedKey {
         let mut new_chain_code = [0u8; 32];
         new_chain_code.copy_from_slice(&result[32..]);
 
-        // For Ed25519, fingerprint is first 4 bytes of public key
+        // Fingerprint = first 4 bytes of hash160(parent PUBLIC key), mirroring the
+        // secp256k1 path. Never derive it from the private key (that leaked secret
+        // bytes into stored/displayed metadata).
         let mut parent_fingerprint = [0u8; 4];
-        parent_fingerprint.copy_from_slice(&private_key[..4]);
+        #[cfg(feature = "crypto-wallet")]
+        {
+            let parent_public = ed25519_public_key(private_key);
+            parent_fingerprint.copy_from_slice(&hash160(&parent_public)[..4]);
+        }
 
         Ok(ExtendedKey {
             depth: self.depth + 1,
@@ -244,6 +281,17 @@ impl ExtendedKey {
             key: KeyType::Private(child_key),
             derivation_type: self.derivation_type,
         })
+    }
+
+    /// Compute this key's own fingerprint = first 4 bytes of hash160(public key).
+    ///
+    /// Unlike `parent_fingerprint` (which is [0;4] for a master key), this
+    /// identifies the key itself, so it differs between distinct seeds.
+    pub fn fingerprint(&self) -> Result<[u8; 4]> {
+        let public_key = self.public_key()?;
+        let mut fp = [0u8; 4];
+        fp.copy_from_slice(&hash160(&public_key)[..4]);
+        Ok(fp)
     }
 
     /// Derive key from path string (e.g., "m/44'/0'/0'/0/0")
@@ -264,10 +312,20 @@ impl ExtendedKey {
                         Ok(encoded.as_bytes().to_vec())
                     }
                     KeyDerivationType::Ed25519 => {
-                        // For Ed25519, derive public key from private
-                        // Note: This is a simplified version; actual implementation
-                        // would use ed25519-dalek or ed25519-compact
-                        Ok(private_key.to_vec())
+                        // Derive the real Ed25519 public key. Never return the
+                        // private key here — that would expose the secret and (for
+                        // Solana, where the address IS the public key) render the
+                        // private key as the address.
+                        #[cfg(feature = "crypto-wallet")]
+                        {
+                            Ok(ed25519_public_key(private_key).to_vec())
+                        }
+                        #[cfg(not(feature = "crypto-wallet"))]
+                        {
+                            Err(CryptoError::DerivationFailed(
+                                "Ed25519 public-key derivation requires the crypto-wallet feature".into()
+                            ))
+                        }
                     }
                 }
             }
@@ -473,6 +531,27 @@ mod tests {
             hex::encode(master.chain_code),
             "90046a93de5380a72b5e45010748567d5ea02bbf6522f979e05c0d8d8ca9fffb"
         );
+    }
+
+    /// SLIP-0010 Test Vector 1 - Ed25519 master PUBLIC key.
+    /// Regression test for the bug where public_key() returned the private key.
+    #[cfg(feature = "crypto-wallet")]
+    #[test]
+    fn test_slip0010_ed25519_master_public_key() {
+        let seed = hex::decode("000102030405060708090a0b0c0d0e0f").unwrap();
+        let master = ExtendedKey::from_seed(&seed, KeyDerivationType::Ed25519).unwrap();
+
+        let public_key = master.public_key().unwrap();
+        // SLIP-0010 lists this as 0x00 || pubkey; the raw Ed25519 public key is the
+        // 32 bytes after the 0x00 prefix.
+        assert_eq!(
+            hex::encode(&public_key),
+            "a4b2856bfec510abab89753fac1ac0e1112364e7d250545963f135f2a33188ed"
+        );
+
+        // The public key must NOT equal the private key (the original bug).
+        let private_key = master.key.private_key().unwrap();
+        assert_ne!(public_key.as_slice(), &private_key[..], "public key must differ from private key");
     }
 
     /// SLIP-0010 Test Vector 1 - Ed25519 derive m/0'

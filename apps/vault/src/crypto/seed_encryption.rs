@@ -4,13 +4,32 @@
 
 use crate::crypto::error::{CryptoError, Result};
 use chacha20poly1305::{
-    aead::{Aead, KeyInit},
+    aead::{Aead, KeyInit, Payload},
     ChaCha20Poly1305, Nonce,
 };
 use argon2::{Argon2, ParamsBuilder, Version};
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 use std::convert::TryInto;
 use rand_core::{OsRng, RngCore};
+
+/// Storage/format version. Bound into the AEAD associated data so it can't be
+/// silently downgraded.
+const FORMAT_VERSION: u8 = 1;
+
+/// Build the AEAD associated data binding the header to the ciphertext: the AEAD
+/// tag then authenticates the version, Argon2 params, salt and nonce, so an
+/// attacker cannot tamper with stored params (e.g. weaken them for offline brute
+/// force) or the salt/nonce without the tag check failing on decrypt.
+fn aead_associated_data(params: &Argon2Params, salt: &[u8; 16], nonce: &[u8; 12]) -> Vec<u8> {
+    let mut aad = Vec::with_capacity(1 + 12 + 16 + 12);
+    aad.push(FORMAT_VERSION);
+    aad.extend_from_slice(&params.memory_cost.to_le_bytes());
+    aad.extend_from_slice(&params.time_cost.to_le_bytes());
+    aad.extend_from_slice(&params.parallelism.to_le_bytes());
+    aad.extend_from_slice(salt);
+    aad.extend_from_slice(nonce);
+    aad
+}
 
 /// Encrypted seed data
 #[derive(Debug, Clone)]
@@ -102,12 +121,13 @@ impl SeedEncryption {
         // Derive encryption key from password using Argon2id
         let key = Self::derive_key(password.as_bytes(), &salt, &params)?;
 
-        // Encrypt seed using ChaCha20-Poly1305
-        let cipher = ChaCha20Poly1305::new(&key.into());
+        // Encrypt seed using ChaCha20-Poly1305, authenticating the header via AAD.
+        let cipher = ChaCha20Poly1305::new((&*key).into());
         let nonce = Nonce::from_slice(&nonce_bytes);
+        let aad = aead_associated_data(&params, &salt, &nonce_bytes);
 
         let ciphertext = cipher
-            .encrypt(nonce, seed)
+            .encrypt(nonce, Payload { msg: seed, aad: &aad })
             .map_err(|_| CryptoError::EncryptionError)?;
 
         Ok(EncryptedSeed {
@@ -127,19 +147,24 @@ impl SeedEncryption {
             &encrypted.argon2_params,
         )?;
 
-        // Decrypt seed using ChaCha20-Poly1305
-        let cipher = ChaCha20Poly1305::new(&key.into());
+        // Decrypt seed using ChaCha20-Poly1305. The AAD reconstructs the header,
+        // so a tampered salt/nonce/params makes the tag check fail here.
+        let cipher = ChaCha20Poly1305::new((&*key).into());
         let nonce = Nonce::from_slice(&encrypted.nonce);
+        let aad = aead_associated_data(&encrypted.argon2_params, &encrypted.salt, &encrypted.nonce);
 
         let plaintext = cipher
-            .decrypt(nonce, encrypted.ciphertext.as_ref())
+            .decrypt(nonce, Payload { msg: encrypted.ciphertext.as_ref(), aad: &aad })
             .map_err(|_| CryptoError::DecryptionError)?;
 
         Ok(SeedBytes::from_vec(plaintext))
     }
 
-    /// Derive 256-bit key from password using Argon2id
-    fn derive_key(password: &[u8], salt: &[u8], params: &Argon2Params) -> Result<[u8; 32]> {
+    /// Derive 256-bit key from password using Argon2id.
+    ///
+    /// Returned in a `Zeroizing` wrapper so the derived key is wiped from memory
+    /// once the caller's `ChaCha20Poly1305` instance has copied it.
+    fn derive_key(password: &[u8], salt: &[u8], params: &Argon2Params) -> Result<Zeroizing<[u8; 32]>> {
         let argon2_params = ParamsBuilder::new()
             .m_cost(params.memory_cost)
             .t_cost(params.time_cost)
@@ -153,9 +178,9 @@ impl SeedEncryption {
             argon2_params,
         );
 
-        let mut key = [0u8; 32];
+        let mut key = Zeroizing::new([0u8; 32]);
         argon2
-            .hash_password_into(password, salt, &mut key)
+            .hash_password_into(password, salt, key.as_mut())
             .map_err(|e| CryptoError::Other(format!("Argon2 derivation error: {:?}", e)))?;
 
         Ok(key)
@@ -330,6 +355,35 @@ mod tests {
 
         let decrypted = SeedEncryption::decrypt(&deserialized, password).unwrap();
         assert_eq!(decrypted.as_slice(), seed);
+    }
+
+    #[test]
+    fn test_tampered_params_fail_decrypt() {
+        // M2 regression: the Argon2 params are bound as AEAD AAD, so tampering with
+        // them (e.g. weakening for offline brute force) must break decryption.
+        let seed = b"test seed for tamper check";
+        let password = "password123";
+
+        let mut encrypted =
+            SeedEncryption::encrypt_with_params(seed, password, Argon2Params::test()).unwrap();
+
+        // Attacker weakens the stored memory cost.
+        encrypted.argon2_params.memory_cost = 8;
+        assert!(
+            SeedEncryption::decrypt(&encrypted, password).is_err(),
+            "decrypt must fail when stored Argon2 params are tampered"
+        );
+    }
+
+    #[test]
+    fn test_tampered_salt_fails_decrypt() {
+        let seed = b"test seed for salt tamper";
+        let password = "password123";
+
+        let mut encrypted =
+            SeedEncryption::encrypt_with_params(seed, password, Argon2Params::test()).unwrap();
+        encrypted.salt[0] ^= 0xff;
+        assert!(SeedEncryption::decrypt(&encrypted, password).is_err());
     }
 
     #[test]

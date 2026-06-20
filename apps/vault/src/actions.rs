@@ -544,12 +544,16 @@ impl<'a> ActionManager<'a> {
 
                 // Generate or import mnemonic
                 let mnemonic = if generate_new {
-                    // Generate 12-word mnemonic (128 bits)
-                    let mut entropy = [0u8; 16];
+                    // Generate 12-word mnemonic (128 bits). Wrap entropy in
+                    // Zeroizing so it is wiped after the mnemonic is built.
+                    use zeroize::Zeroize;
+                    let mut entropy = zeroize::Zeroizing::new([0u8; 16]);
                     let xns = xous_names::XousNames::new().unwrap();
-                    trng::Trng::new(&xns).unwrap().fill_bytes_via_next(&mut entropy);
+                    trng::Trng::new(&xns).unwrap().fill_bytes_via_next(entropy.as_mut());
 
-                    match Mnemonic::from_entropy(&entropy) {
+                    let m = Mnemonic::from_entropy(entropy.as_ref());
+                    entropy.zeroize();
+                    match m {
                         Ok(m) => m,
                         Err(e) => {
                             self.report_err("Failed to generate mnemonic", Some(e));
@@ -557,14 +561,15 @@ impl<'a> ActionManager<'a> {
                         }
                     }
                 } else {
-                    // Import existing mnemonic
+                    // Import existing mnemonic. Hold the typed phrase in Zeroizing
+                    // so it is wiped from memory on drop.
                     let phrase = match self
                         .modals
                         .alert_builder("Enter recovery phrase (12 or 24 words, space-separated)")
                         .field(None, Some(password_validator))
                         .build()
                     {
-                        Ok(text) => text.content()[0].content.clone(),
+                        Ok(text) => zeroize::Zeroizing::new(text.content()[0].content.clone()),
                         Err(_) => {
                             log::error!("Phrase entry failed");
                             return;
@@ -611,16 +616,18 @@ impl<'a> ActionManager<'a> {
                     None => return,
                 };
 
-                if password != password_confirm {
+                if !ct_eq(password.as_bytes(), password_confirm.as_bytes()) {
                     self.report_err("Passwords do not match", None::<std::io::Error>);
                     return;
                 }
 
-                // Encrypt the mnemonic with production-strength parameters
+                // Encrypt the mnemonic with production-strength parameters. Hold the
+                // plaintext phrase in Zeroizing so it is wiped after encryption.
+                let mnemonic_plaintext = zeroize::Zeroizing::new(mnemonic.to_string());
                 let encrypted = match SeedEncryption::encrypt_with_params(
-                    mnemonic.to_string().as_bytes(),
+                    mnemonic_plaintext.as_bytes(),
                     &password,
-                    Argon2Params::default(), // Use default production params (19 MiB, 2 iterations)
+                    Argon2Params::high_security(), // strong KDF params for at-rest seed
                 ) {
                     Ok(enc) => enc,
                     Err(e) => {
@@ -630,8 +637,8 @@ impl<'a> ActionManager<'a> {
                 };
 
                 // Get master key fingerprint
-                let seed = mnemonic.to_seed("");
-                let master_key = match ExtendedKey::from_seed(&seed, KeyDerivationType::Secp256k1) {
+                let seed = zeroize::Zeroizing::new(mnemonic.to_seed(""));
+                let master_key = match ExtendedKey::from_seed(&seed[..], KeyDerivationType::Secp256k1) {
                     Ok(key) => key,
                     Err(e) => {
                         self.report_err("Key derivation failed", Some(e));
@@ -639,13 +646,17 @@ impl<'a> ActionManager<'a> {
                     }
                 };
 
+                // Compute the master key's own fingerprint (hash160 of its public
+                // key), not parent_fingerprint which is always [0;4] for a master.
+                let fingerprint = master_key.fingerprint().unwrap_or([0u8; 4]);
+
                 // Create record
                 let mut record = storage::CryptoSeedRecord {
                     version: 1,
                     name,
                     mnemonic_encrypted: encrypted.to_bytes(),
                     passphrase_hash: [0u8; 32], // Empty passphrase
-                    fingerprint: master_key.parent_fingerprint,
+                    fingerprint,
                     networks: vec!["Bitcoin".to_string(), "Ethereum".to_string()],
                     default_account: 0,
                     notes: "".to_string(),
@@ -1223,7 +1234,7 @@ impl<'a> ActionManager<'a> {
                     }
                 };
 
-                let mnemonic_str = match String::from_utf8(mnemonic_bytes.as_slice().to_vec()) {
+                let mnemonic_str = match utf8_to_zeroizing(mnemonic_bytes.as_slice()) {
                     Ok(s) => s,
                     Err(e) => {
                         self.report_err("Invalid mnemonic encoding", Some(e));
@@ -1240,7 +1251,7 @@ impl<'a> ActionManager<'a> {
                 };
 
                 // Generate addresses for each network
-                let seed = mnemonic.to_seed("");
+                let seed = zeroize::Zeroizing::new(mnemonic.to_seed(""));
                 let mut address_info = format!("Wallet: {}\n\n", record.name);
 
                 for network_name in &record.networks {
@@ -1255,7 +1266,7 @@ impl<'a> ActionManager<'a> {
                     let path_str = chain.standard_path(record.default_account, 0, 0);
 
                     // Derive the key at this path
-                    let master_key = match ExtendedKey::from_seed(&seed, network.derivation_type()) {
+                    let master_key = match ExtendedKey::from_seed(&seed[..], network.derivation_type()) {
                         Ok(k) => k,
                         Err(_) => continue,
                     };
@@ -1312,10 +1323,11 @@ impl<'a> ActionManager<'a> {
     }
 
     #[cfg(feature = "crypto-wallet")]
-    fn prompt_seed_password(&self, prompt: &str) -> Option<String> {
+    fn prompt_seed_password(&self, prompt: &str) -> Option<zeroize::Zeroizing<String>> {
         match self.modals.alert_builder(prompt).field(None, Some(password_validator)).build() {
             Ok(text) => {
-                let password = text.content()[0].content.clone();
+                // Wrap in Zeroizing so the password is wiped from memory on drop.
+                let password = zeroize::Zeroizing::new(text.content()[0].content.clone());
                 if password.is_empty() {
                     self.report_err("Password cannot be empty", None::<std::io::Error>);
                     None
@@ -2139,16 +2151,16 @@ impl<'a> ActionManager<'a> {
         };
         use bip39::Mnemonic;
 
-        log::info!("***CRYPTO*** View Address Stage 2 - processing entry: {}", entry.description);
+        log::debug!("***CRYPTO*** View Address Stage 2 - processing entry: {}", entry.description);
 
         // Verify this is a crypto entry
         if entry.mode != VaultMode::Crypto {
-            log::info!("***CRYPTO*** Invalid entry mode: {:?}", entry.mode);
+            log::debug!("***CRYPTO*** Invalid entry mode: {:?}", entry.mode);
             self.report_err("Invalid entry type", None::<std::io::Error>);
             return;
         }
 
-        log::info!("***CRYPTO*** Loading seed record...");
+        log::debug!("***CRYPTO*** Loading seed record...");
 
         // Get the crypto seed record
         let guid = entry.key_guid.as_str();
@@ -2156,18 +2168,18 @@ impl<'a> ActionManager<'a> {
         let record: storage::CryptoSeedRecord =
             match storage.get_record(&storage::ContentKind::CryptoSeed, guid) {
                 Ok(record) => {
-                    log::info!("***CRYPTO*** Record loaded successfully");
+                    log::debug!("***CRYPTO*** Record loaded successfully");
                     record
                 }
                 Err(error) => {
-                    log::info!("***CRYPTO*** Failed to load record: {:?}", error);
+                    log::debug!("***CRYPTO*** Failed to load record: {:?}", error);
                     self.report_err("Failed to load wallet", Some(error));
                     return;
                 }
             };
         drop(storage);
 
-        log::info!("***CRYPTO*** Prompting for password...");
+        log::debug!("***CRYPTO*** Prompting for password...");
 
         // Prompt for password to decrypt the seed
         let password_prompt = self
@@ -2177,135 +2189,135 @@ impl<'a> ActionManager<'a> {
             .build()
             .expect("modals error");
 
-        log::info!("***CRYPTO*** Password prompt completed");
+        log::debug!("***CRYPTO*** Password prompt completed");
 
         let content = password_prompt.content();
         if content.len() == 0 || content[0].content.is_empty() {
-            log::info!("***CRYPTO*** User cancelled (empty password)");
+            log::debug!("***CRYPTO*** User cancelled (empty password)");
             return; // User cancelled
         }
         let password = content[0].content.as_str();
-        log::info!("***CRYPTO*** Password received, length: {}", password.len());
+        log::debug!("***CRYPTO*** Password received");
 
         // Decrypt the mnemonic
-        log::info!("***CRYPTO*** Parsing encrypted seed...");
+        log::debug!("***CRYPTO*** Parsing encrypted seed...");
         let encrypted_seed = match EncryptedSeed::from_bytes(&record.mnemonic_encrypted) {
             Ok(seed) => {
-                log::info!("***CRYPTO*** Encrypted seed parsed successfully");
+                log::debug!("***CRYPTO*** Encrypted seed parsed successfully");
                 seed
             }
             Err(e) => {
-                log::info!("***CRYPTO*** Failed to parse encrypted seed: {:?}", e);
+                log::debug!("***CRYPTO*** Failed to parse encrypted seed: {:?}", e);
                 self.report_err("Invalid encrypted seed format", Some(e));
                 return;
             }
         };
 
-        log::info!("***CRYPTO*** Decrypting seed...");
+        log::debug!("***CRYPTO*** Decrypting seed...");
         let decrypted_bytes = match SeedEncryption::decrypt(&encrypted_seed, password) {
             Ok(bytes) => {
-                log::info!("***CRYPTO*** Seed decrypted successfully, length: {}", bytes.len());
+                log::debug!("***CRYPTO*** Seed decrypted successfully, length: {}", bytes.len());
                 bytes
             }
             Err(e) => {
-                log::info!("***CRYPTO*** Failed to decrypt seed: {:?}", e);
+                log::debug!("***CRYPTO*** Failed to decrypt seed: {:?}", e);
                 self.report_err("Failed to decrypt seed (wrong password?)", Some(e));
                 return;
             }
         };
 
-        log::info!("***CRYPTO*** Converting to UTF-8 string...");
-        let mnemonic_str = match String::from_utf8(decrypted_bytes.as_slice().to_vec()) {
+        log::debug!("***CRYPTO*** Converting to UTF-8 string...");
+        let mnemonic_str = match utf8_to_zeroizing(decrypted_bytes.as_slice()) {
             Ok(s) => {
-                log::info!("***CRYPTO*** UTF-8 conversion successful");
+                log::debug!("***CRYPTO*** UTF-8 conversion successful");
                 s
             }
             Err(e) => {
-                log::info!("***CRYPTO*** UTF-8 conversion failed: {:?}", e);
+                log::debug!("***CRYPTO*** UTF-8 conversion failed: {:?}", e);
                 self.report_err("Invalid mnemonic format", Some(e));
                 return;
             }
         };
 
-        log::info!("***CRYPTO*** Parsing mnemonic...");
-        let mnemonic = match Mnemonic::parse(&mnemonic_str) {
+        log::debug!("***CRYPTO*** Parsing mnemonic...");
+        let mnemonic = match Mnemonic::parse(mnemonic_str.as_str()) {
             Ok(m) => {
-                log::info!("***CRYPTO*** Mnemonic parsed successfully");
+                log::debug!("***CRYPTO*** Mnemonic parsed successfully");
                 m
             }
             Err(e) => {
-                log::info!("***CRYPTO*** Mnemonic parsing failed: {:?}", e);
+                log::debug!("***CRYPTO*** Mnemonic parsing failed: {:?}", e);
                 self.report_err("Invalid mnemonic", Some(e));
                 return;
             }
         };
 
         // Derive Sui key (m/44'/784'/0'/0'/0')
-        log::info!("***CRYPTO*** Deriving master key from seed...");
-        let seed = mnemonic.to_seed("");
-        let master_key = match ExtendedKey::from_seed(&seed, KeyDerivationType::Ed25519) {
+        log::debug!("***CRYPTO*** Deriving master key from seed...");
+        let seed = zeroize::Zeroizing::new(mnemonic.to_seed(""));
+        let master_key = match ExtendedKey::from_seed(&seed[..], KeyDerivationType::Ed25519) {
             Ok(key) => {
-                log::info!("***CRYPTO*** Master key derived successfully");
+                log::debug!("***CRYPTO*** Master key derived successfully");
                 key
             }
             Err(e) => {
-                log::info!("***CRYPTO*** Master key derivation failed: {:?}", e);
+                log::debug!("***CRYPTO*** Master key derivation failed: {:?}", e);
                 self.report_err("Key derivation failed", Some(e));
                 return;
             }
         };
 
         let sui_path = Chain::Sui.standard_path(record.default_account, 0, 0);
-        log::info!("***CRYPTO*** Deriving Sui key at path: {}", sui_path);
+        log::debug!("***CRYPTO*** Deriving Sui key at path: {}", sui_path);
 
         let sui_key = match master_key.derive_path(&sui_path) {
             Ok(key) => {
-                log::info!("***CRYPTO*** Sui key derived successfully");
+                log::debug!("***CRYPTO*** Sui key derived successfully");
                 key
             }
             Err(e) => {
-                log::info!("***CRYPTO*** Sui key derivation failed: {:?}", e);
+                log::debug!("***CRYPTO*** Sui key derivation failed: {:?}", e);
                 self.report_err("Failed to derive Sui key", Some(e));
                 return;
             }
         };
 
         // Create Sui signer and get address
-        log::info!("***CRYPTO*** Creating Sui signer...");
+        log::debug!("***CRYPTO*** Creating Sui signer...");
         let signer = match SuiEd25519Signer::new(&sui_key) {
             Ok(s) => {
-                log::info!("***CRYPTO*** Sui signer created successfully");
+                log::debug!("***CRYPTO*** Sui signer created successfully");
                 s
             }
             Err(e) => {
-                log::info!("***CRYPTO*** Sui signer creation failed: {:?}", e);
+                log::debug!("***CRYPTO*** Sui signer creation failed: {:?}", e);
                 self.report_err("Failed to create Sui signer", Some(e));
                 return;
             }
         };
 
         let address_str = signer.address_string();
-        log::info!("***CRYPTO*** Address generated: {}", address_str);
+        log::debug!("***CRYPTO*** Address generated: {}", address_str);
 
         // Display address information (without QR for now - notification size limit)
-        log::info!("***CRYPTO*** Displaying address...");
+        log::debug!("***CRYPTO*** Displaying address...");
         let message = format!(
             "Sui Address (Account {}):\n\n{}\n\nDerivation Path:\n{}\n\nNetwork: Sui Mainnet\n\nYou can scan this address with a QR code reader by exporting it to another app.",
             record.default_account, address_str, sui_path
         );
 
-        log::info!("***CRYPTO*** Showing notification with address");
-        log::info!("***CRYPTO*** Message length: {} chars", message.len());
+        log::debug!("***CRYPTO*** Showing notification with address");
+        log::debug!("***CRYPTO*** Message length: {} chars", message.len());
         match self.modals.show_notification(&message, None) {
-            Ok(_) => log::info!("***CRYPTO*** Notification displayed successfully"),
+            Ok(_) => log::debug!("***CRYPTO*** Notification displayed successfully"),
             Err(e) => {
-                log::info!("***CRYPTO*** Notification failed: {:?}", e);
+                log::debug!("***CRYPTO*** Notification failed: {:?}", e);
                 // Try a shorter version if it fails
                 let short_message = format!("Sui Address:\n\n{}\n\nPath: {}", address_str, sui_path);
                 self.modals.show_notification(&short_message, None).ok();
             }
         }
-        log::info!("***CRYPTO*** View Address completed!");
+        log::debug!("***CRYPTO*** View Address completed!");
     }
 
     #[cfg(feature = "crypto-wallet")]
@@ -2315,27 +2327,27 @@ impl<'a> ActionManager<'a> {
         };
         use bip39::Mnemonic;
 
-        log::info!("***CRYPTO*** Sign Message Stage 2 - processing entry: {}", entry.description);
+        log::debug!("***CRYPTO*** Sign Message Stage 2 - processing entry: {}", entry.description);
 
         // Verify this is a crypto entry
         if entry.mode != VaultMode::Crypto {
-            log::info!("***CRYPTO*** Invalid entry mode: {:?}", entry.mode);
+            log::debug!("***CRYPTO*** Invalid entry mode: {:?}", entry.mode);
             self.report_err("Invalid entry type", None::<std::io::Error>);
             return;
         }
 
         // Get the crypto seed record
-        log::info!("***CRYPTO*** Loading seed record...");
+        log::debug!("***CRYPTO*** Loading seed record...");
         let guid = entry.key_guid.as_str();
         let storage = self.storage.borrow_mut();
         let record: storage::CryptoSeedRecord =
             match storage.get_record(&storage::ContentKind::CryptoSeed, guid) {
                 Ok(record) => {
-                    log::info!("***CRYPTO*** Record loaded successfully");
+                    log::debug!("***CRYPTO*** Record loaded successfully");
                     record
                 }
                 Err(error) => {
-                    log::info!("***CRYPTO*** Failed to load record: {:?}", error);
+                    log::debug!("***CRYPTO*** Failed to load record: {:?}", error);
                     self.report_err("Failed to load wallet", Some(error));
                     return;
                 }
@@ -2343,7 +2355,7 @@ impl<'a> ActionManager<'a> {
         drop(storage);
 
         // Prompt for message to sign
-        log::info!("***CRYPTO*** Prompting for message to sign...");
+        log::debug!("***CRYPTO*** Prompting for message to sign...");
         let message_prompt = self
             .modals
             .alert_builder("Enter message to sign:")
@@ -2353,14 +2365,14 @@ impl<'a> ActionManager<'a> {
 
         let message_content = message_prompt.content();
         if message_content.len() == 0 || message_content[0].content.is_empty() {
-            log::info!("***CRYPTO*** User cancelled (empty message)");
+            log::debug!("***CRYPTO*** User cancelled (empty message)");
             return;
         }
         let message_to_sign = message_content[0].content.as_str();
-        log::info!("***CRYPTO*** Message to sign: {} chars", message_to_sign.len());
+        log::debug!("***CRYPTO*** Message to sign: {} chars", message_to_sign.len());
 
         // Prompt for password to decrypt the seed
-        log::info!("***CRYPTO*** Prompting for password...");
+        log::debug!("***CRYPTO*** Prompting for password...");
         let password_prompt = self
             .modals
             .alert_builder(&format!("Enter password to unlock wallet:\n{}", entry.description))
@@ -2368,137 +2380,129 @@ impl<'a> ActionManager<'a> {
             .build()
             .expect("modals error");
 
-        log::info!("***CRYPTO*** Password prompt completed");
+        log::debug!("***CRYPTO*** Password prompt completed");
 
         let content = password_prompt.content();
         if content.len() == 0 || content[0].content.is_empty() {
-            log::info!("***CRYPTO*** User cancelled (empty password)");
+            log::debug!("***CRYPTO*** User cancelled (empty password)");
             return;
         }
         let password = content[0].content.as_str();
-        log::info!("***CRYPTO*** Password received");
+        log::debug!("***CRYPTO*** Password received");
 
         // Decrypt the mnemonic
-        log::info!("***CRYPTO*** Parsing encrypted seed...");
+        log::debug!("***CRYPTO*** Parsing encrypted seed...");
         let encrypted_seed = match EncryptedSeed::from_bytes(&record.mnemonic_encrypted) {
             Ok(seed) => {
-                log::info!("***CRYPTO*** Encrypted seed parsed successfully");
+                log::debug!("***CRYPTO*** Encrypted seed parsed successfully");
                 seed
             }
             Err(e) => {
-                log::info!("***CRYPTO*** Failed to parse encrypted seed: {:?}", e);
+                log::debug!("***CRYPTO*** Failed to parse encrypted seed: {:?}", e);
                 self.report_err("Invalid encrypted seed format", Some(e));
                 return;
             }
         };
 
-        log::info!("***CRYPTO*** Decrypting seed...");
+        log::debug!("***CRYPTO*** Decrypting seed...");
         let decrypted_bytes = match SeedEncryption::decrypt(&encrypted_seed, password) {
             Ok(bytes) => {
-                log::info!("***CRYPTO*** Seed decrypted successfully");
+                log::debug!("***CRYPTO*** Seed decrypted successfully");
                 bytes
             }
             Err(e) => {
-                log::info!("***CRYPTO*** Failed to decrypt seed: {:?}", e);
+                log::debug!("***CRYPTO*** Failed to decrypt seed: {:?}", e);
                 self.report_err("Failed to decrypt seed (wrong password?)", Some(e));
                 return;
             }
         };
 
-        log::info!("***CRYPTO*** Converting to UTF-8 string...");
-        let mnemonic_str = match String::from_utf8(decrypted_bytes.as_slice().to_vec()) {
+        log::debug!("***CRYPTO*** Converting to UTF-8 string...");
+        let mnemonic_str = match utf8_to_zeroizing(decrypted_bytes.as_slice()) {
             Ok(s) => {
-                log::info!("***CRYPTO*** UTF-8 conversion successful");
+                log::debug!("***CRYPTO*** UTF-8 conversion successful");
                 s
             }
             Err(e) => {
-                log::info!("***CRYPTO*** UTF-8 conversion failed: {:?}", e);
+                log::debug!("***CRYPTO*** UTF-8 conversion failed: {:?}", e);
                 self.report_err("Invalid mnemonic format", Some(e));
                 return;
             }
         };
 
-        log::info!("***CRYPTO*** Parsing mnemonic...");
-        let mnemonic = match Mnemonic::parse(&mnemonic_str) {
+        log::debug!("***CRYPTO*** Parsing mnemonic...");
+        let mnemonic = match Mnemonic::parse(mnemonic_str.as_str()) {
             Ok(m) => {
-                log::info!("***CRYPTO*** Mnemonic parsed successfully");
+                log::debug!("***CRYPTO*** Mnemonic parsed successfully");
                 m
             }
             Err(e) => {
-                log::info!("***CRYPTO*** Mnemonic parsing failed: {:?}", e);
+                log::debug!("***CRYPTO*** Mnemonic parsing failed: {:?}", e);
                 self.report_err("Invalid mnemonic", Some(e));
                 return;
             }
         };
 
         // Derive Sui key
-        log::info!("***CRYPTO*** Deriving master key from seed...");
-        let seed = mnemonic.to_seed("");
-        let master_key = match ExtendedKey::from_seed(&seed, KeyDerivationType::Ed25519) {
+        log::debug!("***CRYPTO*** Deriving master key from seed...");
+        let seed = zeroize::Zeroizing::new(mnemonic.to_seed(""));
+        let master_key = match ExtendedKey::from_seed(&seed[..], KeyDerivationType::Ed25519) {
             Ok(key) => {
-                log::info!("***CRYPTO*** Master key derived successfully");
+                log::debug!("***CRYPTO*** Master key derived successfully");
                 key
             }
             Err(e) => {
-                log::info!("***CRYPTO*** Master key derivation failed: {:?}", e);
+                log::debug!("***CRYPTO*** Master key derivation failed: {:?}", e);
                 self.report_err("Key derivation failed", Some(e));
                 return;
             }
         };
 
         let sui_path = Chain::Sui.standard_path(record.default_account, 0, 0);
-        log::info!("***CRYPTO*** Deriving Sui key at path: {}", sui_path);
+        log::debug!("***CRYPTO*** Deriving Sui key at path: {}", sui_path);
 
         let sui_key = match master_key.derive_path(&sui_path) {
             Ok(key) => {
-                log::info!("***CRYPTO*** Sui key derived successfully");
+                log::debug!("***CRYPTO*** Sui key derived successfully");
                 key
             }
             Err(e) => {
-                log::info!("***CRYPTO*** Sui key derivation failed: {:?}", e);
+                log::debug!("***CRYPTO*** Sui key derivation failed: {:?}", e);
                 self.report_err("Failed to derive Sui key", Some(e));
                 return;
             }
         };
 
         // Create Sui signer
-        log::info!("***CRYPTO*** Creating Sui signer...");
+        log::debug!("***CRYPTO*** Creating Sui signer...");
         let signer = match SuiEd25519Signer::new(&sui_key) {
             Ok(s) => {
-                log::info!("***CRYPTO*** Sui signer created successfully");
+                log::debug!("***CRYPTO*** Sui signer created successfully");
                 s
             }
             Err(e) => {
-                log::info!("***CRYPTO*** Sui signer creation failed: {:?}", e);
+                log::debug!("***CRYPTO*** Sui signer creation failed: {:?}", e);
                 self.report_err("Failed to create Sui signer", Some(e));
                 return;
             }
         };
 
-        // Sign the message
-        log::info!("***CRYPTO*** Signing message...");
-        let signature_bytes = match signer.sign_message_to_user_signature(message_to_sign.as_bytes()) {
-            Ok(sig) => {
-                log::info!("***CRYPTO*** Message signed successfully");
-                sig
-            }
+        // Sign the message as a Sui personal message (intent-wrapped digest), so
+        // the signature verifies as a Sui personal-message signature rather than a
+        // raw Ed25519 signature over the UTF-8 bytes.
+        log::debug!("***CRYPTO*** Signing personal message...");
+        let signature_bytes = match signer.sign_personal_message(message_to_sign.as_bytes()) {
+            Ok(sig) => sig,
             Err(e) => {
-                log::info!("***CRYPTO*** Message signing failed: {:?}", e);
                 self.report_err("Failed to sign message", Some(e));
                 return;
             }
         };
 
-        // Serialize signature to hex
-        let signature_hex = match bcs::to_bytes(&signature_bytes) {
-            Ok(bytes) => hex::encode(bytes),
-            Err(_) => {
-                self.report_err("Failed to serialize signature", None::<std::io::Error>);
-                return;
-            }
-        };
-
-        log::info!("***CRYPTO*** Signature: {}", signature_hex);
+        // Serialize the signature in Sui's canonical form (flag || sig || pubkey),
+        // so it can be verified by standard Sui tooling. (bcs::to_bytes of the
+        // signature produces a different, non-interoperable encoding.)
+        let signature_hex = hex::encode(signature_bytes.to_bytes());
 
         // Display signature
         let result_message = format!(
@@ -2508,11 +2512,11 @@ impl<'a> ActionManager<'a> {
             signer.address_string()
         );
 
-        log::info!("***CRYPTO*** Showing signature result");
+        log::debug!("***CRYPTO*** Showing signature result");
         match self.modals.show_notification(&result_message, None) {
-            Ok(_) => log::info!("***CRYPTO*** Signature displayed successfully"),
+            Ok(_) => log::debug!("***CRYPTO*** Signature displayed successfully"),
             Err(e) => {
-                log::info!("***CRYPTO*** Display failed: {:?}, trying shorter version", e);
+                log::debug!("***CRYPTO*** Display failed: {:?}, trying shorter version", e);
                 // Try shorter version if it fails
                 let short_message = format!(
                     "Signed!\n\nSignature:\n{}\n\nAddress:\n{}",
@@ -2522,7 +2526,7 @@ impl<'a> ActionManager<'a> {
                 self.modals.show_notification(&short_message, None).ok();
             }
         }
-        log::info!("***CRYPTO*** Sign Message completed!");
+        log::debug!("***CRYPTO*** Sign Message completed!");
     }
 
     #[cfg(feature = "crypto-wallet")]
@@ -2533,27 +2537,27 @@ impl<'a> ActionManager<'a> {
         };
         use bip39::Mnemonic;
 
-        log::info!("***CRYPTO*** View Gas Objects Stage 2 - processing entry: {}", entry.description);
+        log::debug!("***CRYPTO*** View Gas Objects Stage 2 - processing entry: {}", entry.description);
 
         // Verify this is a crypto entry
         if entry.mode != VaultMode::Crypto {
-            log::info!("***CRYPTO*** Invalid entry mode: {:?}", entry.mode);
+            log::debug!("***CRYPTO*** Invalid entry mode: {:?}", entry.mode);
             self.report_err("Invalid entry type", None::<std::io::Error>);
             return;
         }
 
         // Get the crypto seed record
-        log::info!("***CRYPTO*** Loading seed record...");
+        log::debug!("***CRYPTO*** Loading seed record...");
         let guid = entry.key_guid.as_str();
         let storage = self.storage.borrow_mut();
         let record: storage::CryptoSeedRecord =
             match storage.get_record(&storage::ContentKind::CryptoSeed, guid) {
                 Ok(record) => {
-                    log::info!("***CRYPTO*** Record loaded successfully");
+                    log::debug!("***CRYPTO*** Record loaded successfully");
                     record
                 }
                 Err(error) => {
-                    log::info!("***CRYPTO*** Failed to load record: {:?}", error);
+                    log::debug!("***CRYPTO*** Failed to load record: {:?}", error);
                     self.report_err("Failed to load wallet", Some(error));
                     return;
                 }
@@ -2561,7 +2565,7 @@ impl<'a> ActionManager<'a> {
         drop(storage);
 
         // Prompt for password to decrypt the seed
-        log::info!("***CRYPTO*** Prompting for password...");
+        log::debug!("***CRYPTO*** Prompting for password...");
         let password_prompt = self
             .modals
             .alert_builder(&format!("Enter password to unlock wallet:\n{}", entry.description))
@@ -2569,119 +2573,119 @@ impl<'a> ActionManager<'a> {
             .build()
             .expect("modals error");
 
-        log::info!("***CRYPTO*** Password prompt completed");
+        log::debug!("***CRYPTO*** Password prompt completed");
 
         let content = password_prompt.content();
         if content.len() == 0 || content[0].content.is_empty() {
-            log::info!("***CRYPTO*** User cancelled (empty password)");
+            log::debug!("***CRYPTO*** User cancelled (empty password)");
             return;
         }
         let password = content[0].content.as_str();
-        log::info!("***CRYPTO*** Password received");
+        log::debug!("***CRYPTO*** Password received");
 
         // Decrypt the mnemonic
-        log::info!("***CRYPTO*** Parsing encrypted seed...");
+        log::debug!("***CRYPTO*** Parsing encrypted seed...");
         let encrypted_seed = match EncryptedSeed::from_bytes(&record.mnemonic_encrypted) {
             Ok(seed) => {
-                log::info!("***CRYPTO*** Encrypted seed parsed successfully");
+                log::debug!("***CRYPTO*** Encrypted seed parsed successfully");
                 seed
             }
             Err(e) => {
-                log::info!("***CRYPTO*** Failed to parse encrypted seed: {:?}", e);
+                log::debug!("***CRYPTO*** Failed to parse encrypted seed: {:?}", e);
                 self.report_err("Invalid encrypted seed format", Some(e));
                 return;
             }
         };
 
-        log::info!("***CRYPTO*** Decrypting seed...");
+        log::debug!("***CRYPTO*** Decrypting seed...");
         let decrypted_bytes = match SeedEncryption::decrypt(&encrypted_seed, password) {
             Ok(bytes) => {
-                log::info!("***CRYPTO*** Seed decrypted successfully");
+                log::debug!("***CRYPTO*** Seed decrypted successfully");
                 bytes
             }
             Err(e) => {
-                log::info!("***CRYPTO*** Failed to decrypt seed: {:?}", e);
+                log::debug!("***CRYPTO*** Failed to decrypt seed: {:?}", e);
                 self.report_err("Failed to decrypt seed (wrong password?)", Some(e));
                 return;
             }
         };
 
-        log::info!("***CRYPTO*** Converting to UTF-8 string...");
-        let mnemonic_str = match String::from_utf8(decrypted_bytes.as_slice().to_vec()) {
+        log::debug!("***CRYPTO*** Converting to UTF-8 string...");
+        let mnemonic_str = match utf8_to_zeroizing(decrypted_bytes.as_slice()) {
             Ok(s) => {
-                log::info!("***CRYPTO*** UTF-8 conversion successful");
+                log::debug!("***CRYPTO*** UTF-8 conversion successful");
                 s
             }
             Err(e) => {
-                log::info!("***CRYPTO*** UTF-8 conversion failed: {:?}", e);
+                log::debug!("***CRYPTO*** UTF-8 conversion failed: {:?}", e);
                 self.report_err("Invalid mnemonic format", Some(e));
                 return;
             }
         };
 
-        log::info!("***CRYPTO*** Parsing mnemonic...");
-        let mnemonic = match Mnemonic::parse(&mnemonic_str) {
+        log::debug!("***CRYPTO*** Parsing mnemonic...");
+        let mnemonic = match Mnemonic::parse(mnemonic_str.as_str()) {
             Ok(m) => {
-                log::info!("***CRYPTO*** Mnemonic parsed successfully");
+                log::debug!("***CRYPTO*** Mnemonic parsed successfully");
                 m
             }
             Err(e) => {
-                log::info!("***CRYPTO*** Mnemonic parsing failed: {:?}", e);
+                log::debug!("***CRYPTO*** Mnemonic parsing failed: {:?}", e);
                 self.report_err("Invalid mnemonic", Some(e));
                 return;
             }
         };
 
         // Derive Sui key
-        log::info!("***CRYPTO*** Deriving master key from seed...");
-        let seed = mnemonic.to_seed("");
-        let master_key = match ExtendedKey::from_seed(&seed, KeyDerivationType::Ed25519) {
+        log::debug!("***CRYPTO*** Deriving master key from seed...");
+        let seed = zeroize::Zeroizing::new(mnemonic.to_seed(""));
+        let master_key = match ExtendedKey::from_seed(&seed[..], KeyDerivationType::Ed25519) {
             Ok(key) => {
-                log::info!("***CRYPTO*** Master key derived successfully");
+                log::debug!("***CRYPTO*** Master key derived successfully");
                 key
             }
             Err(e) => {
-                log::info!("***CRYPTO*** Master key derivation failed: {:?}", e);
+                log::debug!("***CRYPTO*** Master key derivation failed: {:?}", e);
                 self.report_err("Key derivation failed", Some(e));
                 return;
             }
         };
 
         let sui_path = Chain::Sui.standard_path(record.default_account, 0, 0);
-        log::info!("***CRYPTO*** Deriving Sui key at path: {}", sui_path);
+        log::debug!("***CRYPTO*** Deriving Sui key at path: {}", sui_path);
 
         let sui_key = match master_key.derive_path(&sui_path) {
             Ok(key) => {
-                log::info!("***CRYPTO*** Sui key derived successfully");
+                log::debug!("***CRYPTO*** Sui key derived successfully");
                 key
             }
             Err(e) => {
-                log::info!("***CRYPTO*** Sui key derivation failed: {:?}", e);
+                log::debug!("***CRYPTO*** Sui key derivation failed: {:?}", e);
                 self.report_err("Failed to derive Sui key", Some(e));
                 return;
             }
         };
 
         // Create Sui signer to get address
-        log::info!("***CRYPTO*** Creating Sui signer...");
+        log::debug!("***CRYPTO*** Creating Sui signer...");
         let signer = match SuiEd25519Signer::new(&sui_key) {
             Ok(s) => {
-                log::info!("***CRYPTO*** Sui signer created successfully");
+                log::debug!("***CRYPTO*** Sui signer created successfully");
                 s
             }
             Err(e) => {
-                log::info!("***CRYPTO*** Sui signer creation failed: {:?}", e);
+                log::debug!("***CRYPTO*** Sui signer creation failed: {:?}", e);
                 self.report_err("Failed to create Sui signer", Some(e));
                 return;
             }
         };
 
         let address_str = signer.address_string();
-        log::info!("***CRYPTO*** Address: {}", address_str);
+        log::debug!("***CRYPTO*** Address: {}", address_str);
 
         // Get configured network
         let network = self.get_sui_network();
-        log::info!("***CRYPTO*** Using network: {} ({})", network.name(), network.endpoint());
+        log::debug!("***CRYPTO*** Using network: {} ({})", network.name(), network.endpoint());
 
         // Show fetching notification
         let fetch_msg = format!("Fetching gas objects from Sui {}...", network.name());
@@ -2689,18 +2693,18 @@ impl<'a> ActionManager<'a> {
 
         // Create RPC client with configured network
         let rpc_endpoint = network.endpoint().to_string();
-        log::info!("***CRYPTO*** Creating RPC client for endpoint: {}", rpc_endpoint);
+        log::debug!("***CRYPTO*** Creating RPC client for endpoint: {}", rpc_endpoint);
         let rpc_client = SuiRpcClient::new(rpc_endpoint);
 
         // Fetch gas objects
-        log::info!("***CRYPTO*** Fetching gas objects for address: {}", address_str);
+        log::debug!("***CRYPTO*** Fetching gas objects for address: {}", address_str);
         let gas_response = match rpc_client.get_gas_objects(&address_str, Some(50)) {
             Ok(response) => {
-                log::info!("***CRYPTO*** Gas objects fetched successfully, count: {}", response.data.len());
+                log::debug!("***CRYPTO*** Gas objects fetched successfully, count: {}", response.data.len());
                 response
             }
             Err(e) => {
-                log::info!("***CRYPTO*** Gas fetch failed: {:?}", e);
+                log::debug!("***CRYPTO*** Gas fetch failed: {:?}", e);
                 self.modals.dynamic_notification_close().ok();
                 self.report_err("Failed to fetch gas objects from network", Some(e));
                 return;
@@ -2714,7 +2718,7 @@ impl<'a> ActionManager<'a> {
         let formatted_output = match SuiRpcClient::format_gas_objects(&gas_response.data) {
             Ok(output) => output,
             Err(e) => {
-                log::info!("***CRYPTO*** Failed to format gas objects: {:?}", e);
+                log::debug!("***CRYPTO*** Failed to format gas objects: {:?}", e);
                 self.report_err("Failed to format gas objects", Some(e));
                 return;
             }
@@ -2724,16 +2728,16 @@ impl<'a> ActionManager<'a> {
         let full_message =
             format!("Sui Address:\n{}\n\nNetwork: {}\n\n{}", address_str, network.name(), formatted_output);
 
-        log::info!("***CRYPTO*** Displaying gas objects");
+        log::debug!("***CRYPTO*** Displaying gas objects");
         match self.modals.show_notification(&full_message, None) {
-            Ok(_) => log::info!("***CRYPTO*** Gas objects displayed successfully"),
+            Ok(_) => log::debug!("***CRYPTO*** Gas objects displayed successfully"),
             Err(e) => {
-                log::info!("***CRYPTO*** Display failed: {:?}", e);
+                log::debug!("***CRYPTO*** Display failed: {:?}", e);
                 // If it fails, show a shorter version
                 self.modals.show_notification("Failed to display gas objects (too much data)", None).ok();
             }
         }
-        log::info!("***CRYPTO*** View Gas Objects completed!");
+        log::debug!("***CRYPTO*** View Gas Objects completed!");
     }
 
     #[cfg(feature = "crypto-wallet")]
@@ -2744,7 +2748,7 @@ impl<'a> ActionManager<'a> {
         };
         use bip39::Mnemonic;
 
-        log::info!("***CRYPTO*** Transfer SUI Stage 2 - processing entry: {}", entry.description);
+        log::debug!("***CRYPTO*** Transfer SUI Stage 2 - processing entry: {}", entry.description);
 
         // Verify this is a crypto entry
         if entry.mode != VaultMode::Crypto {
@@ -2753,17 +2757,17 @@ impl<'a> ActionManager<'a> {
         }
 
         // Get the crypto seed record
-        log::info!("***CRYPTO*** Loading seed record...");
+        log::debug!("***CRYPTO*** Loading seed record...");
         let guid = entry.key_guid.as_str();
         let storage = self.storage.borrow_mut();
         let record: storage::CryptoSeedRecord =
             match storage.get_record(&storage::ContentKind::CryptoSeed, guid) {
                 Ok(record) => {
-                    log::info!("***CRYPTO*** Record loaded successfully");
+                    log::debug!("***CRYPTO*** Record loaded successfully");
                     record
                 }
                 Err(error) => {
-                    log::info!("***CRYPTO*** Failed to load record: {:?}", error);
+                    log::debug!("***CRYPTO*** Failed to load record: {:?}", error);
                     self.report_err("Failed to load wallet", Some(error));
                     return;
                 }
@@ -2771,7 +2775,7 @@ impl<'a> ActionManager<'a> {
         drop(storage);
 
         // Prompt for recipient address
-        log::info!("***CRYPTO*** Prompting for recipient address...");
+        log::debug!("***CRYPTO*** Prompting for recipient address...");
         let addr_prompt = self
             .modals
             .alert_builder("Enter recipient address:\n(0x...)")
@@ -2781,11 +2785,11 @@ impl<'a> ActionManager<'a> {
 
         let addr_content = addr_prompt.content();
         if addr_content.len() == 0 || addr_content[0].content.is_empty() {
-            log::info!("***CRYPTO*** User cancelled (empty address)");
+            log::debug!("***CRYPTO*** User cancelled (empty address)");
             return;
         }
         let recipient_str = addr_content[0].content.as_str();
-        log::info!("***CRYPTO*** Recipient: {}", recipient_str);
+        log::debug!("***CRYPTO*** Recipient: {}", recipient_str);
 
         // Parse recipient address
         let recipient = match crate::crypto::sui::parse_address(recipient_str) {
@@ -2797,7 +2801,7 @@ impl<'a> ActionManager<'a> {
         };
 
         // Prompt for amount in SUI
-        log::info!("***CRYPTO*** Prompting for amount...");
+        log::debug!("***CRYPTO*** Prompting for amount...");
         let amount_prompt = self
             .modals
             .alert_builder("Enter amount in SUI:\n(e.g., 1.5)")
@@ -2807,30 +2811,31 @@ impl<'a> ActionManager<'a> {
 
         let amount_content = amount_prompt.content();
         if amount_content.len() == 0 || amount_content[0].content.is_empty() {
-            log::info!("***CRYPTO*** User cancelled (empty amount)");
+            log::debug!("***CRYPTO*** User cancelled (empty amount)");
             return;
         }
         let amount_str = amount_content[0].content.as_str();
 
-        // Parse amount (convert SUI to MIST)
-        let amount_sui: f64 = match amount_str.parse() {
-            Ok(amt) => amt,
-            Err(_) => {
-                self.report_err("Invalid amount format", None::<std::io::Error>);
+        // Parse amount to MIST using exact integer fixed-point (no float rounding).
+        let amount_mist = match parse_sui_to_mist(amount_str) {
+            Ok(m) => m,
+            Err(e) => {
+                self.report_err(e, None::<std::io::Error>);
                 return;
             }
         };
 
-        if amount_sui <= 0.0 {
+        if amount_mist == 0 {
             self.report_err("Amount must be greater than 0", None::<std::io::Error>);
             return;
         }
 
-        let amount_mist = (amount_sui * 1_000_000_000.0) as u64;
-        log::info!("***CRYPTO*** Amount: {} SUI ({} MIST)", amount_sui, amount_mist);
+        // Display string preserves the user's exact input; MIST is the source of truth.
+        let amount_sui = amount_str;
+        log::debug!("***CRYPTO*** Amount: {} MIST", amount_mist);
 
         // Prompt for password to decrypt the seed
-        log::info!("***CRYPTO*** Prompting for password...");
+        log::debug!("***CRYPTO*** Prompting for password...");
         let password_prompt = self
             .modals
             .alert_builder(&format!("Enter password to unlock wallet:\n{}", entry.description))
@@ -2843,7 +2848,7 @@ impl<'a> ActionManager<'a> {
             return;
         }
         let password = content[0].content.as_str();
-        log::info!("***CRYPTO*** Password received");
+        log::debug!("***CRYPTO*** Password received");
 
         // Decrypt and derive key (same as other functions)
         let encrypted_seed = match EncryptedSeed::from_bytes(&record.mnemonic_encrypted) {
@@ -2862,7 +2867,7 @@ impl<'a> ActionManager<'a> {
             }
         };
 
-        let mnemonic_str = match String::from_utf8(decrypted_bytes.as_slice().to_vec()) {
+        let mnemonic_str = match utf8_to_zeroizing(decrypted_bytes.as_slice()) {
             Ok(s) => s,
             Err(e) => {
                 self.report_err("Invalid mnemonic format", Some(e));
@@ -2870,7 +2875,7 @@ impl<'a> ActionManager<'a> {
             }
         };
 
-        let mnemonic = match Mnemonic::parse(&mnemonic_str) {
+        let mnemonic = match Mnemonic::parse(mnemonic_str.as_str()) {
             Ok(m) => m,
             Err(e) => {
                 self.report_err("Invalid mnemonic", Some(e));
@@ -2879,8 +2884,8 @@ impl<'a> ActionManager<'a> {
         };
 
         // Derive Sui key
-        let seed = mnemonic.to_seed("");
-        let master_key = match ExtendedKey::from_seed(&seed, KeyDerivationType::Ed25519) {
+        let seed = zeroize::Zeroizing::new(mnemonic.to_seed(""));
+        let master_key = match ExtendedKey::from_seed(&seed[..], KeyDerivationType::Ed25519) {
             Ok(key) => key,
             Err(e) => {
                 self.report_err("Key derivation failed", Some(e));
@@ -2907,7 +2912,7 @@ impl<'a> ActionManager<'a> {
         };
 
         let sender_addr = signer.sui_address();
-        log::info!("***CRYPTO*** Sender address: {}", signer.address_string());
+        log::debug!("***CRYPTO*** Sender address: {}", signer.address_string());
 
         // Get configured network and fetch gas objects
         let network = self.get_sui_network();
@@ -2959,7 +2964,7 @@ impl<'a> ActionManager<'a> {
         let gas_budget = 10_000_000u64; // 0.01 SUI for gas budget
 
         // Build transaction
-        log::info!("***CRYPTO*** Building transfer transaction...");
+        log::debug!("***CRYPTO*** Building transfer transaction...");
         let transaction = match build_transfer_transaction(
             *sender_addr,
             recipient,
@@ -3014,13 +3019,13 @@ impl<'a> ActionManager<'a> {
             || confirm_content[0].content.is_empty()
             || confirm_content[0].content.as_str().to_lowercase() != "yes"
         {
-            log::info!("***CRYPTO*** User cancelled transaction");
+            log::debug!("***CRYPTO*** User cancelled transaction");
             self.modals.show_notification("Transaction cancelled", None).ok();
             return;
         }
 
         // Sign transaction
-        log::info!("***CRYPTO*** Signing transaction...");
+        log::debug!("***CRYPTO*** Signing transaction...");
         self.modals.dynamic_notification(Some("Signing transaction..."), None).ok();
 
         let (tx_base64, sig_base64) = match sign_transaction(&transaction, &signer) {
@@ -3034,9 +3039,9 @@ impl<'a> ActionManager<'a> {
 
         self.modals.dynamic_notification_close().ok();
 
-        log::info!("***CRYPTO*** Transaction signed successfully");
-        log::info!("***CRYPTO*** TX (base64): {}", tx_base64);
-        log::info!("***CRYPTO*** Sig (base64): {}", sig_base64);
+        log::debug!("***CRYPTO*** Transaction signed successfully");
+        // Do not log the signed transaction or signature bytes — they are sensitive
+        // (a broadcastable signed payload). The user sees them in the UI / QR.
 
         // Display result
         let result_message = format!(
@@ -3055,21 +3060,21 @@ impl<'a> ActionManager<'a> {
             Submit to {} network via:\n\
             sui client execute-signed-tx",
             amount_sui,
-            &recipient_str[..20],
-            &tx_base64[..60],
-            &sig_base64[..60],
+            truncate_str(&recipient_str, 20),
+            truncate_str(&tx_base64, 60),
+            truncate_str(&sig_base64, 60),
             network.name(),
         );
 
         match self.modals.show_notification(&result_message, None) {
-            Ok(_) => log::info!("***CRYPTO*** Transaction result displayed"),
+            Ok(_) => log::debug!("***CRYPTO*** Transaction result displayed"),
             Err(e) => {
-                log::info!("***CRYPTO*** Display failed: {:?}", e);
+                log::debug!("***CRYPTO*** Display failed: {:?}", e);
                 self.modals.show_notification("Transaction signed! Check logs for details.", None).ok();
             }
         }
 
-        log::info!("***CRYPTO*** Transfer SUI completed!");
+        log::debug!("***CRYPTO*** Transfer SUI completed!");
     }
 
     #[cfg(feature = "crypto-wallet")]
@@ -3129,11 +3134,11 @@ impl<'a> ActionManager<'a> {
     pub(crate) fn menu_configure_rpc(&mut self) {
         use crate::crypto::SuiNetwork;
 
-        log::info!("***CRYPTO*** Configure RPC menu");
+        log::debug!("***CRYPTO*** Configure RPC menu");
 
         // Get current network
         let current_network = self.get_sui_network();
-        log::info!("***CRYPTO*** Current network: {}", current_network.name());
+        log::debug!("***CRYPTO*** Current network: {}", current_network.name());
 
         // Add network options to the radiobutton list
         for network_name in SuiNetwork::all_names() {
@@ -3149,12 +3154,12 @@ impl<'a> ActionManager<'a> {
 
         match self.modals.get_radiobutton(&prompt) {
             Ok(selected_name) => {
-                log::info!("***CRYPTO*** Selected network: {}", selected_name);
+                log::debug!("***CRYPTO*** Selected network: {}", selected_name);
                 if let Some(network) = SuiNetwork::from_name(&selected_name) {
                     // Save the network preference
                     match self.set_sui_network(network) {
                         Ok(_) => {
-                            log::info!("***CRYPTO*** Network preference saved: {}", network.name());
+                            log::debug!("***CRYPTO*** Network preference saved: {}", network.name());
                             let confirmation = format!(
                                 "Network Updated!\n\nNew network: {}\nEndpoint: {}",
                                 network.name(),
@@ -3172,7 +3177,7 @@ impl<'a> ActionManager<'a> {
                 }
             }
             Err(e) => {
-                log::info!("***CRYPTO*** Network selection cancelled or failed: {:?}", e);
+                log::debug!("***CRYPTO*** Network selection cancelled or failed: {:?}", e);
             }
         }
     }
@@ -3212,6 +3217,81 @@ pub(crate) fn name_validator(input: &TextEntryPayload) -> Option<String> {
         None
     }
 }
+/// Truncate a string to at most `n` chars without panicking on short strings or
+/// splitting a multi-byte UTF-8 char (raw `&s[..n]` slicing does both).
+#[cfg(feature = "crypto-wallet")]
+fn truncate_str(s: &str, n: usize) -> &str {
+    match s.char_indices().nth(n) {
+        Some((idx, _)) => &s[..idx],
+        None => s,
+    }
+}
+
+/// Parse a decimal SUI amount string into MIST (1 SUI = 1e9 MIST) using exact
+/// integer fixed-point arithmetic. Avoids the float rounding of `(x * 1e9) as u64`,
+/// which can mis-send funds for amounts not exactly representable in f64.
+#[cfg(feature = "crypto-wallet")]
+fn parse_sui_to_mist(s: &str) -> core::result::Result<u64, &'static str> {
+    const DECIMALS: usize = 9;
+    let s = s.trim();
+    if s.is_empty() {
+        return Err("Empty amount");
+    }
+    let (int_part, frac_part) = match s.split_once('.') {
+        Some((i, f)) => (i, f),
+        None => (s, ""),
+    };
+    if int_part.is_empty() && frac_part.is_empty() {
+        return Err("Invalid amount format");
+    }
+    if !int_part.chars().all(|c| c.is_ascii_digit())
+        || !frac_part.chars().all(|c| c.is_ascii_digit())
+    {
+        return Err("Invalid amount format");
+    }
+    if frac_part.len() > DECIMALS {
+        return Err("Too many decimal places (max 9)");
+    }
+    let int_val: u64 = if int_part.is_empty() {
+        0
+    } else {
+        int_part.parse().map_err(|_| "Amount too large")?
+    };
+    // Right-pad the fractional digits to exactly 9 places.
+    let mut frac_digits = [b'0'; DECIMALS];
+    frac_digits[..frac_part.len()].copy_from_slice(frac_part.as_bytes());
+    let frac_val: u64 = core::str::from_utf8(&frac_digits)
+        .unwrap()
+        .parse()
+        .map_err(|_| "Invalid amount format")?;
+    int_val
+        .checked_mul(1_000_000_000)
+        .and_then(|whole| whole.checked_add(frac_val))
+        .ok_or("Amount too large")
+}
+
+/// Constant-time byte-slice equality, to avoid leaking match-length via early-exit
+/// when comparing secret-derived values (e.g. password confirmation).
+#[cfg(feature = "crypto-wallet")]
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+/// Convert decrypted (secret) bytes into a UTF-8 string wrapped in `Zeroizing`,
+/// so the plaintext mnemonic is wiped from memory on drop instead of lingering in
+/// a plain `String`.
+#[cfg(feature = "crypto-wallet")]
+fn utf8_to_zeroizing(bytes: &[u8]) -> core::result::Result<zeroize::Zeroizing<String>, std::string::FromUtf8Error> {
+    String::from_utf8(bytes.to_vec()).map(zeroize::Zeroizing::new)
+}
+
 pub(crate) fn password_validator(input: &TextEntryPayload) -> Option<String> {
     let proposed_name = input.as_str();
     if proposed_name.contains(['\n']) {

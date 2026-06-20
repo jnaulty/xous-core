@@ -1,7 +1,14 @@
-//! Synchronous Sui RPC client
+//! Synchronous Sui RPC client (GraphQL).
 //!
-//! This module provides synchronous HTTP calls to Sui fullnode JSON-RPC API
-//! using ureq (NO tokio/async required).
+//! Sui's JSON-RPC interface is being sunset (~July 2026). Its replacements are
+//! gRPC and GraphQL. gRPC requires an async runtime (tonic/tokio), which this
+//! embedded, no-tokio target avoids, so we target the GraphQL RPC, which is plain
+//! HTTP POST + JSON and works over synchronous `ureq` — same transport shape as
+//! the old JSON-RPC client.
+//!
+//! The public surface (`SuiRpcClient`, `CoinObject`, `GetCoinsResponse`,
+//! `get_gas_objects`, `get_reference_gas_price`, `execute_transaction`) is
+//! preserved; only the wire protocol changed.
 
 use crate::crypto::error::{CryptoError, Result};
 use serde::{Deserialize, Serialize};
@@ -17,12 +24,12 @@ pub enum SuiNetwork {
 }
 
 impl SuiNetwork {
-    /// Get the RPC endpoint URL for this network
+    /// Get the GraphQL RPC endpoint URL for this network.
     pub fn endpoint(&self) -> &'static str {
         match self {
-            SuiNetwork::Mainnet => "https://fullnode.mainnet.sui.io:443",
-            SuiNetwork::Testnet => "https://fullnode.testnet.sui.io:443",
-            SuiNetwork::Devnet => "https://fullnode.devnet.sui.io:443",
+            SuiNetwork::Mainnet => "https://graphql.mainnet.sui.io/graphql",
+            SuiNetwork::Testnet => "https://graphql.testnet.sui.io/graphql",
+            SuiNetwork::Devnet => "https://graphql.devnet.sui.io/graphql",
         }
     }
 
@@ -131,48 +138,62 @@ impl SuiRpcClient {
         Self { endpoint, agent }
     }
 
-    /// Make a JSON-RPC call
-    fn call_rpc(&self, method: &str, params: Value) -> Result<Value> {
-        let request_body = json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": method,
-            "params": params,
-        });
-
+    /// Execute a GraphQL query/mutation and return the `data` object.
+    ///
+    /// Errors reported by the server (the `errors` array) are surfaced as
+    /// `RpcError`. Values are inlined into `query` by the callers below; all
+    /// inputs are controlled (hex addresses, fixed type strings, base64), so no
+    /// untrusted interpolation occurs.
+    fn graphql(&self, query: String) -> Result<Value> {
         let response = self.agent
             .post(&self.endpoint)
             .set("Content-Type", "application/json")
-            .send_json(request_body)?;
+            .send_json(json!({ "query": query }))?;
 
         let response_json: Value = response.into_json()?;
 
-        // Check for RPC error
-        if let Some(error) = response_json.get("error") {
-            return Err(CryptoError::RpcError(format!("RPC error: {}", error)));
+        if let Some(errors) = response_json.get("errors") {
+            if !errors.is_null() {
+                return Err(CryptoError::RpcError(format!("GraphQL error: {}", errors)));
+            }
         }
 
-        // Extract result
-        response_json.get("result")
+        response_json.get("data")
             .cloned()
-            .ok_or_else(|| CryptoError::RpcError("Missing result in response".into()))
+            .ok_or_else(|| CryptoError::RpcError("Missing data in GraphQL response".into()))
     }
 
-    /// Get all balances for an address
+    /// Get all balances for an address, grouped by coin type.
     ///
-    /// # Arguments
-    /// * `address` - Sui address (e.g., "0x...")
+    /// Returns `[{ "coinType", "totalBalance" }, ...]` (a subset of the old
+    /// JSON-RPC shape — the fields callers actually consume).
     pub fn get_all_balances(&self, address: &str) -> Result<Value> {
-        self.call_rpc("suix_getAllBalances", json!([address]))
+        let query = format!(
+            "{{ address(address: \"{}\") {{ balances {{ nodes {{ coinType {{ repr }} totalBalance }} }} }} }}",
+            address
+        );
+        let data = self.graphql(query)?;
+        let nodes = data["address"]["balances"]["nodes"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let out: Vec<Value> = nodes
+            .iter()
+            .map(|n| {
+                json!({
+                    "coinType": n["coinType"]["repr"],
+                    "totalBalance": n["totalBalance"],
+                })
+            })
+            .collect();
+        Ok(Value::Array(out))
     }
 
-    /// Get coins for an address
+    /// Get coins of a given type for an address.
     ///
-    /// # Arguments
-    /// * `address` - Sui address
-    /// * `coin_type` - Optional coin type (e.g., "0x2::sui::SUI")
-    /// * `cursor` - Optional pagination cursor
-    /// * `limit` - Optional limit (default 50)
+    /// Returns the same shape the old JSON-RPC `suix_getCoins` did
+    /// (`{ data: [CoinObject...], nextCursor, hasNextPage }`) so `CoinObject`
+    /// deserialization and `get_gas_objects` are unchanged.
     pub fn get_coins(
         &self,
         address: &str,
@@ -180,77 +201,102 @@ impl SuiRpcClient {
         cursor: Option<&str>,
         limit: Option<u32>,
     ) -> Result<Value> {
-        let params = json!([
+        let coin_type = coin_type.unwrap_or("0x2::sui::SUI");
+        let after = match cursor {
+            Some(c) => format!(", after: \"{}\"", c),
+            None => String::new(),
+        };
+        // The object's Move type is Coin<coin_type>, not coin_type itself.
+        let query = format!(
+            "{{ address(address: \"{}\") {{ objects(first: {}{}, filter: {{ type: \"0x2::coin::Coin<{}>\" }}) \
+             {{ nodes {{ address version digest contents {{ json }} }} pageInfo {{ hasNextPage endCursor }} }} }} }}",
             address,
-            coin_type,
-            cursor,
             limit.unwrap_or(50),
-        ]);
+            after,
+            coin_type,
+        );
+        let data = self.graphql(query)?;
+        let objects = &data["address"]["objects"];
+        let nodes = objects["nodes"].as_array().cloned().unwrap_or_default();
 
-        self.call_rpc("suix_getCoins", params)
+        let coins: Vec<Value> = nodes
+            .iter()
+            .map(|n| {
+                json!({
+                    "coinType": coin_type,
+                    "coinObjectId": n["address"],
+                    // GraphQL returns version as an integer; CoinObject wants a string.
+                    "version": n["version"].to_string().trim_matches('"').to_string(),
+                    "digest": n["digest"],
+                    "balance": n["contents"]["json"]["balance"],
+                })
+            })
+            .collect();
+
+        Ok(json!({
+            "data": coins,
+            "nextCursor": objects["pageInfo"]["endCursor"],
+            "hasNextPage": objects["pageInfo"]["hasNextPage"].as_bool().unwrap_or(false),
+        }))
     }
 
-    /// Get reference gas price
+    /// Get the network reference gas price (MIST).
     pub fn get_reference_gas_price(&self) -> Result<u64> {
-        let result = self.call_rpc("suix_getReferenceGasPrice", json!([]))?;
-
-        result.as_str()
+        let data = self.graphql("{ epoch { referenceGasPrice } }".to_string())?;
+        data["epoch"]["referenceGasPrice"]
+            .as_str()
             .and_then(|s| s.parse::<u64>().ok())
             .ok_or_else(|| CryptoError::RpcError("Invalid gas price format".into()))
     }
 
-    /// Dry run a transaction to get gas estimation
+    /// Execute (broadcast) a signed transaction.
     ///
     /// # Arguments
-    /// * `tx_bytes` - Transaction bytes (base64 encoded)
-    pub fn dry_run_transaction(&self, tx_bytes: &str) -> Result<Value> {
-        self.call_rpc("sui_dryRunTransactionBlock", json!([tx_bytes]))
-    }
-
-    /// Execute a transaction block
+    /// * `tx_bytes` - BCS-serialized transaction data, base64-encoded.
+    /// * `signatures` - Canonical Sui signatures (flag||sig||pubkey), base64-encoded.
+    /// * `_request_type` - Ignored (the old JSON-RPC `WaitForLocalExecution` knob
+    ///   has no GraphQL equivalent); kept for source compatibility.
     ///
-    /// # Arguments
-    /// * `tx_bytes` - Transaction bytes (base64 encoded)
-    /// * `signatures` - Array of signatures (base64 encoded)
-    /// * `options` - Execution options
-    /// * `request_type` - Request type (e.g., "WaitForLocalExecution")
+    /// Returns `{ effects: { status, ... }, digest }` (status normalized to the
+    /// lowercase "success"/"failure" the old callers expect).
     pub fn execute_transaction(
         &self,
         tx_bytes: &str,
         signatures: Vec<String>,
-        request_type: &str,
+        _request_type: &str,
     ) -> Result<Value> {
-        let params = json!([
-            tx_bytes,
-            signatures,
-            {
-                "showInput": true,
-                "showEffects": true,
-                "showEvents": true,
-                "showObjectChanges": true,
-                "showBalanceChanges": true,
-            },
-            request_type,
-        ]);
-
-        self.call_rpc("sui_executeTransactionBlock", params)
+        let sigs = signatures
+            .iter()
+            .map(|s| format!("\"{}\"", s))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let query = format!(
+            "mutation {{ executeTransaction(transactionDataBcs: \"{}\", signatures: [{}]) \
+             {{ effects {{ status transactionDigest: digest }} }} }}",
+            tx_bytes, sigs,
+        );
+        let data = self.graphql(query)?;
+        let effects = &data["executeTransaction"]["effects"];
+        // Normalize the GraphQL ExecutionStatus enum (e.g. "SUCCESS") to the
+        // lowercase string the existing callers/tests compare against.
+        let status = match effects["status"].as_str() {
+            Some(s) if s.eq_ignore_ascii_case("success") => "success",
+            Some(_) => "failure",
+            None => "unknown",
+        };
+        Ok(json!({
+            "effects": { "status": { "status": status } },
+            "digest": effects["transactionDigest"],
+        }))
     }
 
-    /// Get transaction details
-    ///
-    /// # Arguments
-    /// * `digest` - Transaction digest
+    /// Get transaction effects by digest.
     pub fn get_transaction(&self, digest: &str) -> Result<Value> {
-        let params = json!([
-            digest,
-            {
-                "showInput": true,
-                "showEffects": true,
-                "showEvents": true,
-            },
-        ]);
-
-        self.call_rpc("sui_getTransactionBlock", params)
+        let query = format!(
+            "{{ transactionEffects(digest: \"{}\") {{ status executionError digest }} }}",
+            digest
+        );
+        self.graphql(query)
     }
 
     /// Get gas objects for an address (SUI coins only)
@@ -325,7 +371,7 @@ mod tests {
     #[test]
     #[ignore] // Requires network access
     fn test_get_reference_gas_price() {
-        let client = SuiRpcClient::new("https://fullnode.mainnet.sui.io:443".to_string());
+        let client = SuiRpcClient::new(SuiNetwork::Mainnet.endpoint().to_string());
         let gas_price = client.get_reference_gas_price();
         assert!(gas_price.is_ok());
     }
