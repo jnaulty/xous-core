@@ -336,6 +336,8 @@ Verify Ed25519 message signing functionality.
 ### Objective
 Verify end-to-end SUI transfer transaction creation and signing.
 
+> **Note**: A digest encoding bug was found and fixed on Oct 15, 2025 at 19:15. If you encounter "Invalid gas digest" error, ensure you're using the latest build with the base58 digest decoding fix.
+
 ### Prerequisites
 - Wallet with gas objects (from TC4)
 - Recipient address (use test address or create second wallet)

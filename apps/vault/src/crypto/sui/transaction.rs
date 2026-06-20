@@ -40,12 +40,16 @@ pub fn build_transfer_transaction(
         .parse::<u64>()
         .map_err(|_| CryptoError::SuiError("Invalid gas version".into()))?;
 
-    // Parse digest
-    let gas_digest_bytes =
-        hex::decode(&gas_object.digest).map_err(|_| CryptoError::SuiError("Invalid gas digest".into()))?;
+    // Parse digest - Sui uses base58 encoding for digests
+    let gas_digest_bytes = bs58::decode(&gas_object.digest)
+        .into_vec()
+        .map_err(|_| CryptoError::SuiError(format!("Invalid gas digest (not valid base58): {}", gas_object.digest)))?;
 
     if gas_digest_bytes.len() != 32 {
-        return Err(CryptoError::SuiError("Gas digest must be 32 bytes".into()));
+        return Err(CryptoError::SuiError(format!(
+            "Gas digest must be 32 bytes, got {} bytes",
+            gas_digest_bytes.len()
+        )));
     }
 
     let mut digest_array = [0u8; 32];
@@ -138,12 +142,15 @@ mod tests {
             Address::from_hex("0x0000000000000000000000000000000000000000000000000000000000000002")
                 .expect("valid recipient");
 
-        // Create mock gas object
+        // Create mock gas object with base58-encoded digest
+        let digest_bytes = [0u8; 32];
+        let digest_base58 = bs58::encode(&digest_bytes).into_string();
+
         let gas_object = CoinObject {
             coin_type: "0x2::sui::SUI".to_string(),
             coin_object_id: "0x0000000000000000000000000000000000000000000000000000000000000100".to_string(),
             version: "1".to_string(),
-            digest: "0000000000000000000000000000000000000000000000000000000000000000".to_string(),
+            digest: digest_base58,
             balance: "2000000000".to_string(), // 2 SUI
         };
 
@@ -175,11 +182,14 @@ mod tests {
                 .expect("valid recipient");
 
         // Invalid gas object ID (not hex)
+        let digest_bytes = [0u8; 32];
+        let digest_base58 = bs58::encode(&digest_bytes).into_string();
+
         let gas_object = CoinObject {
             coin_type: "0x2::sui::SUI".to_string(),
             coin_object_id: "not_a_valid_hex".to_string(),
             version: "1".to_string(),
-            digest: "0000000000000000000000000000000000000000000000000000000000000000".to_string(),
+            digest: digest_base58,
             balance: "2000000000".to_string(),
         };
 
@@ -197,19 +207,19 @@ mod tests {
             Address::from_hex("0x0000000000000000000000000000000000000000000000000000000000000002")
                 .expect("valid recipient");
 
-        // Invalid digest (wrong length)
+        // Invalid digest (not valid base58)
         let gas_object = CoinObject {
             coin_type: "0x2::sui::SUI".to_string(),
             coin_object_id: "0x0000000000000000000000000000000000000000000000000000000000000100".to_string(),
             version: "1".to_string(),
-            digest: "00".to_string(), // Too short
+            digest: "not_valid_base58!!!".to_string(), // Invalid base58
             balance: "2000000000".to_string(),
         };
 
         let result =
             build_transfer_transaction(sender, recipient, 1_000_000_000, &gas_object, 10_000_000, 1000);
 
-        assert!(result.is_err(), "Should fail with invalid digest length");
+        assert!(result.is_err(), "Should fail with invalid digest");
     }
 
     #[test]
@@ -234,11 +244,14 @@ mod tests {
             Address::from_hex("0x0000000000000000000000000000000000000000000000000000000000000002")
                 .expect("valid recipient");
 
+        let digest_bytes = [0u8; 32];
+        let digest_base58 = bs58::encode(&digest_bytes).into_string();
+
         let gas_object = CoinObject {
             coin_type: "0x2::sui::SUI".to_string(),
             coin_object_id: "0x0000000000000000000000000000000000000000000000000000000000000100".to_string(),
             version: "1".to_string(),
-            digest: "0000000000000000000000000000000000000000000000000000000000000000".to_string(),
+            digest: digest_base58,
             balance: "2000000000".to_string(),
         };
 
@@ -272,11 +285,14 @@ mod tests {
             Address::from_hex("0x0000000000000000000000000000000000000000000000000000000000000002")
                 .expect("valid recipient");
 
+        let digest_bytes = [0u8; 32];
+        let digest_base58 = bs58::encode(&digest_bytes).into_string();
+
         let gas_object = CoinObject {
             coin_type: "0x2::sui::SUI".to_string(),
             coin_object_id: "0x0000000000000000000000000000000000000000000000000000000000000100".to_string(),
             version: "1".to_string(),
-            digest: "0000000000000000000000000000000000000000000000000000000000000000".to_string(),
+            digest: digest_base58,
             balance: "2000000000".to_string(),
         };
 

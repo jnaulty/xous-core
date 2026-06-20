@@ -357,4 +357,234 @@ mod tests {
         assert!(DerivationPath::from_str("44'/0'/0'").is_err());
         assert!(DerivationPath::from_str("m/44'/invalid/0'").is_err());
     }
+
+    // ========== BIP32 Test Vectors (from official BIP-0032 spec) ==========
+
+    /// BIP32 Test Vector 1 - Master key from seed
+    #[test]
+    fn test_bip32_vector1_master_key() {
+        let seed = hex::decode("000102030405060708090a0b0c0d0e0f").unwrap();
+        let master = ExtendedKey::from_seed(&seed, KeyDerivationType::Secp256k1).unwrap();
+
+        let private_key = master.key.private_key().unwrap();
+        assert_eq!(
+            hex::encode(private_key),
+            "e8f32e723decf4051aefac8e2c93c9c5b214313817cdb01a1494b917c8436b35"
+        );
+        assert_eq!(
+            hex::encode(master.chain_code),
+            "873dff81c02f525623fd1fe5167eac3a55a049de3d314bb42ee227ffed37d508"
+        );
+        assert_eq!(master.depth, 0);
+    }
+
+    /// BIP32 Test Vector 1 - Derive m/0'
+    #[test]
+    fn test_bip32_vector1_derive_0h() {
+        let seed = hex::decode("000102030405060708090a0b0c0d0e0f").unwrap();
+        let master = ExtendedKey::from_seed(&seed, KeyDerivationType::Secp256k1).unwrap();
+        let child = master.derive_path("m/0'").unwrap();
+
+        let private_key = child.key.private_key().unwrap();
+        assert_eq!(
+            hex::encode(private_key),
+            "edb2e14f9ee77d26dd93b4ecede8d16ed408ce149b6cd80b0715a2d911a0afea"
+        );
+        assert_eq!(
+            hex::encode(child.chain_code),
+            "47fdacbd0f1097043b78c63c20c34ef4ed9a111d980047ad16282c7ae6236141"
+        );
+        assert_eq!(child.depth, 1);
+    }
+
+    /// BIP32 Test Vector 1 - Derive m/0'/1
+    #[test]
+    fn test_bip32_vector1_derive_0h_1() {
+        let seed = hex::decode("000102030405060708090a0b0c0d0e0f").unwrap();
+        let master = ExtendedKey::from_seed(&seed, KeyDerivationType::Secp256k1).unwrap();
+        let child = master.derive_path("m/0'/1").unwrap();
+
+        let private_key = child.key.private_key().unwrap();
+        assert_eq!(
+            hex::encode(private_key),
+            "3c6cb8d0f6a264c91ea8b5030fadaa8e538b020f0a387421a12de9319dc93368"
+        );
+        assert_eq!(
+            hex::encode(child.chain_code),
+            "2a7857631386ba23dacac34180dd1983734e444fdbf774041578e9b6adb37c19"
+        );
+        assert_eq!(child.depth, 2);
+    }
+
+    /// BIP32 Test Vector 2 - Longer seed
+    #[test]
+    fn test_bip32_vector2_master_key() {
+        let seed = hex::decode(
+            "fffcf9f6f3f0edeae7e4e1dedbd8d5d2cfccc9c6c3c0bdbab7b4b1aeaba8a5a29f9c999693908d8a8784817e7b7875726f6c696663605d5a5754514e4b484542"
+        ).unwrap();
+        let master = ExtendedKey::from_seed(&seed, KeyDerivationType::Secp256k1).unwrap();
+
+        let private_key = master.key.private_key().unwrap();
+        assert_eq!(
+            hex::encode(private_key),
+            "4b03d6fc340455b363f51020ad3ecca4f0850280cf436c70c727923f6db46c3e"
+        );
+        assert_eq!(
+            hex::encode(master.chain_code),
+            "60499f801b896d83179a4374aeb7822aaeaceaa0db1f85ee3e904c4defbd9689"
+        );
+    }
+
+    /// BIP32 Test Vector 2 - Derive m/0
+    #[test]
+    fn test_bip32_vector2_derive_0() {
+        let seed = hex::decode(
+            "fffcf9f6f3f0edeae7e4e1dedbd8d5d2cfccc9c6c3c0bdbab7b4b1aeaba8a5a29f9c999693908d8a8784817e7b7875726f6c696663605d5a5754514e4b484542"
+        ).unwrap();
+        let master = ExtendedKey::from_seed(&seed, KeyDerivationType::Secp256k1).unwrap();
+        let child = master.derive_path("m/0").unwrap();
+
+        let private_key = child.key.private_key().unwrap();
+        assert_eq!(
+            hex::encode(private_key),
+            "abe74a98f6c7eabee0428f53798f0ab8aa1bd37873999041703c742f15ac7e1e"
+        );
+        assert_eq!(
+            hex::encode(child.chain_code),
+            "f0909affaa7ee7abe5dd4e100598d4dc53cd709d5a5c2cac40e7412f232f7c9c"
+        );
+    }
+
+    // ========== SLIP-0010 Ed25519 Test Vectors ==========
+
+    /// SLIP-0010 Test Vector 1 - Ed25519 master key
+    #[test]
+    fn test_slip0010_ed25519_master_key() {
+        let seed = hex::decode("000102030405060708090a0b0c0d0e0f").unwrap();
+        let master = ExtendedKey::from_seed(&seed, KeyDerivationType::Ed25519).unwrap();
+
+        let private_key = master.key.private_key().unwrap();
+        // SLIP-0010 Ed25519 master key from seed
+        assert_eq!(
+            hex::encode(private_key),
+            "2b4be7f19ee27bbf30c667b642d5f4aa69fd169872f8fc3059c08ebae2eb19e7"
+        );
+        assert_eq!(
+            hex::encode(master.chain_code),
+            "90046a93de5380a72b5e45010748567d5ea02bbf6522f979e05c0d8d8ca9fffb"
+        );
+    }
+
+    /// SLIP-0010 Test Vector 1 - Ed25519 derive m/0'
+    #[test]
+    fn test_slip0010_ed25519_derive_0h() {
+        let seed = hex::decode("000102030405060708090a0b0c0d0e0f").unwrap();
+        let master = ExtendedKey::from_seed(&seed, KeyDerivationType::Ed25519).unwrap();
+        let child = master.derive_path("m/0'").unwrap();
+
+        let private_key = child.key.private_key().unwrap();
+        assert_eq!(
+            hex::encode(private_key),
+            "68e0fe46dfb67e368c75379acec591dad19df3cde26e63b93a8e704f1dade7a3"
+        );
+        assert_eq!(
+            hex::encode(child.chain_code),
+            "8b59aa11380b624e81507a27fedda59fea6d0b779a778918a2fd3590e16e9c69"
+        );
+    }
+
+    /// Ed25519 requires hardened derivation only
+    #[test]
+    fn test_ed25519_non_hardened_fails() {
+        let seed = hex::decode("000102030405060708090a0b0c0d0e0f").unwrap();
+        let master = ExtendedKey::from_seed(&seed, KeyDerivationType::Ed25519).unwrap();
+
+        // Non-hardened derivation should fail for Ed25519
+        let result = master.derive_path("m/0");
+        assert!(result.is_err());
+    }
+
+    // ========== Seed Validation Tests ==========
+
+    #[test]
+    fn test_seed_too_short() {
+        let seed = vec![0u8; 15]; // Less than 16 bytes
+        let result = ExtendedKey::from_seed(&seed, KeyDerivationType::Secp256k1);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_seed_too_long() {
+        let seed = vec![0u8; 65]; // More than 64 bytes
+        let result = ExtendedKey::from_seed(&seed, KeyDerivationType::Secp256k1);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_seed_valid_lengths() {
+        // 16 bytes (minimum)
+        let seed16 = vec![0u8; 16];
+        assert!(ExtendedKey::from_seed(&seed16, KeyDerivationType::Secp256k1).is_ok());
+
+        // 32 bytes (common)
+        let seed32 = vec![0u8; 32];
+        assert!(ExtendedKey::from_seed(&seed32, KeyDerivationType::Secp256k1).is_ok());
+
+        // 64 bytes (maximum, from BIP39 seed)
+        let seed64 = vec![0u8; 64];
+        assert!(ExtendedKey::from_seed(&seed64, KeyDerivationType::Secp256k1).is_ok());
+    }
+
+    // ========== Path Parsing Edge Cases ==========
+
+    #[test]
+    fn test_path_with_h_hardened_notation() {
+        let path = DerivationPath::from_str("m/44h/0h/0h").unwrap();
+        assert_eq!(path.components.len(), 3);
+        assert_eq!(path.components[0], 44 | 0x8000_0000);
+        assert_eq!(path.components[1], 0 | 0x8000_0000);
+        assert_eq!(path.components[2], 0 | 0x8000_0000);
+    }
+
+    #[test]
+    fn test_path_uppercase_m() {
+        let path = DerivationPath::from_str("M/44'/0'/0'").unwrap();
+        assert_eq!(path.components.len(), 3);
+    }
+
+    #[test]
+    fn test_empty_path() {
+        let path = DerivationPath::from_str("m/").unwrap();
+        assert_eq!(path.components.len(), 0);
+    }
+
+    #[test]
+    fn test_deep_derivation_path() {
+        let seed = hex::decode("000102030405060708090a0b0c0d0e0f").unwrap();
+        let master = ExtendedKey::from_seed(&seed, KeyDerivationType::Secp256k1).unwrap();
+
+        // Bitcoin standard path: m/84'/0'/0'/0/0
+        let child = master.derive_path("m/84'/0'/0'/0/0").unwrap();
+        assert_eq!(child.depth, 5);
+    }
+
+    // ========== Public Key Generation Tests ==========
+
+    #[test]
+    fn test_secp256k1_public_key_compressed() {
+        let seed = hex::decode("000102030405060708090a0b0c0d0e0f").unwrap();
+        let master = ExtendedKey::from_seed(&seed, KeyDerivationType::Secp256k1).unwrap();
+        let pubkey = master.public_key().unwrap();
+
+        // Compressed secp256k1 public key is 33 bytes
+        assert_eq!(pubkey.len(), 33);
+        // Should start with 02 or 03 (compressed point prefix)
+        assert!(pubkey[0] == 0x02 || pubkey[0] == 0x03);
+
+        // Verify against BIP32 test vector 1 public key
+        assert_eq!(
+            hex::encode(&pubkey),
+            "0339a36013301597daef41fbe593a02cc513d0b55527ec2df1050e2e8ff49c85c2"
+        );
+    }
 }

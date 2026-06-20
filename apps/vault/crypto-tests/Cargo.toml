@@ -1,0 +1,40 @@
+[package]
+name = "vault-crypto-tests"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Keep this crate out of the xous-core workspace
+[workspace]
+
+# This is a standalone test crate for the vault crypto modules.
+# It runs on the host (not Xous) to enable CI/local testing.
+
+[dependencies]
+# Core crypto dependencies (same as vault's crypto-wallet feature)
+bip39 = { version = "2.0", default-features = false, features = ["std"] }
+k256 = { version = "0.13", default-features = false, features = ["ecdsa", "arithmetic"] }
+ripemd = { version = "0.1", default-features = false }
+bech32 = { version = "0.9", default-features = false }
+sha3 = { version = "0.10", default-features = false }
+sha2 = { version = "0.10" }
+bs58 = { version = "0.5", default-features = false, features = ["alloc"] }
+blake2 = { version = "0.10", default-features = false }
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
+argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
+zeroize = { version = "1.7", default-features = false, features = ["derive"] }
+hmac = "0.12"
+digest = "0.10"
+
+# Serialization
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+# Encoding utilities
+hex = { version = "0.4", default-features = false, features = ["alloc"] }
+base64ct = { version = "1.6", features = ["std"] }
+
+# Random (for tests)
+rand = "0.8"
+
+[dev-dependencies]
