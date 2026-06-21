@@ -657,7 +657,14 @@ impl<'a> ActionManager<'a> {
                     mnemonic_encrypted: encrypted.to_bytes(),
                     passphrase_hash: [0u8; 32], // Empty passphrase
                     fingerprint,
-                    networks: vec!["Bitcoin".to_string(), "Ethereum".to_string()],
+                    // Sui first — it's the chain with full transaction support.
+                    // The others derive correct addresses for receiving.
+                    networks: vec![
+                        "Sui".to_string(),
+                        "Bitcoin".to_string(),
+                        "Ethereum".to_string(),
+                        "Solana".to_string(),
+                    ],
                     default_account: 0,
                     notes: "".to_string(),
                     ctime: 0,
@@ -2147,7 +2154,6 @@ impl<'a> ActionManager<'a> {
     pub(crate) fn menu_view_address_stage2(&mut self, entry: SelectedEntry) {
         use crate::crypto::{
             Chain, EncryptedSeed, ExtendedKey, KeyDerivationType, SeedEncryption, SuiEd25519Signer,
-            generate_qr_ascii,
         };
         use bip39::Mnemonic;
 
@@ -2299,16 +2305,16 @@ impl<'a> ActionManager<'a> {
         let address_str = signer.address_string();
         log::debug!("***CRYPTO*** Address generated: {}", address_str);
 
-        // Display address information (without QR for now - notification size limit)
+        // A Sui address is identical on all networks (mainnet/testnet/devnet), so
+        // we don't label it with one. Render the address as a scannable QR via the
+        // notification's native qrtext support.
         log::debug!("***CRYPTO*** Displaying address...");
         let message = format!(
-            "Sui Address (Account {}):\n\n{}\n\nDerivation Path:\n{}\n\nNetwork: Sui Mainnet\n\nYou can scan this address with a QR code reader by exporting it to another app.",
+            "Sui Address (Account {}):\n\n{}\n\nDerivation Path:\n{}\n\nScan the QR code to receive funds.",
             record.default_account, address_str, sui_path
         );
 
-        log::debug!("***CRYPTO*** Showing notification with address");
-        log::debug!("***CRYPTO*** Message length: {} chars", message.len());
-        match self.modals.show_notification(&message, None) {
+        match self.modals.show_notification(&message, Some(&address_str)) {
             Ok(_) => log::debug!("***CRYPTO*** Notification displayed successfully"),
             Err(e) => {
                 log::debug!("***CRYPTO*** Notification failed: {:?}", e);
@@ -2513,19 +2519,8 @@ impl<'a> ActionManager<'a> {
         );
 
         log::debug!("***CRYPTO*** Showing signature result");
-        match self.modals.show_notification(&result_message, None) {
-            Ok(_) => log::debug!("***CRYPTO*** Signature displayed successfully"),
-            Err(e) => {
-                log::debug!("***CRYPTO*** Display failed: {:?}, trying shorter version", e);
-                // Try shorter version if it fails
-                let short_message = format!(
-                    "Signed!\n\nSignature:\n{}\n\nAddress:\n{}",
-                    &signature_hex[..signature_hex.len().min(100)],
-                    signer.address_string()
-                );
-                self.modals.show_notification(&short_message, None).ok();
-            }
-        }
+        // Render the signature as a scannable QR alongside the text.
+        self.modals.show_notification(&result_message, Some(&signature_hex)).ok();
         log::debug!("***CRYPTO*** Sign Message completed!");
     }
 
@@ -3037,40 +3032,51 @@ impl<'a> ActionManager<'a> {
             }
         };
 
+        log::debug!("***CRYPTO*** Transaction signed; broadcasting...");
+
+        // Broadcast the signed transaction on-device. The wallet already uses the
+        // network for gas/coin queries, so we submit directly rather than asking
+        // the user to copy out (untruncatable) base64 — the previous flow truncated
+        // the signed tx to 60 chars, which made manual submission impossible.
+        self.modals.dynamic_notification(Some("Broadcasting transaction..."), None).ok();
+        let exec = rpc_client.execute_transaction(&tx_base64, vec![sig_base64.clone()], "");
         self.modals.dynamic_notification_close().ok();
 
-        log::debug!("***CRYPTO*** Transaction signed successfully");
-        // Do not log the signed transaction or signature bytes — they are sensitive
-        // (a broadcastable signed payload). The user sees them in the UI / QR.
-
-        // Display result
-        let result_message = format!(
-            "Transaction Signed!\n\
-            ══════════════════\n\
-            \n\
-            Transfer: {} SUI\n\
-            To: {}...\n\
-            \n\
-            Transaction (base64):\n\
-            {}...\n\
-            \n\
-            Signature (base64):\n\
-            {}...\n\
-            \n\
-            Submit to {} network via:\n\
-            sui client execute-signed-tx",
-            amount_sui,
-            truncate_str(&recipient_str, 20),
-            truncate_str(&tx_base64, 60),
-            truncate_str(&sig_base64, 60),
-            network.name(),
-        );
-
-        match self.modals.show_notification(&result_message, None) {
-            Ok(_) => log::debug!("***CRYPTO*** Transaction result displayed"),
+        match exec {
+            Ok(result) => {
+                let status = result["effects"]["status"]["status"].as_str().unwrap_or("unknown");
+                let digest = result["digest"].as_str().unwrap_or("");
+                if status == "success" {
+                    let explorer =
+                        format!("https://suiscan.xyz/{}/tx/{}", network.name().to_lowercase(), digest);
+                    let msg = format!(
+                        "✓ Transaction Submitted\n\
+                        ══════════════════\n\n\
+                        Sent {} SUI\nTo:\n{}\n\n\
+                        Digest:\n{}\n\n\
+                        Scan the QR to view on explorer.",
+                        amount_sui, recipient_str, digest,
+                    );
+                    // QR of the explorer URL: scan with a phone to view the tx.
+                    self.modals.show_notification(&msg, Some(&explorer)).ok();
+                } else {
+                    self.modals
+                        .show_notification(
+                            &format!(
+                                "Transaction was submitted but failed on-chain (status: {}).\n\nDigest:\n{}",
+                                status, digest
+                            ),
+                            None,
+                        )
+                        .ok();
+                }
+            }
             Err(e) => {
-                log::debug!("***CRYPTO*** Display failed: {:?}", e);
-                self.modals.show_notification("Transaction signed! Check logs for details.", None).ok();
+                // Network/broadcast failure: the tx was signed but not submitted.
+                self.report_err(
+                    "Broadcast failed (network error). The transaction was signed but NOT submitted; no funds moved. Please retry.",
+                    Some(e),
+                );
             }
         }
 
@@ -3215,15 +3221,6 @@ pub(crate) fn name_validator(input: &TextEntryPayload) -> Option<String> {
         Some(String::from(t!("vault.illegal_char", locales::LANG)))
     } else {
         None
-    }
-}
-/// Truncate a string to at most `n` chars without panicking on short strings or
-/// splitting a multi-byte UTF-8 char (raw `&s[..n]` slicing does both).
-#[cfg(feature = "crypto-wallet")]
-fn truncate_str(s: &str, n: usize) -> &str {
-    match s.char_indices().nth(n) {
-        Some((idx, _)) => &s[..idx],
-        None => s,
     }
 }
 
