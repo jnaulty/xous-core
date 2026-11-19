@@ -3337,20 +3337,45 @@ impl<'a> ActionManager<'a> {
         let network = self.get_eth_network();
         self.modals.dynamic_notification(Some(&format!("Contacting Ethereum {}...", network.name())), None).ok();
         let rpc = EthRpcClient::new(network.endpoint());
-        let chain_state = (|| -> crate::crypto::Result<(u64, u64, u128, u128, u64, u128)> {
+        let chain_state = (|| -> crate::crypto::Result<(u64, u64, u128, u128, u128)> {
             let chain_id = rpc.chain_id()?;
             let nonce = rpc.nonce(&from)?;
             let base_fee = rpc.base_fee()?;
             let priority = rpc.max_priority_fee()?;
-            let gas = rpc.estimate_gas(&from, &to_hex, value)?;
             let balance = rpc.balance(&from)?;
-            Ok((chain_id, nonce, base_fee, priority, gas, balance))
+            Ok((chain_id, nonce, base_fee, priority, balance))
         })();
-        self.modals.dynamic_notification_close().ok();
-        let (chain_id, nonce, base_fee, priority, estimated_gas, balance) = match chain_state {
+        let (chain_id, nonce, base_fee, priority, balance) = match chain_state {
             Ok(v) => v,
             Err(e) => {
+                self.modals.dynamic_notification_close().ok();
                 self.report_err("Failed to query the Ethereum network", Some(e));
+                return;
+            }
+        };
+        // Check funds before gas estimation: nodes reject estimateGas from an
+        // underfunded sender with an opaque "OutOfFunds" error.
+        let min_needed = value.saturating_add((TRANSFER_GAS as u128).saturating_mul(base_fee.saturating_add(priority)));
+        if balance < min_needed {
+            self.modals.dynamic_notification_close().ok();
+            self.report_err(
+                &format!(
+                    "Insufficient balance on {}.\n\nBalance: {} ETH\nNeeded (amount + fee): about {} ETH\n\nFund this wallet's address:\n{}",
+                    network.name(),
+                    format_wei_as_eth(balance),
+                    format_wei_as_eth(min_needed),
+                    from
+                ),
+                None::<std::io::Error>,
+            );
+            return;
+        }
+        let estimated_gas = rpc.estimate_gas(&from, &to_hex, value);
+        self.modals.dynamic_notification_close().ok();
+        let estimated_gas = match estimated_gas {
+            Ok(g) => g,
+            Err(e) => {
+                self.report_err("The network could not estimate gas for this transfer", Some(e));
                 return;
             }
         };
