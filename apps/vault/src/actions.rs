@@ -567,6 +567,7 @@ impl<'a> ActionManager<'a> {
                         .modals
                         .alert_builder("Enter recovery phrase (12 or 24 words, space-separated)")
                         .field(None, Some(password_validator))
+                        .set_password() // mask the phrase on screen
                         .build()
                     {
                         Ok(text) => zeroize::Zeroizing::new(text.content()[0].content.clone()),
@@ -1331,16 +1332,14 @@ impl<'a> ActionManager<'a> {
 
     #[cfg(feature = "crypto-wallet")]
     fn prompt_seed_password(&self, prompt: &str) -> Option<zeroize::Zeroizing<String>> {
-        match self.modals.alert_builder(prompt).field(None, Some(password_validator)).build() {
+        // Masked on screen: shown as * except the last two characters.
+        match self.modals.alert_builder(prompt).field(None, Some(password_validator)).set_password().build() {
             Ok(text) => {
                 // Wrap in Zeroizing so the password is wiped from memory on drop.
                 let password = zeroize::Zeroizing::new(text.content()[0].content.clone());
-                if password.is_empty() {
-                    self.report_err("Password cannot be empty", None::<std::io::Error>);
-                    None
-                } else {
-                    Some(password)
-                }
+                // Empty input means the user backed out; callers decide whether
+                // that needs a message.
+                if password.is_empty() { None } else { Some(password) }
             }
             Err(_) => {
                 log::error!("Password entry failed");
@@ -2188,21 +2187,11 @@ impl<'a> ActionManager<'a> {
         log::debug!("***CRYPTO*** Prompting for password...");
 
         // Prompt for password to decrypt the seed
-        let password_prompt = self
-            .modals
-            .alert_builder(&format!("Enter password to decrypt wallet:\n{}", entry.description))
-            .field(None, Some(password_validator))
-            .build()
-            .expect("modals error");
-
-        log::debug!("***CRYPTO*** Password prompt completed");
-
-        let content = password_prompt.content();
-        if content.len() == 0 || content[0].content.is_empty() {
-            log::debug!("***CRYPTO*** User cancelled (empty password)");
-            return; // User cancelled
-        }
-        let password = content[0].content.as_str();
+        // Masked entry; held in Zeroizing so it is wiped on drop. Empty = cancel.
+        let password = match self.prompt_seed_password(&format!("Enter password to decrypt wallet:\n{}", entry.description)) {
+            Some(pw) => pw,
+            None => return,
+        };
         log::debug!("***CRYPTO*** Password received");
 
         // Decrypt the mnemonic
@@ -2220,7 +2209,7 @@ impl<'a> ActionManager<'a> {
         };
 
         log::debug!("***CRYPTO*** Decrypting seed...");
-        let decrypted_bytes = match SeedEncryption::decrypt(&encrypted_seed, password) {
+        let decrypted_bytes = match SeedEncryption::decrypt(&encrypted_seed, &password) {
             Ok(bytes) => {
                 log::debug!("***CRYPTO*** Seed decrypted successfully, length: {}", bytes.len());
                 bytes
@@ -2379,21 +2368,11 @@ impl<'a> ActionManager<'a> {
 
         // Prompt for password to decrypt the seed
         log::debug!("***CRYPTO*** Prompting for password...");
-        let password_prompt = self
-            .modals
-            .alert_builder(&format!("Enter password to unlock wallet:\n{}", entry.description))
-            .field(None, Some(password_validator))
-            .build()
-            .expect("modals error");
-
-        log::debug!("***CRYPTO*** Password prompt completed");
-
-        let content = password_prompt.content();
-        if content.len() == 0 || content[0].content.is_empty() {
-            log::debug!("***CRYPTO*** User cancelled (empty password)");
-            return;
-        }
-        let password = content[0].content.as_str();
+        // Masked entry; held in Zeroizing so it is wiped on drop. Empty = cancel.
+        let password = match self.prompt_seed_password(&format!("Enter password to unlock wallet:\n{}", entry.description)) {
+            Some(pw) => pw,
+            None => return,
+        };
         log::debug!("***CRYPTO*** Password received");
 
         // Decrypt the mnemonic
@@ -2411,7 +2390,7 @@ impl<'a> ActionManager<'a> {
         };
 
         log::debug!("***CRYPTO*** Decrypting seed...");
-        let decrypted_bytes = match SeedEncryption::decrypt(&encrypted_seed, password) {
+        let decrypted_bytes = match SeedEncryption::decrypt(&encrypted_seed, &password) {
             Ok(bytes) => {
                 log::debug!("***CRYPTO*** Seed decrypted successfully");
                 bytes
@@ -2561,21 +2540,11 @@ impl<'a> ActionManager<'a> {
 
         // Prompt for password to decrypt the seed
         log::debug!("***CRYPTO*** Prompting for password...");
-        let password_prompt = self
-            .modals
-            .alert_builder(&format!("Enter password to unlock wallet:\n{}", entry.description))
-            .field(None, Some(password_validator))
-            .build()
-            .expect("modals error");
-
-        log::debug!("***CRYPTO*** Password prompt completed");
-
-        let content = password_prompt.content();
-        if content.len() == 0 || content[0].content.is_empty() {
-            log::debug!("***CRYPTO*** User cancelled (empty password)");
-            return;
-        }
-        let password = content[0].content.as_str();
+        // Masked entry; held in Zeroizing so it is wiped on drop. Empty = cancel.
+        let password = match self.prompt_seed_password(&format!("Enter password to unlock wallet:\n{}", entry.description)) {
+            Some(pw) => pw,
+            None => return,
+        };
         log::debug!("***CRYPTO*** Password received");
 
         // Decrypt the mnemonic
@@ -2593,7 +2562,7 @@ impl<'a> ActionManager<'a> {
         };
 
         log::debug!("***CRYPTO*** Decrypting seed...");
-        let decrypted_bytes = match SeedEncryption::decrypt(&encrypted_seed, password) {
+        let decrypted_bytes = match SeedEncryption::decrypt(&encrypted_seed, &password) {
             Ok(bytes) => {
                 log::debug!("***CRYPTO*** Seed decrypted successfully");
                 bytes
@@ -2841,18 +2810,11 @@ impl<'a> ActionManager<'a> {
 
         // Prompt for password to decrypt the seed
         log::debug!("***CRYPTO*** Prompting for password...");
-        let password_prompt = self
-            .modals
-            .alert_builder(&format!("Enter password to unlock wallet:\n{}", entry.description))
-            .field(None, Some(password_validator))
-            .build()
-            .expect("modals error");
-
-        let content = password_prompt.content();
-        if content.len() == 0 || content[0].content.is_empty() {
-            return;
-        }
-        let password = content[0].content.as_str();
+        // Masked entry; held in Zeroizing so it is wiped on drop. Empty = cancel.
+        let password = match self.prompt_seed_password(&format!("Enter password to unlock wallet:\n{}", entry.description)) {
+            Some(pw) => pw,
+            None => return,
+        };
         log::debug!("***CRYPTO*** Password received");
 
         // Decrypt and derive key (same as other functions)
@@ -2864,7 +2826,7 @@ impl<'a> ActionManager<'a> {
             }
         };
 
-        let decrypted_bytes = match SeedEncryption::decrypt(&encrypted_seed, password) {
+        let decrypted_bytes = match SeedEncryption::decrypt(&encrypted_seed, &password) {
             Ok(bytes) => bytes,
             Err(e) => {
                 self.report_err("Failed to decrypt seed (wrong password?)", Some(e));
