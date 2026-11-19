@@ -5,6 +5,7 @@
 //! the RPC client only supplies nonce/fees/estimates and broadcasts.
 
 pub mod address;
+pub mod eip712;
 pub mod rlp;
 pub mod rpc;
 pub mod signer;

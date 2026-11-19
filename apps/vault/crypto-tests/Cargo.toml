@@ -64,3 +64,4 @@ alloy-eips = { version = "2.6", default-features = false, features = ["std"] }
 # Independent BIP-322 / BIP-137 verifier (rust-bitcoin) for cross-checks.
 bip322 = "0.0.12"
 bitcoin = { version = "0.32", features = ["base64", "secp-recovery"] }
+alloy-dyn-abi = { version = "1.7", default-features = false, features = ["std", "eip712"] }
