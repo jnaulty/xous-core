@@ -85,7 +85,27 @@ impl Argon2Params {
         }
     }
 
-    /// High-security parameters (slower but more secure)
+    /// Parameters for encrypting a wallet seed at rest on this build target.
+    ///
+    /// Precursor hardware has 16 MiB of RAM shared by every process, so the
+    /// 64 MiB `high_security()` setting cannot be allocated there. On-device we
+    /// trade memory for passes (2 MiB x 8). This is a second layer: the record
+    /// already lives inside the PDDB, which is encrypted with the basis key.
+    /// Records store their own params, so seeds made with either setting still
+    /// decrypt on any build.
+    pub fn for_seed_at_rest() -> Self {
+        #[cfg(target_os = "xous")]
+        {
+            Argon2Params { memory_cost: 2048, time_cost: 8, parallelism: 1 }
+        }
+        #[cfg(not(target_os = "xous"))]
+        {
+            Self::high_security()
+        }
+    }
+
+    /// High-security parameters (slower but more secure). Needs 64 MiB of RAM:
+    /// fine on a host, too large for Precursor hardware.
     pub fn high_security() -> Self {
         Argon2Params {
             memory_cost: 65536,  // 64 MiB

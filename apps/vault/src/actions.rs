@@ -627,7 +627,7 @@ impl<'a> ActionManager<'a> {
                 let encrypted = match SeedEncryption::encrypt_with_params(
                     mnemonic_plaintext.as_bytes(),
                     &password,
-                    Argon2Params::high_security(), // strong KDF params for at-rest seed
+                    Argon2Params::for_seed_at_rest(), // fits device RAM; see doc comment
                 ) {
                     Ok(enc) => enc,
                     Err(e) => {
@@ -2773,7 +2773,7 @@ impl<'a> ActionManager<'a> {
         log::debug!("***CRYPTO*** Prompting for recipient address...");
         let addr_prompt = self
             .modals
-            .alert_builder("Enter recipient address:\n(0x...)")
+            .alert_builder("Enter recipient address:\n(0x + all 64 hex digits)")
             .field(None, Some(password_validator))
             .build()
             .expect("modals error");
@@ -2789,11 +2789,21 @@ impl<'a> ActionManager<'a> {
         // Parse recipient address
         let recipient = match crate::crypto::sui::parse_address(recipient_str) {
             Ok(addr) => addr,
-            Err(e) => {
-                self.report_err("Invalid recipient address format", Some(e));
+            Err(_) => {
+                let hex_len = recipient_str.trim().trim_start_matches("0x").len();
+                self.report_err(
+                    &format!(
+                        "Invalid recipient address.\n\nA Sui address is 0x followed by exactly 64 hex digits; you entered {}.\n\nShort forms are refused because a missing digit would still be a valid address that nobody owns.",
+                        hex_len
+                    ),
+                    None::<std::io::Error>,
+                );
                 return;
             }
         };
+        // From here on, show only the canonical parsed address (what is actually
+        // signed), never the raw text the user typed.
+        let recipient_display = recipient.to_string();
 
         // Prompt for amount in SUI
         log::debug!("***CRYPTO*** Prompting for amount...");
@@ -2934,9 +2944,16 @@ impl<'a> ActionManager<'a> {
         }
 
         // Find a gas object with sufficient balance
-        let gas_object = match gas_response.data.iter().find(|obj| {
-            obj.balance_u64().unwrap_or(0) > amount_mist + 10_000_000 // amount + ~0.01 SUI for gas
-        }) {
+        // Need amount + the fixed 0.01 SUI gas budget in a single coin. A huge
+        // amount must not wrap around (u64 overflow) into a tiny requirement.
+        let required = match amount_mist.checked_add(10_000_000) {
+            Some(r) => r,
+            None => {
+                self.report_err("Amount too large", None::<std::io::Error>);
+                return;
+            }
+        };
+        let gas_object = match gas_response.data.iter().find(|obj| obj.balance_u64().unwrap_or(0) > required) {
             Some(obj) => obj,
             None => {
                 self.report_err("Insufficient balance in any gas object", None::<std::io::Error>);
@@ -2994,7 +3011,7 @@ impl<'a> ActionManager<'a> {
             \n\
             Type 'yes' to sign:",
             signer.address_string(),
-            recipient_str,
+            group_hex_address(&recipient_display),
             amount_sui,
             amount_mist,
             gas_budget,
@@ -3055,7 +3072,7 @@ impl<'a> ActionManager<'a> {
                         Sent {} SUI\nTo:\n{}\n\n\
                         Digest:\n{}\n\n\
                         Scan the QR to view on explorer.",
-                        amount_sui, recipient_str, digest,
+                        amount_sui, recipient_display, digest,
                     );
                     // QR of the explorer URL: scan with a phone to view the tx.
                     self.modals.show_notification(&msg, Some(&explorer)).ok();
@@ -3265,6 +3282,15 @@ fn parse_sui_to_mist(s: &str) -> core::result::Result<u64, &'static str> {
         .checked_mul(1_000_000_000)
         .and_then(|whole| whole.checked_add(frac_val))
         .ok_or("Amount too large")
+}
+
+/// Break a `0x`-prefixed hex address into 4-char groups (e.g. `0x5e93 a736 ...`)
+/// so a human can compare it against the intended recipient chunk by chunk.
+#[cfg(feature = "crypto-wallet")]
+fn group_hex_address(addr: &str) -> String {
+    let hex = addr.strip_prefix("0x").unwrap_or(addr);
+    let groups: Vec<&str> = hex.as_bytes().chunks(4).map(|c| core::str::from_utf8(c).unwrap_or("")).collect();
+    format!("0x{}", groups.join(" "))
 }
 
 /// Constant-time byte-slice equality, to avoid leaking match-length via early-exit

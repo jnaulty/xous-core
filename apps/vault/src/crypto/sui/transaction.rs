@@ -110,8 +110,21 @@ pub fn sign_transaction(transaction: &Transaction, signer: &SuiEd25519Signer) ->
     Ok((tx_base64, sig_base64))
 }
 
-/// Helper to parse a hex address
-pub fn parse_address(hex: &str) -> Result<Address> {
+/// Parse a user-entered Sui recipient address, strictly.
+///
+/// Requires `0x` followed by exactly 64 hex digits. The SDK's `Address::from_hex`
+/// left-pads short input with zeros, and Sui addresses carry no checksum, so a
+/// single dropped character would otherwise still parse as a valid address that
+/// nobody controls — an irreversible loss. Surrounding whitespace is ignored.
+pub fn parse_address(input: &str) -> Result<Address> {
+    let s = input.trim();
+    let hex = s
+        .strip_prefix("0x")
+        .or_else(|| s.strip_prefix("0X"))
+        .ok_or(CryptoError::InvalidAddress)?;
+    if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(CryptoError::InvalidAddress);
+    }
     Address::from_hex(hex).map_err(|_| CryptoError::InvalidAddress)
 }
 
@@ -128,6 +141,28 @@ mod tests {
 
         let bad_addr = parse_address("not_an_address");
         assert!(bad_addr.is_err());
+    }
+
+    #[test]
+    fn test_parse_address_rejects_short_and_long() {
+        let full = "0x5e93a736d04fbb25737aa40bee40171ef79f65fae833749e3c089fe7cc2161f1";
+        let parsed = parse_address(full).expect("full-length address parses");
+        assert_eq!(parsed.to_string(), full, "round-trips to the same canonical string");
+        // Whitespace and uppercase prefix/digits are tolerated.
+        assert!(parse_address(&format!("  {}\n", full)).is_ok());
+        assert!(parse_address(&full.to_uppercase().replacen("0X", "0x", 1)).is_ok());
+
+        // One dropped character: the SDK would zero-pad this into a valid,
+        // different address. We must refuse it.
+        let dropped = &full[..full.len() - 1];
+        assert!(Address::from_hex(dropped).is_ok(), "SDK accepts short input (the hazard)");
+        assert!(parse_address(dropped).is_err(), "strict parser rejects 63 hex digits");
+
+        // Shorthand forms, missing prefix, too long, non-hex.
+        assert!(parse_address("0x2").is_err());
+        assert!(parse_address(&full[2..]).is_err());
+        assert!(parse_address(&format!("{}0", full)).is_err());
+        assert!(parse_address(&full.replacen('e', "g", 1)).is_err());
     }
 
     #[test]
