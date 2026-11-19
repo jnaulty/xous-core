@@ -782,6 +782,8 @@ pub const VAULT_CRYPTO_PREFS_DICT: &'static str = "vault.prefs";
 pub const VAULT_CRYPTO_NETWORK_KEY: &'static str = "sui_network";
 #[cfg(feature = "crypto-wallet")]
 pub const VAULT_CRYPTO_ETH_NETWORK_KEY: &'static str = "eth_network";
+#[cfg(feature = "crypto-wallet")]
+pub const VAULT_CRYPTO_BTC_NETWORK_KEY: &'static str = "btc_network";
 
 #[cfg(feature = "crypto-wallet")]
 #[derive(Default)]

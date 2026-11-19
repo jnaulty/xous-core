@@ -57,6 +57,8 @@ pub enum ActionOp {
     #[cfg(feature = "crypto-wallet")]
     MenuTransferEthStage2,
     #[cfg(feature = "crypto-wallet")]
+    MenuTransferBtcStage2,
+    #[cfg(feature = "crypto-wallet")]
     MenuConfigureRpc,
     /// Internal ops
     UpdateMode,
@@ -1290,6 +1292,20 @@ impl<'a> ActionManager<'a> {
                     if let Ok(address) = AddressGenerator::generate(&derived_key, network) {
                         address_info
                             .push_str(&format!("{}: {}\nPath: {}\n\n", network_name, address, path_str));
+                    }
+                }
+
+                // On a Bitcoin test network, also show the address Send BTC uses
+                // there (coin type 1 => different keys, tb1 prefix).
+                let btc_net = self.get_btc_network();
+                if btc_net != crate::crypto::btc::BtcNetwork::Mainnet && record.networks.iter().any(|n| n == "Bitcoin") {
+                    let path = btc_net.bip84_path(record.default_account, 0);
+                    if let Ok(addr) = ExtendedKey::from_seed(&seed[..], crate::crypto::KeyDerivationType::Secp256k1)
+                        .and_then(|m| m.derive_path(&path))
+                        .and_then(|k| crate::crypto::btc::BtcSigner::new(&k))
+                        .and_then(|s| s.address_for(btc_net))
+                    {
+                        address_info.push_str(&format!("Bitcoin {}: {}\nPath: {}\n\n", btc_net.name(), addr, path));
                     }
                 }
 
@@ -3469,6 +3485,251 @@ impl<'a> ActionManager<'a> {
         }
     }
 
+    /// Read a crypto-wallet preference string from vault.prefs.
+    #[cfg(feature = "crypto-wallet")]
+    fn get_pref(&self, key: &str) -> Option<String> {
+        use crate::storage::VAULT_CRYPTO_PREFS_DICT;
+        let pddb = self.pddb.borrow();
+        let result = pddb.get(VAULT_CRYPTO_PREFS_DICT, key, None, false, false, None, Some(vault::basis_change));
+        let value = match result {
+            Ok(mut data) => {
+                let mut s = String::new();
+                data.read_to_string(&mut s).ok().map(|_| s.trim().to_string())
+            }
+            Err(_) => None,
+        };
+        value
+    }
+
+    /// Write a crypto-wallet preference string to vault.prefs (replacing it).
+    #[cfg(feature = "crypto-wallet")]
+    fn set_pref(&self, key: &str, value: &str) -> Result<(), std::io::Error> {
+        use crate::storage::VAULT_CRYPTO_PREFS_DICT;
+        let pddb = self.pddb.borrow();
+        pddb.delete_key(VAULT_CRYPTO_PREFS_DICT, key, None).ok();
+        let mut data =
+            pddb.get(VAULT_CRYPTO_PREFS_DICT, key, None, true, true, Some(value.len() + 16), Some(vault::basis_change))?;
+        data.write_all(value.as_bytes())?;
+        pddb.sync().ok();
+        Ok(())
+    }
+
+    #[cfg(feature = "crypto-wallet")]
+    fn get_btc_network(&self) -> crate::crypto::btc::BtcNetwork {
+        use crate::crypto::btc::BtcNetwork;
+        self.get_pref(crate::storage::VAULT_CRYPTO_BTC_NETWORK_KEY)
+            .and_then(|n| BtcNetwork::from_name(&n))
+            .unwrap_or_default()
+    }
+
+    /// Send BTC from the account's first BIP-84 address; change returns to it.
+    #[cfg(feature = "crypto-wallet")]
+    pub(crate) fn menu_transfer_btc_stage2(&mut self, entry: SelectedEntry) {
+        use crate::crypto::btc::esplora::EsploraClient;
+        use crate::crypto::btc::tx::{plan_spend, sign_spend};
+        use crate::crypto::btc::units::{format_sats_as_btc, parse_btc_to_sats};
+        use crate::crypto::btc::{BtcSigner, parse_address};
+        use crate::crypto::{ExtendedKey, KeyDerivationType};
+
+        /// Refuse fee rates above this whatever the API says.
+        const MAX_FEERATE: u64 = 1_000;
+
+        if entry.mode != VaultMode::Crypto {
+            self.report_err("Invalid entry type", None::<std::io::Error>);
+            return;
+        }
+        let record: storage::CryptoSeedRecord =
+            match self.storage.borrow_mut().get_record(&storage::ContentKind::CryptoSeed, entry.key_guid.as_str()) {
+                Ok(r) => r,
+                Err(e) => {
+                    self.report_err("Failed to load wallet", Some(e));
+                    return;
+                }
+            };
+        let network = self.get_btc_network();
+
+        let addr_prompt = self
+            .modals
+            .alert_builder(&format!("Enter recipient Bitcoin address ({}):", network.name()))
+            .field(None, Some(password_validator))
+            .build()
+            .expect("modals error");
+        let recipient_str = addr_prompt.content()[0].content.trim().to_string();
+        if recipient_str.is_empty() {
+            return;
+        }
+        let recipient_spk = match parse_address(&recipient_str, network) {
+            Ok(spk) => spk,
+            Err(_) => {
+                self.report_err(
+                    &format!(
+                        "Invalid {} Bitcoin address.\n\nThe checksum didn't match, the format isn't a standard address, or it belongs to a different network.",
+                        network.name()
+                    ),
+                    None::<std::io::Error>,
+                );
+                return;
+            }
+        };
+
+        let amount_prompt = self
+            .modals
+            .alert_builder("Enter amount in BTC:\n(e.g., 0.0015)")
+            .field(None, Some(password_validator))
+            .build()
+            .expect("modals error");
+        let amount_str = amount_prompt.content()[0].content.clone();
+        if amount_str.is_empty() {
+            return;
+        }
+        let amount = match parse_btc_to_sats(&amount_str) {
+            Ok(v) if v > 0 => v,
+            Ok(_) => {
+                self.report_err("Amount must be greater than 0", None::<std::io::Error>);
+                return;
+            }
+            Err(e) => {
+                self.report_err(e, None::<std::io::Error>);
+                return;
+            }
+        };
+
+        let seed = match self.unlock_bip39_seed(&record, &entry.description) {
+            Some(s) => s,
+            None => return,
+        };
+        let path = network.bip84_path(record.default_account, 0);
+        let signer = match ExtendedKey::from_seed(&seed[..], KeyDerivationType::Secp256k1)
+            .and_then(|m| m.derive_path(&path))
+            .and_then(|k| BtcSigner::new(&k))
+        {
+            Ok(s) => s,
+            Err(e) => {
+                self.report_err("Failed to derive Bitcoin key", Some(e));
+                return;
+            }
+        };
+        drop(seed);
+        let from = match signer.address_for(network) {
+            Ok(a) => a,
+            Err(e) => {
+                self.report_err("Failed to compute address", Some(e));
+                return;
+            }
+        };
+
+        self.modals.dynamic_notification(Some(&format!("Contacting Bitcoin {}...", network.name())), None).ok();
+        let api = EsploraClient::new(network);
+        let state = api.confirmed_utxos(&from).and_then(|u| api.fee_rates().map(|f| (u, f)));
+        self.modals.dynamic_notification_close().ok();
+        let (utxos, fees) = match state {
+            Ok(v) => v,
+            Err(e) => {
+                self.report_err("Failed to query the Bitcoin network", Some(e));
+                return;
+            }
+        };
+        if utxos.is_empty() {
+            self.report_err(
+                &format!("No confirmed funds at this wallet's address:\n\n{}\n\n({})", from, network.name()),
+                None::<std::io::Error>,
+            );
+            return;
+        }
+
+        let fast = format!("Fast (~10 min): {} sat/vB", fees.fastest);
+        let normal = format!("Normal (~30 min): {} sat/vB", fees.half_hour);
+        let slow = format!("Slow (~1 h): {} sat/vB", fees.hour);
+        self.modals.add_list(vec![fast.as_str(), normal.as_str(), slow.as_str()]).expect("couldn't build fee list");
+        let feerate = match self.modals.get_radiobutton("Network fee?") {
+            Ok(c) if c == fast => fees.fastest,
+            Ok(c) if c == slow => fees.hour,
+            Ok(_) => fees.half_hour,
+            Err(_) => return,
+        };
+        if feerate == 0 || feerate > MAX_FEERATE {
+            self.report_err(
+                &format!("Fee rate {} sat/vB is out of range; refusing to sign.", feerate),
+                None::<std::io::Error>,
+            );
+            return;
+        }
+
+        let plan = match plan_spend(&utxos, amount, recipient_spk, signer.script_pubkey(), feerate) {
+            Ok(p) => p,
+            Err(e) => {
+                let balance: u64 = utxos.iter().map(|u| u.value).sum();
+                self.report_err(
+                    &format!("Cannot build transaction.\n\nConfirmed balance: {} BTC", format_sats_as_btc(balance)),
+                    Some(e),
+                );
+                return;
+            }
+        };
+
+        let review_msg = format!(
+            "REVIEW BTC TRANSFER\n\
+            ═══════════════════\n\
+            Network: {}\n\n\
+            To:\n{}\n\n\
+            Amount: {} BTC\n\
+            Network fee: {} BTC\n\
+            ({} sats, {} sat/vB, ~{} vB)\n\
+            Change back to you: {} BTC\n\
+            Inputs: {}\n\n\
+            ⚠ Transactions are irreversible.\n\
+            Type 'yes' to sign:",
+            network.name(),
+            recipient_str,
+            format_sats_as_btc(amount),
+            format_sats_as_btc(plan.fee),
+            plan.fee,
+            feerate,
+            plan.vsize,
+            format_sats_as_btc(plan.change.as_ref().map(|c| c.value).unwrap_or(0)),
+            plan.inputs.len(),
+        );
+        let confirm = self
+            .modals
+            .alert_builder(&review_msg)
+            .field(None, Some(password_validator))
+            .build()
+            .expect("modals error");
+        if confirm.content()[0].content.as_str().to_lowercase() != "yes" {
+            self.modals.show_notification("Transaction cancelled", None).ok();
+            return;
+        }
+
+        let signed = match sign_spend(&plan, &signer) {
+            Ok(s) => s,
+            Err(e) => {
+                self.report_err("Failed to sign transaction", Some(e));
+                return;
+            }
+        };
+        self.modals.dynamic_notification(Some("Broadcasting transaction..."), None).ok();
+        let sent = api.broadcast(&signed.raw_hex());
+        self.modals.dynamic_notification_close().ok();
+        match sent {
+            Ok(txid) => {
+                if txid != signed.txid {
+                    log::warn!("server reported txid {} but local txid is {}", txid, signed.txid);
+                }
+                let msg = format!(
+                    "✓ Transaction Submitted\n\nSent {} BTC\nTo:\n{}\n\nTxid:\n{}\n\nScan the QR to view on the explorer.",
+                    format_sats_as_btc(amount),
+                    recipient_str,
+                    signed.txid
+                );
+                self.modals.show_notification(&msg, Some(&network.explorer_tx_url(&signed.txid))).ok();
+            }
+            Err(e) => self.report_err(
+                "Broadcast failed. The transaction was signed but NOT accepted; no funds moved. Please retry.",
+                Some(e),
+            ),
+        }
+    }
+
     #[cfg(feature = "crypto-wallet")]
     fn get_eth_network(&self) -> crate::crypto::eth::EthNetwork {
         use crate::crypto::eth::EthNetwork;
@@ -3569,8 +3830,34 @@ impl<'a> ActionManager<'a> {
         use crate::crypto::eth::EthNetwork;
 
         // Pick the chain first; each chain keeps its own network preference.
-        self.modals.add_list(vec!["Sui", "Ethereum"]).expect("couldn't build chain list");
+        self.modals.add_list(vec!["Sui", "Ethereum", "Bitcoin"]).expect("couldn't build chain list");
         match self.modals.get_radiobutton("Configure network for which chain?") {
+            Ok(c) if c == "Bitcoin" => {
+                use crate::crypto::btc::BtcNetwork;
+                let current = self.get_btc_network();
+                self.modals.add_list(BtcNetwork::all_names()).expect("couldn't build network list");
+                let prompt = format!(
+                    "Select Bitcoin Network\n\nCurrent: {}\nAPI: {}\n\nTest networks use different keys (m/84'/1'/...) and tb1 addresses.",
+                    current.name(),
+                    current.esplora_base()
+                );
+                if let Ok(name) = self.modals.get_radiobutton(&prompt) {
+                    if let Some(net) = BtcNetwork::from_name(&name) {
+                        match self.set_pref(crate::storage::VAULT_CRYPTO_BTC_NETWORK_KEY, net.name()) {
+                            Ok(_) => {
+                                self.modals
+                                    .show_notification(
+                                        &format!("Bitcoin network: {}\nAPI: {}", net.name(), net.esplora_base()),
+                                        None,
+                                    )
+                                    .ok();
+                            }
+                            Err(e) => self.report_err("Failed to save network preference", Some(e)),
+                        }
+                    }
+                }
+                return;
+            }
             Ok(c) if c == "Ethereum" => {
                 let current = self.get_eth_network();
                 self.modals.add_list(EthNetwork::all_names()).expect("couldn't build network list");

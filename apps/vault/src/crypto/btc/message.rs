@@ -46,7 +46,7 @@ pub fn write_compact_size(n: u64, out: &mut Vec<u8>) {
     }
 }
 
-fn write_var_bytes(bytes: &[u8], out: &mut Vec<u8>) {
+pub(crate) fn write_var_bytes(bytes: &[u8], out: &mut Vec<u8>) {
     write_compact_size(bytes.len() as u64, out);
     out.extend_from_slice(bytes);
 }
@@ -81,16 +81,18 @@ impl BtcSigner {
         s
     }
 
-    /// bech32 `bc1q...` address.
-    pub fn address(&self) -> Result<String> {
-        let mut data = vec![bech32::u5::try_from_u8(0).expect("0 is a valid u5")];
-        data.extend(bech32::ToBase32::to_base32(&self.pubkey_hash.to_vec()));
-        bech32::encode("bc", data, bech32::Variant::Bech32)
-            .map_err(|e| CryptoError::Other(format!("bech32 encoding failed: {:?}", e)))
+    pub fn pubkey_hash(&self) -> [u8; 20] { self.pubkey_hash }
+
+    /// Mainnet bech32 `bc1q...` address.
+    pub fn address(&self) -> Result<String> { self.address_for(super::BtcNetwork::Mainnet) }
+
+    /// P2WPKH address on `network` (`bc1q...` / `tb1q...`).
+    pub fn address_for(&self, network: super::BtcNetwork) -> Result<String> {
+        super::address::encode_segwit(network, 0, &self.pubkey_hash)
     }
 
     /// Low-S recoverable ECDSA over a 32-byte digest.
-    fn sign_digest(&self, digest: &[u8; 32]) -> Result<(Signature, RecoveryId)> {
+    pub(crate) fn sign_digest(&self, digest: &[u8; 32]) -> Result<(Signature, RecoveryId)> {
         let (sig, recid) = self
             .key
             .sign_prehash_recoverable(digest)

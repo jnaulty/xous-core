@@ -1,7 +1,14 @@
-//! Bitcoin: message signing (BIP-322 simple + legacy BIP-137) for the wallet's
-//! native SegWit (BIP-84, P2WPKH) addresses. Transaction (PSBT) signing is
-//! planned; receive addresses are generated in `crypto::addresses`.
+//! Bitcoin for the wallet's native SegWit (BIP-84, P2WPKH) keys:
+//! - message signing: BIP-322 simple + legacy BIP-137 (`message`)
+//! - transaction building/signing: P2WPKH inputs, any standard output (`tx`)
+//! - recipient parsing for every standard address type (`address`)
+//! - mempool.space Esplora client for UTXOs, fee rates and broadcast (`esplora`)
 
+pub mod address;
+pub mod esplora;
 pub mod message;
+pub mod tx;
+pub mod units;
 
+pub use address::{BtcNetwork, parse_address};
 pub use message::BtcSigner;
