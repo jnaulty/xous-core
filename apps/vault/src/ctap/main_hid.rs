@@ -68,7 +68,9 @@ impl MainHid {
             match processed_message.cmd {
                 CtapHidCommand::RestoreTotpCodes |
                 CtapHidCommand::BackupTotpCodes |
-                CtapHidCommand::ResetSession => {
+                CtapHidCommand::ResetSession |
+                CtapHidCommand::WalletRequest |
+                CtapHidCommand::WalletPoll => {
                     HidIterType::Vendor(processed_message)
                 }
                 _ => {

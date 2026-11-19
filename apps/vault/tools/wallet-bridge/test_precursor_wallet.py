@@ -1,0 +1,76 @@
+"""Offline tests for precursor_wallet.py against a fake device that follows
+the bridge protocol (no hardware needed): python3 -m unittest discover"""
+
+import json
+import unittest
+
+import precursor_wallet as pw
+
+
+class FakeDevice:
+    """Mimics the device: queues one request, completes it after N polls."""
+
+    def __init__(self, outcome, polls_before_done=2):
+        self.outcome = outcome
+        self.polls_left = polls_before_done
+        self.pending = None
+        self.seen = []
+
+    def call(self, cmd, data):
+        req = json.loads(data)
+        self.seen.append((cmd, req))
+        if cmd == pw.WALLET_REQUEST:
+            if req["method"] == "get_info":
+                return json.dumps({"v": 1, "status": "ok", "result": {"device": "precursor"}}).encode()
+            if self.pending is not None:
+                return json.dumps({"v": 1, "status": "error", "error": "busy"}).encode()
+            self.pending = 77
+            return json.dumps({"v": 1, "status": "pending", "request": 77}).encode()
+        if cmd == pw.WALLET_POLL:
+            if req.get("request") != self.pending:
+                return json.dumps({"v": 1, "status": "error", "error": "unknown_request"}).encode()
+            if self.polls_left > 0:
+                self.polls_left -= 1
+                return json.dumps({"v": 1, "status": "pending"}).encode()
+            self.pending = None
+            return json.dumps(dict({"v": 1}, **self.outcome)).encode()
+        raise AssertionError("unexpected cmd %x" % cmd)
+
+
+class BridgeTests(unittest.TestCase):
+    def bridge(self, outcome, polls=2):
+        dev = FakeDevice(outcome, polls)
+        return pw.WalletBridge(dev, poll_interval=0), dev
+
+    def test_info_is_immediate(self):
+        b, dev = self.bridge({})
+        self.assertEqual(b.get_info()["device"], "precursor")
+        self.assertEqual(len(dev.seen), 1)
+
+    def test_sign_message_polls_until_ok(self):
+        b, dev = self.bridge({"status": "ok", "result": {"signature": "0xabc"}}, polls=3)
+        out = b.sign_message("eth", b"hello", origin="https://x.org")
+        self.assertEqual(out["signature"], "0xabc")
+        req = dev.seen[0][1]
+        self.assertEqual(req["params"]["message_hex"], "0x68656c6c6f")
+        self.assertEqual(req["origin"], "https://x.org")
+        self.assertEqual(sum(1 for c, _ in dev.seen if c == pw.WALLET_POLL), 4)
+
+    def test_rejected(self):
+        b, _ = self.bridge({"status": "rejected"})
+        with self.assertRaisesRegex(pw.BridgeError, "rejected"):
+            b.get_accounts("btc")
+
+    def test_device_error(self):
+        b, _ = self.bridge({"status": "error", "error": "no_wallet"})
+        with self.assertRaisesRegex(pw.BridgeError, "no_wallet"):
+            b.sign_typed_data({"types": {}})
+
+    def test_timeout(self):
+        b, _ = self.bridge({"status": "ok", "result": {}}, polls=10**9)
+        with self.assertRaisesRegex(pw.BridgeError, "timed out"):
+            b.request("get_accounts", {"chain": "eth"}, timeout=0.01)
+
+
+if __name__ == "__main__":
+    unittest.main()

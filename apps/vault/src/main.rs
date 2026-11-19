@@ -34,6 +34,54 @@ use crate::prereqs::ntp_updater;
 use crate::ux::framework::NavDir;
 use crate::vendor_commands::VendorSession;
 
+/// Wallet bridge (USB signing requests) state, shared by the USB thread and the
+/// actions/UI thread. See crypto::bridge.
+#[cfg(feature = "crypto-wallet")]
+static WALLET_BRIDGE: std::sync::OnceLock<Mutex<crypto::bridge::BridgeState>> = std::sync::OnceLock::new();
+
+#[cfg(feature = "crypto-wallet")]
+pub(crate) fn wallet_bridge() -> &'static Mutex<crypto::bridge::BridgeState> {
+    WALLET_BRIDGE.get_or_init(|| {
+        let xns = xous_names::XousNames::new().unwrap();
+        let seed = trng::Trng::new(&xns).ok().and_then(|t| t.get_u32().ok()).unwrap_or(0x5eed_0001);
+        Mutex::new(crypto::bridge::BridgeState::new(seed))
+    })
+}
+
+/// Handle a wallet-bridge vendor command (0x75/0x76) from the USB thread.
+/// Returns None for other vendor commands. Never blocks on the user: requests
+/// that need approval are queued and the actions thread is woken.
+#[cfg(feature = "crypto-wallet")]
+fn handle_wallet_vendor(
+    msg: &vault::ctap::hid::Message,
+    actions_conn: xous::CID,
+) -> Option<vault::ctap::hid::send::HidPacketIterator> {
+    use crypto::bridge::{self, Method};
+    use vault::ctap::hid::{CtapHidCommand, Message, send::HidPacketIterator};
+    let payload = match msg.cmd {
+        CtapHidCommand::WalletRequest => match bridge::parse_request(&msg.payload) {
+            Err(e) => bridge::error_response(&e),
+            Ok(req) => match req.method {
+                Method::GetInfo => bridge::info_response(),
+                _ => match wallet_bridge().lock().unwrap().submit(req) {
+                    Ok((_id, resp)) => {
+                        xous::send_message(
+                            actions_conn,
+                            xous::Message::new_scalar(ActionOp::WalletBridgeRequest.to_usize().unwrap(), 0, 0, 0, 0),
+                        )
+                        .ok();
+                        resp
+                    }
+                    Err(resp) => resp,
+                },
+            },
+        },
+        CtapHidCommand::WalletPoll => wallet_bridge().lock().unwrap().poll(&msg.payload),
+        _ => return None,
+    };
+    HidPacketIterator::new(Message { cid: msg.cid, cmd: msg.cmd, payload })
+}
+
 // CTAP2 testing notes:
 //
 // Set a PIN for a token from the command line: `fido2-token -S /dev/hidraw0`
@@ -244,6 +292,18 @@ fn main() -> ! {
                         manager.deactivate();
                     }
                     #[cfg(feature = "crypto-wallet")]
+                    Some(ActionOp::WalletBridgeRequest) => {
+                        manager.activate();
+                        manager.handle_bridge_request();
+                        manager.deactivate();
+                    }
+                    #[cfg(all(feature = "crypto-wallet", feature = "hosted"))]
+                    Some(ActionOp::WalletBridgeSelfTest) => {
+                        manager.activate();
+                        manager.bridge_self_test();
+                        manager.deactivate();
+                    }
+                    #[cfg(feature = "crypto-wallet")]
                     Some(ActionOp::MenuConfigureRpc) => {
                         manager.activate();
                         manager.menu_configure_rpc();
@@ -410,7 +470,11 @@ fn main() -> ! {
                                     }
                                 }
                                 HidIterType::Vendor(msg) => {
-                                    let reply = match vendor_commands::handle_vendor_data(
+                                    #[cfg(feature = "crypto-wallet")]
+                                    let bridge_reply = handle_wallet_vendor(&msg, actions_conn);
+                                    #[cfg(not(feature = "crypto-wallet"))]
+                                    let bridge_reply: Option<vault::ctap::hid::send::HidPacketIterator> = None;
+                                    let reply = if let Some(r) = bridge_reply { r } else { match vendor_commands::handle_vendor_data(
                                         msg.cmd as u8,
                                         msg.cid,
                                         msg.payload,
@@ -453,7 +517,7 @@ fn main() -> ! {
 
                                             session_error.ctaphid_error(msg.cid)
                                         }
-                                    };
+                                    } };
                                     for pkt_reply in reply {
                                         let mut reply = RawFidoReport::default();
                                         reply.packet.copy_from_slice(&pkt_reply);

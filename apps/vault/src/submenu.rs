@@ -120,6 +120,14 @@ pub fn create_submenu(vault_conn: xous::CID, actions_conn: xous::CID, menu_mgr: 
         action_payload: MenuPayload::Scalar([0, 0, 0, 0]),
         close_on_select: true,
     });
+    #[cfg(all(feature = "crypto-wallet", feature = "hosted"))]
+    menu_items.push(MenuItem {
+        name: String::from("Bridge self-test"),
+        action_conn: Some(actions_conn),
+        action_opcode: ActionOp::WalletBridgeSelfTest.to_u32().unwrap(),
+        action_payload: MenuPayload::Scalar([0, 0, 0, 0]),
+        close_on_select: true,
+    });
     #[cfg(feature = "crypto-wallet")]
     menu_items.push(MenuItem {
         name: String::from("Configure RPC"),

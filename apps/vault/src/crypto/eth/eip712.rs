@@ -9,6 +9,7 @@
 //! exactly what is hashed.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::convert::TryInto;
 
 use serde_json::Value;
 use sha3::{Digest, Keccak256};

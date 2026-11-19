@@ -10,6 +10,10 @@ use num_traits::*;
 pub const COMMAND_RESTORE_TOTP_CODES: u8 = 0x71;
 pub const COMMAND_BACKUP_TOTP_CODES: u8 = 0x72;
 pub const COMMAND_RESET_SESSION: u8 = 0x74;
+/// Wallet bridge v1 (see apps/vault/src/crypto/bridge.rs): submit a JSON request.
+pub const COMMAND_WALLET_REQUEST: u8 = 0x75;
+/// Wallet bridge v1: poll for the outcome of a submitted request.
+pub const COMMAND_WALLET_POLL: u8 = 0x76;
 
 pub const VAULT_PASSWORD_DICT: &'static str = "vault.passwords";
 pub const VAULT_TOTP_DICT: &'static str = "vault.totp";
