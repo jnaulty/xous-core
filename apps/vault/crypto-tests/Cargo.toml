@@ -39,9 +39,9 @@ rand_core = { version = "0.6.3", features = ["getrandom"] }
 ed25519-dalek = { version = "2", default-features = false }
 
 # Sui SDK (path deps, matching vault)
-sui-sdk-types = { path = "/home/pacific/github.com/mystenlabs/sui-rust-sdk/crates/sui-sdk-types", default-features = false, features = ["serde", "hash"] }
-sui-crypto = { path = "/home/pacific/github.com/mystenlabs/sui-rust-sdk/crates/sui-crypto", default-features = false, features = ["ed25519"] }
-sui-transaction-builder = { path = "/home/pacific/github.com/mystenlabs/sui-rust-sdk/crates/sui-transaction-builder" }
+sui-sdk-types = { version = "0.4.0", default-features = false, features = ["serde", "hash"] }
+sui-crypto = { version = "0.4.0", default-features = false, features = ["ed25519"] }
+sui-transaction-builder = { version = "0.4.0", default-features = false } # no "intents": pulls tonic/tokio, which cannot target Xous
 
 # RPC / serialization / encoding
 ureq = { version = "2.9.4", features = ["json"] }

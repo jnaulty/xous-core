@@ -82,9 +82,9 @@ zeroize = { version = "1.7", default-features = false, features = ["derive"], op
 ed25519-dalek = { version = "2", default-features = false, optional = true }
 
 # Sui SDK support (transaction signing - NO async/tokio)
-sui-sdk-types = { path = "/home/pacific/github.com/mystenlabs/sui-rust-sdk/crates/sui-sdk-types", default-features = false, features = ["serde", "hash"], optional = true }
-sui-crypto = { path = "/home/pacific/github.com/mystenlabs/sui-rust-sdk/crates/sui-crypto", default-features = false, features = ["ed25519"], optional = true }
-sui-transaction-builder = { path = "/home/pacific/github.com/mystenlabs/sui-rust-sdk/crates/sui-transaction-builder", optional = true }
+sui-sdk-types = { version = "0.4.0", default-features = false, features = ["serde", "hash"], optional = true }
+sui-crypto = { version = "0.4.0", default-features = false, features = ["ed25519"], optional = true }
+sui-transaction-builder = { version = "0.4.0", default-features = false, optional = true } # no "intents": pulls tonic/tokio, which cannot target Xous
 
 # Synchronous HTTP client (like mtxchat)
 ureq = { version = "2.9.4", features = ["json"], optional = true }
