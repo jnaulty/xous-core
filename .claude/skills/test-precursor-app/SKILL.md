@@ -39,12 +39,16 @@ import -window "$WID" /tmp/shot.png                 # screenshot (ImageMagick `i
 
 Then **Read `/tmp/shot.png`** to see the screen. Tools present here: `import` (ImageMagick), `xwd`, `convert`, `xdotool`. (`scrot`/`maim` may be absent.)
 
-**Navigation:**
-- `xdotool key --clearmodifiers --window "$WID" F1` → opens the **main menu** (app switcher etc.).
-- `Up`/`Down` → move selection; `Return` → select. From the main menu: **"Switch to App…"** → choose your app.
-- **Always `xdotool windowactivate "$WID"` first**, and **`sleep 0.5–0.7` between keystrokes** — input is timing-sensitive.
+**Navigation (verified 2026-11-19 against `services/graphics-server/src/backend/minifb.rs`):**
+- **Send real keystrokes, not per-window events.** minifb ignores `xdotool key --window …` (synthetic XSendEvent). Do `xdotool windowactivate --sync "$WID"` and then plain `xdotool key --clearmodifiers <key>` / `xdotool type --delay 150 "<text>"` (XTEST), which go to the focused window.
+- `Home` = the center **∴ select key**. It opens the **main menu** from the home screen, and it is also how you **select** an item in menus and radio lists. `Return` does NOT select in menus (it only submits text fields).
+- `Up`/`Down` move the selection. From the main menu: Down → "Switch to App…" → `Home` → pick the app → `Home`.
+- `F1`–`F4` send 0x11–0x14: on the home screen F1 just toggles the backlight; **inside vault they switch tabs** (F1 FIDO, F2 TOTP, F3 Passwords, F4 Crypto with `crypto-wallet`). Inside vault, `Return` opens the vault item menu (View Addresses, Sign Message, Transfer SUI, …).
+- **Never send `Escape`** — it closes the emulator window.
+- Pause ~0.8 s between keys (foreground `sleep` may be blocked; `timeout 0.8 tail -f /dev/null` works as a delay).
+- A modal that draws **inverted text from an untrusted process** is refused by GAM ("Attempt to draw inverted text without sufficient trust level"), and the modal can crash. Inverted/"password box" style is reserved for trusted services (PDDB, root-keys).
 
-**Critical loop — keystroke injection is flaky:** after EVERY navigation step, screenshot and Read it to confirm the selection actually moved before sending the next key. Don't fire a blind sequence (`Down; Return`) and assume it worked — `Return`/selection in particular often doesn't register first try; re-send and re-screenshot.
+**Critical loop — keystroke injection is flaky:** after EVERY navigation step, screenshot and Read it to confirm the selection actually moved before sending the next key. Don't fire a blind sequence (`Down; Home`) and assume it worked — selection (`Home`) in particular often doesn't register first try; re-send and re-screenshot.
 
 ## Blockers to expect
 
