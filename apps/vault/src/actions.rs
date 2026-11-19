@@ -2379,6 +2379,10 @@ impl<'a> ActionManager<'a> {
             self.sign_message_eth(&record, &entry, message_to_sign);
             return;
         }
+        if chain == "Bitcoin" {
+            self.sign_message_btc(&record, &entry, message_to_sign);
+            return;
+        }
 
         // Prompt for password to decrypt the seed
         log::debug!("***CRYPTO*** Prompting for password...");
@@ -3079,7 +3083,7 @@ impl<'a> ActionManager<'a> {
     /// Ask which chain to sign a message with. Returns None on cancel.
     #[cfg(feature = "crypto-wallet")]
     fn choose_signing_chain(&self) -> Option<String> {
-        self.modals.add_list(vec!["Sui", "Ethereum"]).expect("couldn't build chain list");
+        self.modals.add_list(vec!["Sui", "Ethereum", "Bitcoin"]).expect("couldn't build chain list");
         self.modals.get_radiobutton("Sign with which chain's key?").ok()
     }
 
@@ -3172,6 +3176,65 @@ impl<'a> ActionManager<'a> {
             signer.address_checksum()
         );
         self.modals.show_notification(&result, Some(&sig_hex)).ok();
+    }
+
+    /// Bitcoin message signature for the account's first BIP-84 receive address.
+    #[cfg(feature = "crypto-wallet")]
+    fn sign_message_btc(&self, record: &storage::CryptoSeedRecord, entry: &SelectedEntry, message: &str) {
+        use crate::crypto::btc::BtcSigner;
+        use crate::crypto::{Chain, ExtendedKey, KeyDerivationType};
+
+        const BIP322: &str = "BIP-322 (recommended)";
+        const LEGACY: &str = "Legacy (Electrum/BIP-137)";
+        self.modals.add_list(vec![BIP322, LEGACY]).expect("couldn't build format list");
+        let format = match self.modals.get_radiobutton("Signature format?\n\nUse whichever the verifier asks for.") {
+            Ok(f) => f,
+            Err(_) => return,
+        };
+
+        let seed = match self.unlock_bip39_seed(record, &entry.description) {
+            Some(s) => s,
+            None => return,
+        };
+        let path = Chain::Bitcoin.standard_path(record.default_account, 0, 0);
+        let signer = match ExtendedKey::from_seed(&seed[..], KeyDerivationType::Secp256k1)
+            .and_then(|m| m.derive_path(&path))
+            .and_then(|k| BtcSigner::new(&k))
+        {
+            Ok(s) => s,
+            Err(e) => {
+                self.report_err("Failed to derive Bitcoin key", Some(e));
+                return;
+            }
+        };
+        let address = match signer.address() {
+            Ok(a) => a,
+            Err(e) => {
+                self.report_err("Failed to compute address", Some(e));
+                return;
+            }
+        };
+        let signature = if format == LEGACY {
+            signer.sign_message_legacy(message.as_bytes())
+        } else {
+            signer.sign_message_bip322(message.as_bytes())
+        };
+        let signature = match signature {
+            Ok(s) => s,
+            Err(e) => {
+                self.report_err("Failed to sign message", Some(e));
+                return;
+            }
+        };
+        let result = format!(
+            "Message Signed (Bitcoin, {})\n\nAddress:\n{}\nPath: {}\n\nMessage:\n{}\n\nSignature (base64):\n{}",
+            if format == LEGACY { "legacy" } else { "BIP-322" },
+            address,
+            path,
+            message,
+            signature
+        );
+        self.modals.show_notification(&result, Some(&signature)).ok();
     }
 
     /// Send ETH: EIP-1559 value transfer, signed on-device and broadcast.
