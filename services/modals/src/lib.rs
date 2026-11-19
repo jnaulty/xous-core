@@ -33,6 +33,7 @@ pub struct AlertModalBuilder<'a> {
     validators: Vec<Option<TextValidationFn>>,
     placeholders: Vec<Option<(String, bool)>>,
     growable: bool,
+    password: bool,
     modals: &'a Modals,
 }
 
@@ -71,6 +72,18 @@ impl<'a> AlertModalBuilder<'a> {
 
     pub fn set_growable(&'a mut self) -> &'a mut Self {
         self.growable = true;
+        self
+    }
+
+    /// Mask what the user types, for passwords and other secrets. Text is shown
+    /// as `*` except the last two characters, in the normal dialog style (the
+    /// inverted password box is reserved for trusted system services such as
+    /// the PDDB unlock prompt). Applies to every field in this alert.
+    ///
+    /// Note: masking is only implemented on GAM-based targets (Precursor and
+    /// hosted); on baosec targets the field is still shown in the clear.
+    pub fn set_password(&'a mut self) -> &'a mut Self {
+        self.password = true;
         self
     }
 
@@ -119,6 +132,7 @@ impl<'a> AlertModalBuilder<'a> {
                 fields: fields_amt as u32,
                 placeholders: final_placeholders.clone(),
                 growable: self.growable,
+                password: self.password,
             };
             let mut buf = Buffer::into_buf(spec).or(Err(xous::Error::InternalError))?;
             buf.lend_mut(self.modals.conn, Opcode::PromptWithTextResponse.to_u32().unwrap())
@@ -205,6 +219,7 @@ impl Modals {
             placeholders: vec![],
             modals: self,
             growable: false,
+            password: false,
         }
     }
 

@@ -490,6 +490,17 @@ fn wrapped_main() -> ! {
                             Some(ActionType::TextEntry({
                                 let mut ta = text_action.clone();
                                 ta.reset_action_payloads(config.fields, config.placeholders.clone());
+                                // Mask the input with '*' (last two chars shown for typing
+                                // feedback). Deliberately do NOT set `is_password`: that
+                                // selects the inverted "trusted password box" style, which
+                                // GAM reserves for boot-trusted services (PDDB, root-keys)
+                                // so apps can't spoof the system unlock prompt. The modals
+                                // canvas is untrusted, so GAM refuses those draws and the
+                                // dialog breaks. The baosec ux-api TextEntry has no masking.
+                                #[cfg(not(any(feature = "hosted-baosec", feature = "board-baosec")))]
+                                if config.password {
+                                    ta.visibility = TextEntryVisibility::LastChars;
+                                }
 
                                 ta
                             })),

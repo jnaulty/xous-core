@@ -39,6 +39,10 @@ pub struct ManagedPromptWithTextResponse {
     /// placeholders
     pub placeholders: Option<[Option<(String, bool)>; 10]>,
     pub growable: bool,
+    /// Mask the typed text (passwords, recovery phrases): characters are shown
+    /// as `*` except the last two. Rendered in the normal (non-inverted) style;
+    /// the inverted password box is reserved for trusted system services.
+    pub password: bool,
 }
 
 #[derive(Debug, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone)]
