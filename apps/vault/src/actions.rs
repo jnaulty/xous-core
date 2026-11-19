@@ -55,6 +55,8 @@ pub enum ActionOp {
     #[cfg(feature = "crypto-wallet")]
     MenuTransferSuiStage2,
     #[cfg(feature = "crypto-wallet")]
+    MenuTransferEthStage2,
+    #[cfg(feature = "crypto-wallet")]
     MenuConfigureRpc,
     /// Internal ops
     UpdateMode,
@@ -2366,6 +2368,18 @@ impl<'a> ActionManager<'a> {
         let message_to_sign = message_content[0].content.as_str();
         log::debug!("***CRYPTO*** Message to sign: {} chars", message_to_sign.len());
 
+        // Which chain's key signs it. Each chain has its own message format
+        // (Sui PersonalMessage intent, Ethereum EIP-191 personal_sign), and the
+        // signature only verifies against that chain's address.
+        let chain = match self.choose_signing_chain() {
+            Some(c) => c,
+            None => return,
+        };
+        if chain == "Ethereum" {
+            self.sign_message_eth(&record, &entry, message_to_sign);
+            return;
+        }
+
         // Prompt for password to decrypt the seed
         log::debug!("***CRYPTO*** Prompting for password...");
         // Masked entry; held in Zeroizing so it is wiped on drop. Empty = cancel.
@@ -3062,6 +3076,377 @@ impl<'a> ActionManager<'a> {
         log::debug!("***CRYPTO*** Transfer SUI completed!");
     }
 
+    /// Ask which chain to sign a message with. Returns None on cancel.
+    #[cfg(feature = "crypto-wallet")]
+    fn choose_signing_chain(&self) -> Option<String> {
+        self.modals.add_list(vec!["Sui", "Ethereum"]).expect("couldn't build chain list");
+        self.modals.get_radiobutton("Sign with which chain's key?").ok()
+    }
+
+    /// Prompt for the wallet password and return the decrypted BIP39 seed (64
+    /// bytes, empty passphrase), wiped on drop. Reports errors itself; None
+    /// means the user cancelled or unlocking failed.
+    #[cfg(feature = "crypto-wallet")]
+    fn unlock_bip39_seed(
+        &self,
+        record: &storage::CryptoSeedRecord,
+        description: &str,
+    ) -> Option<zeroize::Zeroizing<[u8; 64]>> {
+        use crate::crypto::{EncryptedSeed, SeedEncryption};
+        use bip39::Mnemonic;
+
+        let password = self.prompt_seed_password(&format!("Enter password to unlock wallet:\n{}", description))?;
+        let encrypted_seed = match EncryptedSeed::from_bytes(&record.mnemonic_encrypted) {
+            Ok(seed) => seed,
+            Err(e) => {
+                self.report_err("Invalid encrypted seed format", Some(e));
+                return None;
+            }
+        };
+        self.modals.dynamic_notification(Some("Unlocking wallet..."), None).ok();
+        let decrypted = SeedEncryption::decrypt(&encrypted_seed, &password);
+        self.modals.dynamic_notification_close().ok();
+        let decrypted = match decrypted {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                self.report_err("Failed to decrypt seed (wrong password?)", Some(e));
+                return None;
+            }
+        };
+        let mnemonic_str = match utf8_to_zeroizing(decrypted.as_slice()) {
+            Ok(s) => s,
+            Err(e) => {
+                self.report_err("Invalid mnemonic encoding", Some(e));
+                return None;
+            }
+        };
+        match Mnemonic::parse(mnemonic_str.as_str()) {
+            Ok(m) => Some(zeroize::Zeroizing::new(m.to_seed(""))),
+            Err(e) => {
+                self.report_err("Invalid mnemonic", Some(e));
+                None
+            }
+        }
+    }
+
+    /// Unlock the wallet and build the Ethereum signer for the record's account.
+    #[cfg(feature = "crypto-wallet")]
+    fn unlock_eth_signer(
+        &self,
+        record: &storage::CryptoSeedRecord,
+        description: &str,
+    ) -> Option<crate::crypto::eth::EthSigner> {
+        use crate::crypto::{Chain, ExtendedKey, KeyDerivationType};
+        let seed = self.unlock_bip39_seed(record, description)?;
+        let path = Chain::Ethereum.standard_path(record.default_account, 0, 0);
+        let key = ExtendedKey::from_seed(&seed[..], KeyDerivationType::Secp256k1)
+            .and_then(|master| master.derive_path(&path));
+        match key.and_then(|k| crate::crypto::eth::EthSigner::new(&k)) {
+            Ok(s) => Some(s),
+            Err(e) => {
+                self.report_err("Failed to derive Ethereum key", Some(e));
+                None
+            }
+        }
+    }
+
+    /// EIP-191 personal_sign of a typed message (proof-of-keys, dapp logins).
+    #[cfg(feature = "crypto-wallet")]
+    fn sign_message_eth(&self, record: &storage::CryptoSeedRecord, entry: &SelectedEntry, message: &str) {
+        let signer = match self.unlock_eth_signer(record, &entry.description) {
+            Some(s) => s,
+            None => return,
+        };
+        let sig = match signer.sign_personal_message(message.as_bytes()) {
+            Ok(sig) => sig,
+            Err(e) => {
+                self.report_err("Failed to sign message", Some(e));
+                return;
+            }
+        };
+        let sig_hex = format!("0x{}", hex::encode(sig));
+        let result = format!(
+            "Message Signed (Ethereum personal_sign)\n\nMessage:\n{}\n\nSignature:\n{}\n\nSigner Address:\n{}",
+            message,
+            sig_hex,
+            signer.address_checksum()
+        );
+        self.modals.show_notification(&result, Some(&sig_hex)).ok();
+    }
+
+    /// Send ETH: EIP-1559 value transfer, signed on-device and broadcast.
+    #[cfg(feature = "crypto-wallet")]
+    pub(crate) fn menu_transfer_eth_stage2(&mut self, entry: SelectedEntry) {
+        use crate::crypto::eth::{
+            self, Eip1559Tx, EthRpcClient, TRANSFER_GAS, format_wei_as_eth, format_wei_as_gwei,
+            parse_eth_to_wei, to_checksum,
+        };
+
+        /// Refuse fee settings above this, whatever the RPC node says (500 gwei).
+        const MAX_FEE_PER_GAS_CAP: u128 = 500_000_000_000;
+        /// A plain transfer to a contract may need more than 21k gas; refuse
+        /// anything beyond this rather than sign an unexpectedly costly call.
+        const MAX_TRANSFER_GAS: u64 = 100_000;
+
+        if entry.mode != VaultMode::Crypto {
+            self.report_err("Invalid entry type", None::<std::io::Error>);
+            return;
+        }
+        let record: storage::CryptoSeedRecord =
+            match self.storage.borrow_mut().get_record(&storage::ContentKind::CryptoSeed, entry.key_guid.as_str()) {
+                Ok(r) => r,
+                Err(e) => {
+                    self.report_err("Failed to load wallet", Some(e));
+                    return;
+                }
+            };
+
+        // Recipient
+        let addr_prompt = self
+            .modals
+            .alert_builder("Enter recipient address:\n(0x + 40 hex digits)")
+            .field(None, Some(password_validator))
+            .build()
+            .expect("modals error");
+        let recipient_str = addr_prompt.content()[0].content.clone();
+        if recipient_str.is_empty() {
+            return;
+        }
+        let recipient = match eth::parse_address(&recipient_str) {
+            Ok(a) => a,
+            Err(_) => {
+                self.report_err(
+                    "Invalid recipient address.\n\nAn Ethereum address is 0x followed by exactly 40 hex digits. If it has mixed upper/lower case, the EIP-55 checksum must match, which catches most typos.",
+                    None::<std::io::Error>,
+                );
+                return;
+            }
+        };
+        let recipient_display = to_checksum(&recipient);
+
+        // Amount
+        let amount_prompt = self
+            .modals
+            .alert_builder("Enter amount in ETH:\n(e.g., 0.05)")
+            .field(None, Some(password_validator))
+            .build()
+            .expect("modals error");
+        let amount_str = amount_prompt.content()[0].content.clone();
+        if amount_str.is_empty() {
+            return;
+        }
+        let value = match parse_eth_to_wei(&amount_str) {
+            Ok(v) if v > 0 => v,
+            Ok(_) => {
+                self.report_err("Amount must be greater than 0", None::<std::io::Error>);
+                return;
+            }
+            Err(e) => {
+                self.report_err(e, None::<std::io::Error>);
+                return;
+            }
+        };
+
+        let signer = match self.unlock_eth_signer(&record, &entry.description) {
+            Some(s) => s,
+            None => return,
+        };
+        let from = signer.address_checksum();
+        let to_hex = format!("0x{}", hex::encode(recipient));
+
+        // Chain state from the RPC node (untrusted: checked/capped below).
+        let network = self.get_eth_network();
+        self.modals.dynamic_notification(Some(&format!("Contacting Ethereum {}...", network.name())), None).ok();
+        let rpc = EthRpcClient::new(network.endpoint());
+        let chain_state = (|| -> crate::crypto::Result<(u64, u64, u128, u128, u64, u128)> {
+            let chain_id = rpc.chain_id()?;
+            let nonce = rpc.nonce(&from)?;
+            let base_fee = rpc.base_fee()?;
+            let priority = rpc.max_priority_fee()?;
+            let gas = rpc.estimate_gas(&from, &to_hex, value)?;
+            let balance = rpc.balance(&from)?;
+            Ok((chain_id, nonce, base_fee, priority, gas, balance))
+        })();
+        self.modals.dynamic_notification_close().ok();
+        let (chain_id, nonce, base_fee, priority, estimated_gas, balance) = match chain_state {
+            Ok(v) => v,
+            Err(e) => {
+                self.report_err("Failed to query the Ethereum network", Some(e));
+                return;
+            }
+        };
+        if chain_id != network.chain_id() {
+            self.report_err(
+                &format!(
+                    "RPC node reports chain id {} but {} is {}. Refusing to sign.",
+                    chain_id,
+                    network.name(),
+                    network.chain_id()
+                ),
+                None::<std::io::Error>,
+            );
+            return;
+        }
+        let gas_limit = estimated_gas.max(TRANSFER_GAS);
+        if gas_limit > MAX_TRANSFER_GAS {
+            self.report_err(
+                &format!(
+                    "This transfer needs {} gas (a plain transfer is 21000). The recipient is probably a contract; refusing.",
+                    gas_limit
+                ),
+                None::<std::io::Error>,
+            );
+            return;
+        }
+        // Standard policy: room for the base fee to double before inclusion.
+        let max_fee = base_fee.saturating_mul(2).saturating_add(priority);
+        if max_fee > MAX_FEE_PER_GAS_CAP {
+            self.report_err(
+                &format!(
+                    "Network fee is unusually high ({} gwei max). Refusing to sign; try again later.",
+                    format_wei_as_gwei(max_fee)
+                ),
+                None::<std::io::Error>,
+            );
+            return;
+        }
+
+        let tx = Eip1559Tx {
+            chain_id,
+            nonce,
+            max_priority_fee_per_gas: priority.min(max_fee),
+            max_fee_per_gas: max_fee,
+            gas_limit,
+            to: recipient,
+            value,
+            data: Vec::new(),
+        };
+        let max_cost = match tx.max_total_cost() {
+            Some(c) => c,
+            None => {
+                self.report_err("Amount too large", None::<std::io::Error>);
+                return;
+            }
+        };
+        if max_cost > balance {
+            self.report_err(
+                &format!(
+                    "Insufficient balance.\n\nBalance: {} ETH\nNeeded (amount + max fee): {} ETH",
+                    format_wei_as_eth(balance),
+                    format_wei_as_eth(max_cost)
+                ),
+                None::<std::io::Error>,
+            );
+            return;
+        }
+        let max_fee_total = (gas_limit as u128) * max_fee;
+
+        let review_msg = format!(
+            "REVIEW ETH TRANSFER\n\
+            ═══════════════════\n\
+            Network: {} (chain {})\n\n\
+            To:\n{}\n\n\
+            Amount: {} ETH\n\
+            Max network fee: {} ETH\n\
+            ({} gas x {} gwei max)\n\n\
+            From: {}\nNonce: {}\n\n\
+            ⚠ Transactions are irreversible.\n\
+            Type 'yes' to sign:",
+            network.name(),
+            chain_id,
+            group_hex_address(&recipient_display),
+            format_wei_as_eth(value),
+            format_wei_as_eth(max_fee_total),
+            gas_limit,
+            format_wei_as_gwei(max_fee),
+            from,
+            nonce,
+        );
+        let confirm = self
+            .modals
+            .alert_builder(&review_msg)
+            .field(None, Some(password_validator))
+            .build()
+            .expect("modals error");
+        if confirm.content()[0].content.as_str().to_lowercase() != "yes" {
+            self.modals.show_notification("Transaction cancelled", None).ok();
+            return;
+        }
+
+        let signed = match eth::sign_transaction(&tx, &signer) {
+            Ok(s) => s,
+            Err(e) => {
+                self.report_err("Failed to sign transaction", Some(e));
+                return;
+            }
+        };
+        let local_hash = signed.hash_hex();
+
+        self.modals.dynamic_notification(Some("Broadcasting transaction..."), None).ok();
+        let sent = rpc.send_raw_transaction(&signed.raw_hex());
+        self.modals.dynamic_notification_close().ok();
+        match sent {
+            Ok(node_hash) => {
+                if !node_hash.eq_ignore_ascii_case(&local_hash) {
+                    log::warn!("node reported tx hash {} but local hash is {}", node_hash, local_hash);
+                }
+                let explorer = network.explorer_tx_url(&local_hash);
+                let msg = format!(
+                    "✓ Transaction Submitted\n\nSent {} ETH\nTo:\n{}\n\nTx hash:\n{}\n\nScan the QR to view on the explorer.",
+                    format_wei_as_eth(value),
+                    recipient_display,
+                    local_hash
+                );
+                self.modals.show_notification(&msg, Some(&explorer)).ok();
+            }
+            Err(e) => self.report_err(
+                "Broadcast failed. The transaction was signed but NOT accepted by the node; no funds moved. Please retry.",
+                Some(e),
+            ),
+        }
+    }
+
+    #[cfg(feature = "crypto-wallet")]
+    fn get_eth_network(&self) -> crate::crypto::eth::EthNetwork {
+        use crate::crypto::eth::EthNetwork;
+        use crate::storage::{VAULT_CRYPTO_ETH_NETWORK_KEY, VAULT_CRYPTO_PREFS_DICT};
+        let pddb = self.pddb.borrow();
+        let result =
+            pddb.get(VAULT_CRYPTO_PREFS_DICT, VAULT_CRYPTO_ETH_NETWORK_KEY, None, false, false, None, Some(vault::basis_change));
+        let network = match result {
+            Ok(mut data) => {
+                let mut s = String::new();
+                match data.read_to_string(&mut s) {
+                    Ok(_) => EthNetwork::from_name(s.trim()).unwrap_or_default(),
+                    Err(_) => EthNetwork::default(),
+                }
+            }
+            Err(_) => EthNetwork::default(),
+        };
+        network
+    }
+
+    #[cfg(feature = "crypto-wallet")]
+    fn set_eth_network(&self, network: crate::crypto::eth::EthNetwork) -> Result<(), std::io::Error> {
+        use crate::storage::{VAULT_CRYPTO_ETH_NETWORK_KEY, VAULT_CRYPTO_PREFS_DICT};
+        let name = network.name();
+        let pddb = self.pddb.borrow();
+        // Truncate by deleting first so a shorter name doesn't leave stale bytes.
+        pddb.delete_key(VAULT_CRYPTO_PREFS_DICT, VAULT_CRYPTO_ETH_NETWORK_KEY, None).ok();
+        let mut data = pddb.get(
+            VAULT_CRYPTO_PREFS_DICT,
+            VAULT_CRYPTO_ETH_NETWORK_KEY,
+            None,
+            true,
+            true,
+            Some(name.len() + 16),
+            Some(vault::basis_change),
+        )?;
+        data.write_all(name.as_bytes())?;
+        pddb.sync().ok();
+        Ok(())
+    }
+
     #[cfg(feature = "crypto-wallet")]
     fn get_sui_network(&self) -> crate::crypto::SuiNetwork {
         use crate::crypto::SuiNetwork;
@@ -3118,6 +3503,45 @@ impl<'a> ActionManager<'a> {
     #[cfg(feature = "crypto-wallet")]
     pub(crate) fn menu_configure_rpc(&mut self) {
         use crate::crypto::SuiNetwork;
+        use crate::crypto::eth::EthNetwork;
+
+        // Pick the chain first; each chain keeps its own network preference.
+        self.modals.add_list(vec!["Sui", "Ethereum"]).expect("couldn't build chain list");
+        match self.modals.get_radiobutton("Configure network for which chain?") {
+            Ok(c) if c == "Ethereum" => {
+                let current = self.get_eth_network();
+                self.modals.add_list(EthNetwork::all_names()).expect("couldn't build network list");
+                let prompt = format!(
+                    "Select Ethereum Network\n\nCurrent: {} (chain {})\nEndpoint: {}",
+                    current.name(),
+                    current.chain_id(),
+                    current.endpoint()
+                );
+                if let Ok(name) = self.modals.get_radiobutton(&prompt) {
+                    if let Some(net) = EthNetwork::from_name(&name) {
+                        match self.set_eth_network(net) {
+                            Ok(_) => {
+                                self.modals
+                                    .show_notification(
+                                        &format!(
+                                            "Ethereum network: {} (chain {})\nEndpoint: {}",
+                                            net.name(),
+                                            net.chain_id(),
+                                            net.endpoint()
+                                        ),
+                                        None,
+                                    )
+                                    .ok();
+                            }
+                            Err(e) => self.report_err("Failed to save network preference", Some(e)),
+                        }
+                    }
+                }
+                return;
+            }
+            Ok(_) => {}
+            Err(_) => return,
+        }
 
         log::debug!("***CRYPTO*** Configure RPC menu");
 

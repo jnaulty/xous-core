@@ -226,6 +226,15 @@ fn main() -> ! {
                         manager.deactivate();
                     }
                     #[cfg(feature = "crypto-wallet")]
+                    Some(ActionOp::MenuTransferEthStage2) => {
+                        let buffer =
+                            unsafe { Buffer::from_memory_message(msg.body.memory_message().unwrap()) };
+                        let entry = buffer.to_original::<SelectedEntry, _>().unwrap();
+                        manager.activate();
+                        manager.menu_transfer_eth_stage2(entry);
+                        manager.deactivate();
+                    }
+                    #[cfg(feature = "crypto-wallet")]
                     Some(ActionOp::MenuConfigureRpc) => {
                         manager.activate();
                         manager.menu_configure_rpc();
@@ -907,6 +916,19 @@ fn main() -> ! {
                 } else {
                     log::info!("***CRYPTO*** No entry selected!");
                     // this will block redraws
+                    allow_totp_rendering.store(false, Ordering::SeqCst);
+                    modals.show_notification(t!("vault.error.nothing_selected", locales::LANG), None).ok();
+                    allow_totp_rendering.store(true, Ordering::SeqCst);
+                }
+            }
+            #[cfg(feature = "crypto-wallet")]
+            Some(VaultOp::MenuTransferEthStage1) => {
+                // Stage 1 runs here because the selection lives in the responsive UX thread.
+                if let Some(entry) = vaultux.selected_entry() {
+                    let buf = Buffer::into_buf(entry).expect("IPC error");
+                    buf.send(actions_conn, ActionOp::MenuTransferEthStage2.to_u32().unwrap())
+                        .expect("messaging error");
+                } else {
                     allow_totp_rendering.store(false, Ordering::SeqCst);
                     modals.show_notification(t!("vault.error.nothing_selected", locales::LANG), None).ok();
                     allow_totp_rendering.store(true, Ordering::SeqCst);

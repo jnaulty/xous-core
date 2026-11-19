@@ -56,3 +56,8 @@ bcs = "0.1.6"
 rand = "0.8"
 
 [dev-dependencies]
+# Independent Ethereum implementation used only to cross-check our hand-rolled
+# RLP / EIP-1559 / EIP-191 output byte-for-byte. Host tests only; never shipped.
+alloy-consensus = { version = "2.6", default-features = false, features = ["k256", "std"] }
+alloy-primitives = { version = "1.7", default-features = false, features = ["k256", "std"] }
+alloy-eips = { version = "2.6", default-features = false, features = ["std"] }

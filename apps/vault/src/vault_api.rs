@@ -50,6 +50,8 @@ pub enum VaultOp {
     #[cfg(feature = "crypto-wallet")]
     MenuTransferSuiStage1,
     #[cfg(feature = "crypto-wallet")]
+    MenuTransferEthStage1,
+    #[cfg(feature = "crypto-wallet")]
     MenuConfigureRpc,
 
     /// PDDB basis change

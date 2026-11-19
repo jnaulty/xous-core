@@ -17,6 +17,9 @@ pub mod qr;
 #[cfg(feature = "crypto-wallet")]
 pub mod sui;
 
+#[cfg(feature = "crypto-wallet")]
+pub mod eth;
+
 // Re-export main types
 pub use error::{CryptoError, Result};
 pub use bip32::{ExtendedKey, KeyType, KeyDerivationType, DerivationPath};
