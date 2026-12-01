@@ -19,6 +19,9 @@ pub mod eth_712;
 pub mod eth_calls;
 pub mod eth_tx;
 pub mod policy;
+pub mod sui_framework;
+pub mod sui_objects;
+pub mod sui_ptb;
 pub mod tokens;
 pub mod u256;
 

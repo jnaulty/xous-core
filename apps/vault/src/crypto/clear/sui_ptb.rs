@@ -1,0 +1,1622 @@
+//! Sui programmable-transaction analyzer (spec §1.5.1–1.5.4).
+//!
+//! API:
+//! ```ignore
+//! let review = review_sui_tx(&tx_bcs, &objects_bcs, &SuiContext { own_addresses: &cached })?;
+//! let pages = clear::pages(&review);
+//! ```
+//! - `tx_bcs`: the exact `TransactionData` BCS that will be signed. It must
+//!   decode as a `ProgrammableTransaction` and re-encode byte-for-byte.
+//! - `objects_bcs`: optional host-supplied `Object` BCS for owned / receiving
+//!   inputs and gas coins; each is verified against the tx's
+//!   `ObjectReference` digest (`sui_objects`), mismatch = hard error.
+//! - `own_addresses`: the cached public addresses of this wallet (owner
+//!   decision D6), used for "you" / `NotYourAccount` / `RecipientNotSelf`.
+//!
+//! Coin flow is tracked symbolically per `Argument`: every coin, balance,
+//! withdrawal and object the tx can touch is followed through the commands,
+//! and whatever ends up with someone else (or inside an unknown contract)
+//! is summed per coin type in the final "Leaving your account" section.
+//! Amounts are exact when every input was verified and every split amount is
+//! a literal; otherwise the total is shown as ">= X" with "up to entire coin
+//! 0x…" lines for the open-ended parts.
+//!
+//! Coverage: Publish / Upgrade → Blind; any MoveCall the device has no
+//! decoder for (including undecoded framework functions) → Generic (the
+//! structure is still fully enumerated, spec §1.5.2, D13); otherwise Full.
+
+use std::collections::BTreeMap;
+use std::convert::{TryFrom, TryInto};
+
+use sui_sdk_types::{
+    Address, Argument, Command, Digest, Identifier, Input, MoveCall, ObjectReference, ProgrammableTransaction,
+    StructTag, Transaction, TransactionExpiration, TransactionKind, TypeTag, WithdrawFrom,
+};
+
+use super::sui_framework::{self as fw, Fw, P};
+use super::sui_objects::{self, VerifiedObject};
+use super::{tokens, Badge, Coverage, Field, Review, U256};
+
+/// Refuse PTBs with more commands than this (spec §1.8).
+pub const MAX_COMMANDS: usize = 64;
+/// Refuse reviews longer than this many pages (spec §1.8).
+pub const MAX_PAGES: usize = 30;
+
+/// Genesis checkpoint digest = chain identifier, as `ValidDuring.chain`
+/// carries it. Checked 2026-11-30 with GraphQL `chainIdentifier` and
+/// `checkpoint(sequenceNumber: 0) { digest }`:
+/// mainnet `4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S` (short id 35834a8a).
+pub const MAINNET_CHAIN_ID: [u8; 32] = [
+    0x35, 0x83, 0x4a, 0x8a, 0xc1, 0x7c, 0xa4, 0x8f, 0xb1, 0x4a, 0xc8, 0xf9, 0x9c, 0x17, 0xc9, 0x87, 0x47, 0xe9, 0x5d,
+    0xd0, 0x72, 0x94, 0xae, 0x41, 0xa4, 0x6b, 0x38, 0x22, 0x46, 0xa4, 0x49, 0x9b,
+];
+/// testnet `69WiPg3DAQiwdxfncX6wYQ2siKwAe6L9BZthQea3JNMD` (short id 4c78adac).
+pub const TESTNET_CHAIN_ID: [u8; 32] = [
+    0x4c, 0x78, 0xad, 0xac, 0xf2, 0xa2, 0xf5, 0xad, 0x80, 0xf2, 0x7e, 0xd7, 0xd5, 0x4a, 0xa6, 0x9d, 0x3a, 0x78, 0xf1,
+    0xca, 0x67, 0xfd, 0xef, 0x9e, 0xcf, 0x57, 0x54, 0xf5, 0xb8, 0xbb, 0x77, 0xb0,
+];
+
+pub struct SuiContext<'a> {
+    /// Cached public Sui addresses of this wallet; index = account number.
+    pub own_addresses: &'a [Address],
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SuiClearError {
+    /// Bytes don't decode, trailing bytes, bad argument index, or
+    /// `Malformed("non_canonical")` when re-encoding differs.
+    Malformed(String),
+    /// Not a `ProgrammableTransaction` (system tx kinds are never signed).
+    NotProgrammable,
+    /// More than `MAX_COMMANDS` commands or more than `MAX_PAGES` pages.
+    TooComplex,
+    /// Host object failed verification against the tx.
+    ObjectMismatch(String),
+}
+
+impl SuiClearError {
+    /// Bridge error code (spec §1.7).
+    pub fn code(&self) -> &'static str {
+        match self {
+            SuiClearError::Malformed(m) if m == "non_canonical" => "non_canonical",
+            SuiClearError::Malformed(_) => "malformed",
+            SuiClearError::NotProgrammable => "unsupported_tx_kind",
+            SuiClearError::TooComplex => "too_complex",
+            SuiClearError::ObjectMismatch(_) => "object_mismatch",
+        }
+    }
+}
+
+impl std::fmt::Display for SuiClearError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SuiClearError::Malformed(m) => write!(f, "malformed Sui transaction: {}", m),
+            SuiClearError::NotProgrammable => write!(f, "only programmable Sui transactions can be signed"),
+            SuiClearError::TooComplex => write!(f, "transaction too complex to review"),
+            SuiClearError::ObjectMismatch(m) => write!(f, "object mismatch: {}", m),
+        }
+    }
+}
+
+/// Decode `TransactionData` BCS and insist on canonical encoding.
+pub fn decode_tx(tx_bcs: &[u8]) -> Result<Transaction, SuiClearError> {
+    let tx: Transaction = bcs::from_bytes(tx_bcs).map_err(|e| SuiClearError::Malformed(format!("{}", e)))?;
+    let again = bcs::to_bytes(&tx).map_err(|e| SuiClearError::Malformed(format!("{}", e)))?;
+    if again != tx_bcs {
+        return Err(SuiClearError::Malformed("non_canonical".into()));
+    }
+    Ok(tx)
+}
+
+/// Build the review for a Sui transaction. See the module docs.
+pub fn review_sui_tx(tx_bcs: &[u8], objects_bcs: &[Vec<u8>], ctx: &SuiContext) -> Result<Review, SuiClearError> {
+    let tx = decode_tx(tx_bcs)?;
+    let ptb = match &tx.kind {
+        TransactionKind::ProgrammableTransaction(p) => p,
+        _ => return Err(SuiClearError::NotProgrammable),
+    };
+    if ptb.commands.len() > MAX_COMMANDS {
+        return Err(SuiClearError::TooComplex);
+    }
+    validate_arguments(ptb)?;
+
+    let mut refs: Vec<ObjectReference> = tx.gas_payment.objects.clone();
+    for i in &ptb.inputs {
+        match i {
+            Input::ImmutableOrOwned(r) | Input::Receiving(r) => refs.push(r.clone()),
+            _ => {}
+        }
+    }
+    let verified = sui_objects::verify_objects(&refs, objects_bcs)?;
+
+    let mut a = Analyzer::new(&tx, ptb, &verified, ctx);
+    a.run();
+    let review = a.finish();
+    if super::pages(&review).len() > MAX_PAGES {
+        return Err(SuiClearError::TooComplex);
+    }
+    Ok(review)
+}
+
+/// Every `Input(i)` must exist and every `Result(i)` must name an earlier command.
+fn validate_arguments(ptb: &ProgrammableTransaction) -> Result<(), SuiClearError> {
+    let n_inputs = ptb.inputs.len();
+    for (k, c) in ptb.commands.iter().enumerate() {
+        for arg in command_args(c) {
+            let ok = match arg {
+                Argument::Gas => true,
+                Argument::Input(i) => (i as usize) < n_inputs,
+                Argument::Result(i) | Argument::NestedResult(i, _) => (i as usize) < k,
+            };
+            if !ok {
+                return Err(SuiClearError::Malformed(format!("command {} has an invalid argument", k)));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn command_args(c: &Command) -> Vec<Argument> {
+    match c {
+        Command::MoveCall(m) => m.arguments.clone(),
+        Command::TransferObjects(t) => {
+            let mut v = t.objects.clone();
+            v.push(t.address);
+            v
+        }
+        Command::SplitCoins(s) => {
+            let mut v = vec![s.coin];
+            v.extend(s.amounts.iter().cloned());
+            v
+        }
+        Command::MergeCoins(m) => {
+            let mut v = vec![m.coin];
+            v.extend(m.coins_to_merge.iter().cloned());
+            v
+        }
+        Command::MakeMoveVector(m) => m.elements.clone(),
+        Command::Upgrade(u) => vec![u.ticket],
+        _ => Vec::new(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Formatting helpers
+
+fn sui_type() -> TypeTag { TypeTag::Struct(Box::new(StructTag::sui())) }
+
+/// Type tag with the framework addresses 0x1/0x2/0x3 written short (they are
+/// fixed system addresses, so this is not truncation); every other address
+/// in full.
+pub fn fmt_type(t: &TypeTag) -> String {
+    match t {
+        TypeTag::Vector(inner) => format!("vector<{}>", fmt_type(inner)),
+        TypeTag::Struct(s) => fmt_struct(s),
+        other => other.to_string(),
+    }
+}
+
+pub fn fmt_struct(s: &StructTag) -> String {
+    let mut out = format!("{}::{}::{}", fmt_pkg(s.address()), s.module(), s.name());
+    if !s.type_params().is_empty() {
+        let params: Vec<String> = s.type_params().iter().map(fmt_type).collect();
+        out.push('<');
+        out.push_str(&params.join(", "));
+        out.push('>');
+    }
+    out
+}
+
+fn fmt_pkg(a: &Address) -> String {
+    match fw::framework_pkg(a) {
+        Some(n) => format!("0x{}", n),
+        None => a.to_string(),
+    }
+}
+
+fn token(t: &TypeTag) -> Option<&'static tokens::SuiToken> {
+    match t {
+        TypeTag::Struct(_) => tokens::sui_token(&t.to_string()),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Amt {
+    Exact(u64),
+    /// At most this much (e.g. the whole gas coin).
+    UpTo(u64),
+    Unknown,
+}
+
+impl Amt {
+    fn plus(self, o: Amt) -> Amt {
+        match (self, o) {
+            (Amt::Exact(a), Amt::Exact(b)) => a.checked_add(b).map(Amt::Exact).unwrap_or(Amt::Unknown),
+            (Amt::Exact(a), Amt::UpTo(b)) | (Amt::UpTo(a), Amt::Exact(b)) | (Amt::UpTo(a), Amt::UpTo(b)) => {
+                a.checked_add(b).map(Amt::UpTo).unwrap_or(Amt::Unknown)
+            }
+            _ => Amt::Unknown,
+        }
+    }
+
+    fn minus(self, x: Option<u64>) -> Amt {
+        match (self, x) {
+            (Amt::Exact(a), Some(b)) => Amt::Exact(a.saturating_sub(b)),
+            (Amt::UpTo(a), Some(b)) => Amt::UpTo(a.saturating_sub(b)),
+            (Amt::Exact(a), None) | (Amt::UpTo(a), None) => Amt::UpTo(a),
+            (Amt::Unknown, _) => Amt::Unknown,
+        }
+    }
+}
+
+fn units(v: u64, decimals: u8) -> String { U256::from_u128(v as u128).format_units(decimals) }
+
+// ---------------------------------------------------------------------------
+// Symbolic values
+
+#[derive(Debug, Clone)]
+enum Kind {
+    /// `ty` None: type not known on the device (unverified input).
+    Coin { ty: Option<TypeTag>, amt: Amt },
+    Balance { ty: Option<TypeTag>, amt: Amt },
+    Withdrawal { ty: TypeTag, amt: u64 },
+    Staked { principal: Option<u64> },
+    Object { ty: Option<StructTag> },
+    Pure(Vec<u8>),
+    Shared { id: Address, mutable: bool },
+    Receiving(Address),
+    Vector(Vec<Val>),
+    /// Result of a call the device does not understand.
+    Unknown,
+}
+
+#[derive(Debug, Clone)]
+struct Val {
+    kind: Kind,
+    /// Short name: "Gas coin", "Coin", "#2.0", "Object".
+    name: String,
+    id: Option<Address>,
+    verified: bool,
+    gas: bool,
+    /// Owned input of the sender (an object the user holds).
+    owned_input: bool,
+    /// Its value was already counted as leaving (FundsWithdrawal).
+    counted: bool,
+}
+
+impl Val {
+    fn new(kind: Kind, name: impl Into<String>) -> Val {
+        Val { kind, name: name.into(), id: None, verified: false, gas: false, owned_input: false, counted: false }
+    }
+
+    fn holds_value(&self) -> bool {
+        match &self.kind {
+            Kind::Pure(_) | Kind::Shared { .. } | Kind::Receiving(_) => false,
+            Kind::Vector(v) => v.iter().any(|x| x.holds_value()),
+            _ => true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Slot {
+    Gas,
+    Input(u16),
+    Res(u16, u16),
+}
+
+/// Something that leaves the sender's control.
+#[derive(Debug, Clone)]
+struct Out {
+    /// Coin type for coins / balances; None for objects or unknown types.
+    ty: Option<TypeTag>,
+    amt: Amt,
+    coinlike: bool,
+    /// What it is, for "up to entire …" / object lines.
+    what: String,
+    counted: bool,
+}
+
+struct Analyzer<'a> {
+    tx: &'a Transaction,
+    ptb: &'a ProgrammableTransaction,
+    verified: &'a BTreeMap<Address, VerifiedObject>,
+    own: &'a [Address],
+    vals: BTreeMap<Slot, Val>,
+    /// Known result counts per command (None = unknown call).
+    res_count: Vec<Option<u16>>,
+    /// What each unknown call is, for naming its results.
+    call_names: Vec<String>,
+    review: Review,
+    header: Vec<String>,
+    outs: Vec<Out>,
+    staked: Amt,
+    staked_any: bool,
+    /// Verified gas balance before any command (None = not verified).
+    gas_total: Option<u64>,
+    coverage: Coverage,
+    tokens_seen: Vec<&'static tokens::SuiToken>,
+}
+
+impl<'a> Analyzer<'a> {
+    fn new(
+        tx: &'a Transaction,
+        ptb: &'a ProgrammableTransaction,
+        verified: &'a BTreeMap<Address, VerifiedObject>,
+        ctx: &'a SuiContext,
+    ) -> Self {
+        Analyzer {
+            tx,
+            ptb,
+            verified,
+            own: ctx.own_addresses,
+            vals: BTreeMap::new(),
+            res_count: Vec::new(),
+            call_names: Vec::new(),
+            review: Review::new("Sui transaction", ""),
+            header: Vec::new(),
+            outs: Vec::new(),
+            staked: Amt::Exact(0),
+            staked_any: false,
+            gas_total: None,
+            coverage: Coverage::Full,
+            tokens_seen: Vec::new(),
+        }
+    }
+
+    // --- identity -------------------------------------------------------
+
+    fn own_index(&self, a: &Address) -> Option<usize> { self.own.iter().position(|x| x == a) }
+
+    fn is_own(&self, a: &Address) -> bool { self.own_index(a).is_some() }
+
+    /// "you (account #n)" for own addresses, the full address otherwise.
+    fn who(&self, a: &Address) -> String {
+        match self.own_index(a) {
+            Some(n) => format!("you (account #{})", n),
+            None => a.to_string(),
+        }
+    }
+
+    // --- amounts ----------------------------------------------------------
+
+    fn note_token(&mut self, t: &TypeTag) {
+        match token(t) {
+            Some(tok) => {
+                if !self.tokens_seen.iter().any(|x| x.coin_type == tok.coin_type) {
+                    self.tokens_seen.push(tok);
+                }
+            }
+            None => self.review.badge(Badge::UnknownToken),
+        }
+    }
+
+    /// "12.5 SUI", "up to 3 SUI", "? USDC", "1234 units of 0x…::m::T".
+    fn amount(&mut self, ty: &Option<TypeTag>, amt: Amt) -> String {
+        let (num, unit) = match ty {
+            Some(t) => {
+                self.note_token(t);
+                match token(t) {
+                    Some(tok) => (
+                        match amt {
+                            Amt::Exact(v) => units(v, tok.decimals),
+                            Amt::UpTo(v) => format!("up to {}", units(v, tok.decimals)),
+                            Amt::Unknown => "?".into(),
+                        },
+                        tok.symbol.to_string(),
+                    ),
+                    None => (raw_amt(amt), format!("units of {}", fmt_type(t))),
+                }
+            }
+            None => (raw_amt(amt), "units (coin type not verified)".into()),
+        };
+        format!("{} {}", num, unit)
+    }
+
+    /// Lines describing a value (first line short, then the object id).
+    fn describe(&mut self, v: &Val) -> Vec<String> {
+        let tag = if v.id.is_some() && !v.gas {
+            if v.verified { " [verified]" } else { " [unverified]" }
+        } else {
+            ""
+        };
+        let mut lines = match &v.kind {
+            Kind::Coin { ty, amt } => {
+                if ty.is_none() && *amt == Amt::Unknown {
+                    vec![format!("{}{}", v.name, tag)]
+                } else {
+                    let a = self.amount(ty, *amt);
+                    vec![format!("{}{}: {}", v.name, tag, a)]
+                }
+            }
+            Kind::Balance { ty, amt } => {
+                let a = self.amount(ty, *amt);
+                vec![format!("{} (balance): {}", v.name, a)]
+            }
+            Kind::Withdrawal { ty, amt } => {
+                let a = self.amount(&Some(ty.clone()), Amt::Exact(*amt));
+                vec![format!("{} (withdrawal): {}", v.name, a)]
+            }
+            Kind::Staked { principal } => match principal {
+                Some(p) => vec![format!("{}{}: StakedSui, principal {} SUI", v.name, tag, units(*p, 9))],
+                None => vec![format!("{}{}: StakedSui", v.name, tag)],
+            },
+            Kind::Object { ty } => match ty {
+                Some(t) => vec![format!("{}{}:", v.name, tag), fmt_struct(t)],
+                None => vec![format!("{}{}", v.name, tag)],
+            },
+            Kind::Pure(b) => vec![format!("pure ({} bytes): {}", b.len(), hex::encode(b))],
+            Kind::Shared { id, mutable } => {
+                let m = if *mutable { "MUTABLE" } else { "read-only" };
+                match fw::system_object_name(id) {
+                    Some(n) => vec![format!("Shared {} {} ({})", fmt_pkg_short(id), n, m)],
+                    None => vec![format!("Shared, {}", m), id.to_string()],
+                }
+            }
+            Kind::Receiving(id) => vec!["Receiving".into(), id.to_string()],
+            Kind::Vector(items) => {
+                let mut l = vec![format!("vector of {}:", items.len())];
+                let items = items.clone();
+                for it in &items {
+                    for x in self.describe(it) {
+                        l.push(format!("  {}", x));
+                    }
+                }
+                l
+            }
+            Kind::Unknown => vec![format!("{} (contents unknown)", v.name)],
+        };
+        if let Some(id) = v.id {
+            if !matches!(v.kind, Kind::Shared { .. } | Kind::Receiving(_)) {
+                lines.push(id.to_string());
+            }
+        }
+        lines
+    }
+
+    // --- values -----------------------------------------------------------
+
+    fn slots(&self, arg: Argument) -> Vec<Slot> {
+        match arg {
+            Argument::Gas => vec![Slot::Gas],
+            Argument::Input(i) => vec![Slot::Input(i)],
+            Argument::NestedResult(i, j) => vec![Slot::Res(i, j)],
+            Argument::Result(i) => match self.res_count.get(i as usize).cloned().flatten() {
+                Some(n) if n != 1 => (0..n).map(|j| Slot::Res(i, j)).collect(),
+                _ => vec![Slot::Res(i, 0)],
+            },
+        }
+    }
+
+    fn get_slot(&self, s: Slot) -> Val {
+        if let Some(v) = self.vals.get(&s) {
+            return v.clone();
+        }
+        match s {
+            Slot::Res(i, j) => {
+                let from = self.call_names.get(i as usize).cloned().unwrap_or_default();
+                let mut v = Val::new(Kind::Unknown, format!("#{}.{}", i + 1, j));
+                if !from.is_empty() {
+                    v.name = format!("#{}.{} from {}", i + 1, j, from);
+                }
+                v
+            }
+            _ => Val::new(Kind::Unknown, "?"),
+        }
+    }
+
+    /// The value an argument denotes (a vector if `Result(i)` has several).
+    fn get(&self, arg: Argument) -> Val {
+        let s = self.slots(arg);
+        if s.len() == 1 {
+            self.get_slot(s[0])
+        } else {
+            Val::new(Kind::Vector(s.iter().map(|x| self.get_slot(*x)).collect()), format!("{:?}", arg))
+        }
+    }
+
+    fn set(&mut self, arg: Argument, v: Val) {
+        let s = self.slots(arg);
+        if s.len() == 1 {
+            self.vals.insert(s[0], v);
+        }
+    }
+
+    /// Consumed by value. Pure inputs are copyable; shared stays.
+    fn take(&mut self, arg: Argument) -> Val {
+        let v = self.get(arg);
+        if v.holds_value() && !matches!(v.kind, Kind::Shared { .. }) {
+            for s in self.slots(arg) {
+                if let Slot::Input(_) | Slot::Res(..) = s {
+                    self.vals.remove(&s);
+                    if let Slot::Input(_) = s {
+                        // keep a tombstone so a second use is visible as such
+                        self.vals.insert(s, Val::new(Kind::Unknown, "(already used)"));
+                    }
+                }
+            }
+        }
+        v
+    }
+
+    fn set_res(&mut self, k: usize, vals: Vec<Val>) {
+        self.res_count[k] = Some(vals.len() as u16);
+        for (j, v) in vals.into_iter().enumerate() {
+            self.vals.insert(Slot::Res(k as u16, j as u16), v);
+        }
+    }
+
+    /// Is `slot` referenced by any command after `k`?
+    fn used_after(&self, slot: Slot, k: usize) -> bool {
+        self.ptb.commands.iter().skip(k + 1).any(|c| {
+            command_args(c).into_iter().any(|a| match (a, slot) {
+                (Argument::Gas, Slot::Gas) => true,
+                (Argument::Input(i), Slot::Input(j)) => i == j,
+                (Argument::NestedResult(i, x), Slot::Res(j, y)) => i == j && x == y,
+                (Argument::Result(i), Slot::Res(j, _)) => i == j,
+                _ => false,
+            })
+        })
+    }
+
+    /// Ok(Some) = literal, Ok(None) = computed on chain, Err = wrong encoding.
+    fn pure_u64(&self, arg: Argument) -> Result<Option<u64>, ()> {
+        match self.get(arg).kind {
+            Kind::Pure(b) => {
+                if b.len() == 8 {
+                    Ok(Some(u64::from_le_bytes(b[..].try_into().unwrap())))
+                } else {
+                    Err(())
+                }
+            }
+            Kind::Unknown => Ok(None),
+            _ => Err(()),
+        }
+    }
+
+    fn pure_address(&self, arg: Argument) -> Result<Option<Address>, ()> {
+        match self.get(arg).kind {
+            Kind::Pure(b) => {
+                if b.len() == 32 {
+                    Ok(Some(Address::new(b[..].try_into().unwrap())))
+                } else {
+                    Err(())
+                }
+            }
+            Kind::Unknown => Ok(None),
+            _ => Err(()),
+        }
+    }
+
+    fn pure_vec_u64(&self, arg: Argument) -> Result<Vec<Option<u64>>, ()> {
+        match self.get(arg).kind {
+            Kind::Pure(b) => {
+                let v: Vec<u64> = bcs::from_bytes(&b).map_err(|_| ())?;
+                Ok(v.into_iter().map(Some).collect())
+            }
+            Kind::Vector(items) => items
+                .iter()
+                .map(|it| match &it.kind {
+                    Kind::Pure(b) if b.len() == 8 => Ok(Some(u64::from_le_bytes(b[..].try_into().unwrap()))),
+                    Kind::Unknown => Ok(None),
+                    _ => Err(()),
+                })
+                .collect(),
+            Kind::Unknown => Ok(Vec::new()),
+            _ => Err(()),
+        }
+    }
+
+    fn pure_opt_u64(&self, arg: Argument) -> Result<Option<u64>, ()> {
+        match self.get(arg).kind {
+            Kind::Pure(b) => match b.len() {
+                1 if b[0] == 0 => Ok(None),
+                9 if b[0] == 1 => Ok(Some(u64::from_le_bytes(b[1..].try_into().unwrap()))),
+                _ => Err(()),
+            },
+            _ => Err(()),
+        }
+    }
+
+    /// Coin view of a value: (type, amount). Unknown things may be coins.
+    fn coin_of(v: &Val) -> (Option<TypeTag>, Amt) {
+        match &v.kind {
+            Kind::Coin { ty, amt } | Kind::Balance { ty, amt } => (ty.clone(), *amt),
+            Kind::Withdrawal { ty, amt } => (Some(ty.clone()), Amt::Exact(*amt)),
+            _ => (None, Amt::Unknown),
+        }
+    }
+
+    /// Record `v` as leaving the user's control, to `to`.
+    fn leave(&mut self, v: &Val) {
+        match &v.kind {
+            Kind::Vector(items) => {
+                for it in items.clone() {
+                    self.leave(&it);
+                }
+            }
+            Kind::Pure(_) | Kind::Shared { .. } | Kind::Receiving(_) => {}
+            Kind::Coin { ty, amt } | Kind::Balance { ty, amt } => {
+                let what = match v.id {
+                    Some(id) if v.gas => format!("gas coin {}", id),
+                    Some(id) => format!("coin {}", id),
+                    None if v.gas => "gas coin".into(),
+                    None => v.name.clone(),
+                };
+                if let Some(t) = ty {
+                    self.note_token(t);
+                }
+                self.outs.push(Out { ty: ty.clone(), amt: *amt, coinlike: true, what, counted: v.counted });
+            }
+            Kind::Withdrawal { ty, amt } => {
+                self.outs.push(Out {
+                    ty: Some(ty.clone()),
+                    amt: Amt::Exact(*amt),
+                    coinlike: true,
+                    what: v.name.clone(),
+                    counted: true,
+                });
+            }
+            Kind::Staked { principal } => {
+                let what = match v.id {
+                    Some(id) => format!("StakedSui {}", id),
+                    None => format!("StakedSui {}", v.name),
+                };
+                let amt = principal.map(Amt::Exact).unwrap_or(Amt::Unknown);
+                self.outs.push(Out { ty: Some(sui_type()), amt, coinlike: false, what, counted: false });
+            }
+            Kind::Object { .. } | Kind::Unknown => {
+                let what = match v.id {
+                    Some(id) if v.verified => format!("object {}", id),
+                    Some(id) => format!("object [unverified] {}", id),
+                    None => v.name.clone(),
+                };
+                self.outs.push(Out { ty: None, amt: Amt::Unknown, coinlike: false, what, counted: false });
+            }
+        }
+    }
+
+    // --- inputs -------------------------------------------------------------
+
+    fn chain_candidates(&self) -> Vec<Digest> {
+        match &self.tx.expiration {
+            TransactionExpiration::ValidDuring { chain, .. } | TransactionExpiration::Validity { chain, .. } => {
+                vec![*chain]
+            }
+            _ => vec![Digest::new(MAINNET_CHAIN_ID), Digest::new(TESTNET_CHAIN_ID)],
+        }
+    }
+
+    /// Identify the coin type of an address-balance coin reservation by
+    /// recomputing the reservation id for each built-in token.
+    fn reservation_type(&self, r: &ObjectReference, amt: u64, epoch: u32) -> Option<TypeTag> {
+        let owners = [self.tx.sender, self.tx.gas_payment.owner];
+        for tok in tokens::SUI_TOKENS {
+            let st: StructTag = match tok.coin_type.parse() {
+                Ok(s) => s,
+                Err(_) => continue,
+            };
+            for chain in self.chain_candidates() {
+                for owner in owners.iter() {
+                    let cand = ObjectReference::coin_reservation(&st, amt, epoch as u64, chain, *owner);
+                    if cand.object_id() == r.object_id() {
+                        return Some(TypeTag::Struct(Box::new(st)));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn owned_val(&mut self, r: &ObjectReference) -> Val {
+        if let Some((amt, epoch)) = sui_objects::coin_reservation(r) {
+            let ty = self.reservation_type(r, amt, epoch);
+            let mut v = Val::new(Kind::Coin { ty, amt: Amt::Exact(amt) }, "Coin from address balance");
+            v.owned_input = true;
+            return v;
+        }
+        let id = *r.object_id();
+        let mut v = match self.verified.get(&id) {
+            Some(o) => {
+                let kind = if let Some((t, b)) = &o.coin {
+                    Kind::Coin { ty: Some(t.clone()), amt: Amt::Exact(*b) }
+                } else if o.staked_principal.is_some() {
+                    Kind::Staked { principal: o.staked_principal }
+                } else {
+                    Kind::Object { ty: o.type_.clone() }
+                };
+                let name = match kind {
+                    Kind::Coin { .. } => "Coin",
+                    _ => "Object",
+                };
+                let mut v = Val::new(kind, name);
+                v.verified = true;
+                v
+            }
+            None => Val::new(Kind::Object { ty: None }, "Object"),
+        };
+        v.id = Some(id);
+        v.owned_input = true;
+        v
+    }
+
+    fn load_inputs(&mut self) {
+        for (i, input) in self.ptb.inputs.iter().enumerate() {
+            let v = match input {
+                Input::Pure(b) => Val::new(Kind::Pure(b.clone()), "pure"),
+                Input::ImmutableOrOwned(r) => self.owned_val(r),
+                Input::Shared(s) => {
+                    let mut v = Val::new(
+                        Kind::Shared { id: s.object_id(), mutable: s.mutability().is_mutable() },
+                        "Shared",
+                    );
+                    v.id = Some(s.object_id());
+                    v
+                }
+                Input::Receiving(r) => Val::new(Kind::Receiving(*r.object_id()), "Receiving"),
+                Input::FundsWithdrawal(w) => {
+                    let ty = w.coin_type().clone();
+                    let amt = w.amount().unwrap_or(0);
+                    let from = match w.source() {
+                        WithdrawFrom::Sender => "your address balance".to_string(),
+                        WithdrawFrom::Sponsor => "the SPONSOR's address balance".to_string(),
+                        WithdrawFrom::SenderAllowance { funder, allowance } => {
+                            format!("{} via allowance {}", self.who(&funder), allowance)
+                        }
+                        _ => "an unknown source".to_string(),
+                    };
+                    let a = self.amount(&Some(ty.clone()), Amt::Exact(amt));
+                    self.header.push(format!("Withdraw {} from {}", a, from));
+                    // Always counted as leaving (spec §1.5.1).
+                    self.outs.push(Out {
+                        ty: Some(ty.clone()),
+                        amt: Amt::Exact(amt),
+                        coinlike: true,
+                        what: format!("withdrawal (input {})", i),
+                        counted: false,
+                    });
+                    let mut v = Val::new(Kind::Withdrawal { ty, amt }, format!("Input {}", i));
+                    v.counted = true;
+                    v
+                }
+                _ => Val::new(Kind::Unknown, "unsupported input"),
+            };
+            self.vals.insert(Slot::Input(i as u16), v);
+        }
+
+        // Gas coin: sum of verified gas objects (or reservations).
+        let mut total = Amt::Exact(0);
+        for r in &self.tx.gas_payment.objects {
+            if let Some((amt, _)) = sui_objects::coin_reservation(r) {
+                total = total.plus(Amt::Exact(amt));
+            } else if let Some((t, b)) = self.verified.get(r.object_id()).and_then(|o| o.coin.clone()) {
+                total = if t == sui_type() { total.plus(Amt::Exact(b)) } else { Amt::Unknown };
+            } else {
+                total = Amt::Unknown;
+            }
+        }
+        // Whatever is in the gas coin is at most its balance once gas is paid.
+        let amt = match total {
+            Amt::Exact(v) if !self.tx.gas_payment.objects.is_empty() => {
+                self.gas_total = Some(v);
+                Amt::UpTo(v)
+            }
+            _ => Amt::Unknown,
+        };
+        let mut g = Val::new(Kind::Coin { ty: Some(sui_type()), amt }, "Gas coin");
+        g.gas = true;
+        self.vals.insert(Slot::Gas, g);
+    }
+
+    // --- commands -----------------------------------------------------------
+
+    fn run(&mut self) {
+        self.res_count = vec![None; self.ptb.commands.len()];
+        self.call_names = vec![String::new(); self.ptb.commands.len()];
+        self.load_inputs();
+        let commands = self.ptb.commands.clone();
+        for (k, c) in commands.iter().enumerate() {
+            let (heading, lines) = match c {
+                Command::SplitCoins(s) => self.split_coins(k, s.coin, &s.amounts),
+                Command::MergeCoins(m) => self.merge_coins(k, m.coin, &m.coins_to_merge),
+                Command::TransferObjects(t) => self.transfer_objects(k, &t.objects, t.address),
+                Command::MakeMoveVector(m) => self.make_vec(k, m.type_.as_ref(), &m.elements),
+                Command::MoveCall(m) => self.move_call(k, m),
+                Command::Publish(p) => {
+                    self.coverage = Coverage::Blind;
+                    let mut l = vec![format!("{} modules, not decoded", p.modules.len()), "Dependencies:".into()];
+                    l.extend(p.dependencies.iter().map(|d| fmt_pkg(d)));
+                    let mut cap = Val::new(
+                        Kind::Object { ty: Some(StructTag::new(Address::TWO, ident("package"), ident("UpgradeCap"), vec![])) },
+                        format!("#{}.0 UpgradeCap", k + 1),
+                    );
+                    cap.verified = false;
+                    self.set_res(k, vec![cap]);
+                    (format!("#{} PUBLISH package", k + 1), l)
+                }
+                Command::Upgrade(u) => {
+                    self.coverage = Coverage::Blind;
+                    let ticket = self.take(u.ticket);
+                    let mut l = vec!["Package:".into(), u.package.to_string()];
+                    l.push(format!("{} modules, not decoded", u.modules.len()));
+                    l.push("Ticket:".into());
+                    l.extend(self.describe(&ticket));
+                    let receipt = Val::new(Kind::Unknown, format!("#{}.0 UpgradeReceipt", k + 1));
+                    self.set_res(k, vec![receipt]);
+                    (format!("#{} UPGRADE package", k + 1), l)
+                }
+                _ => {
+                    self.coverage = Coverage::Blind;
+                    (format!("#{} unknown command", k + 1), vec!["not decoded".into()])
+                }
+            };
+            self.review.sections.push((heading, lines.into_iter().map(|l| Field::new("", l)).collect()));
+        }
+    }
+
+    fn split_coins(&mut self, k: usize, coin: Argument, amounts: &[Argument]) -> (String, Vec<String>) {
+        let src = self.get(coin);
+        let mut lines = vec!["From:".to_string()];
+        lines.extend(self.describe(&src));
+        let (ty, amt) = Self::coin_of(&src);
+        let mut parts = Vec::new();
+        let mut sum: Option<u64> = Some(0);
+        for (j, a) in amounts.iter().enumerate() {
+            let v = match self.pure_u64(*a) {
+                Ok(Some(v)) => {
+                    sum = sum.and_then(|s| s.checked_add(v));
+                    Amt::Exact(v)
+                }
+                _ => {
+                    sum = None;
+                    Amt::Unknown
+                }
+            };
+            let mut nv = Val::new(Kind::Coin { ty: ty.clone(), amt: v }, format!("#{}.{}", k + 1, j));
+            nv.counted = src.counted;
+            let d = self.amount(&ty, v);
+            lines.push(format!("-> #{}.{}: {}", k + 1, j, d));
+            parts.push(nv);
+        }
+        let mut updated = src.clone();
+        updated.kind = Kind::Coin { ty, amt: amt.minus(sum) };
+        if let Kind::Coin { .. } | Kind::Object { ty: None } | Kind::Unknown = src.kind {
+            self.set(coin, updated);
+        }
+        self.set_res(k, parts);
+        (format!("#{} SplitCoins", k + 1), lines)
+    }
+
+    fn merge_into(&mut self, dst: Argument, srcs: &[Val]) {
+        let d = self.get(dst);
+        let (mut ty, mut amt) = Self::coin_of(&d);
+        for s in srcs {
+            let (sty, samt) = Self::coin_of(s);
+            amt = amt.plus(samt);
+            if ty.is_none() {
+                ty = sty;
+            }
+            if s.gas {
+                self.review.badge(Badge::WholeGasCoin);
+            }
+        }
+        let mut nd = d.clone();
+        nd.kind = Kind::Coin { ty, amt };
+        self.set(dst, nd);
+    }
+
+    fn merge_coins(&mut self, k: usize, dst: Argument, srcs: &[Argument]) -> (String, Vec<String>) {
+        let d = self.get(dst);
+        let mut lines = vec!["Into:".to_string()];
+        lines.extend(self.describe(&d));
+        lines.push("Merging:".into());
+        let mut vals = Vec::new();
+        for s in srcs {
+            let v = self.take(*s);
+            lines.extend(self.describe(&v));
+            vals.push(v);
+        }
+        self.merge_into(dst, &vals);
+        self.set_res(k, vec![]);
+        (format!("#{} MergeCoins", k + 1), lines)
+    }
+
+    /// Destination line(s) + whether it is the user.
+    fn recipient(&mut self, addr: Result<Option<Address>, ()>) -> (Vec<String>, bool) {
+        match addr {
+            Ok(Some(a)) if self.is_own(&a) => (vec![format!("-> {}", self.who(&a))], true),
+            Ok(Some(a)) => (vec!["-> to:".into(), a.to_string()], false),
+            _ => {
+                if self.coverage == Coverage::Full {
+                    self.coverage = Coverage::Generic;
+                }
+                (vec!["-> recipient computed on chain".into(), "   (UNKNOWN)".into()], false)
+            }
+        }
+    }
+
+    fn transfer_objects(&mut self, k: usize, objs: &[Argument], addr: Argument) -> (String, Vec<String>) {
+        let mut lines = Vec::new();
+        let mut vals = Vec::new();
+        for o in objs {
+            let v = self.take(*o);
+            lines.extend(self.describe(&v));
+            if v.gas {
+                self.review.badge(Badge::WholeGasCoin);
+            }
+            vals.push(v);
+        }
+        let a = self.pure_address(addr);
+        let (to, mine) = self.recipient(a);
+        lines.extend(to);
+        if !mine {
+            self.review.badge(Badge::RecipientNotSelf);
+            for v in &vals {
+                self.leave(v);
+            }
+        }
+        self.set_res(k, vec![]);
+        (format!("#{} TransferObjects", k + 1), lines)
+    }
+
+    fn make_vec(&mut self, k: usize, ty: Option<&TypeTag>, elems: &[Argument]) -> (String, Vec<String>) {
+        let mut items = Vec::new();
+        for e in elems {
+            items.push(self.take(*e));
+        }
+        let v = Val::new(Kind::Vector(items), format!("#{}.0", k + 1));
+        let mut lines = Vec::new();
+        if let Some(t) = ty {
+            lines.push(format!("Type: {}", fmt_type(t)));
+        }
+        lines.extend(self.describe(&v));
+        self.set_res(k, vec![v]);
+        (format!("#{} MakeMoveVec", k + 1), lines)
+    }
+
+    // --- MoveCall -------------------------------------------------------------
+
+    fn move_call(&mut self, k: usize, m: &MoveCall) -> (String, Vec<String>) {
+        if let Some(e) = fw::lookup(&m.package, m.module.as_str(), m.function.as_str()) {
+            if self.fw_args_ok(e, m) {
+                return self.framework_call(k, e, m);
+            }
+        }
+        self.generic_call(k, m)
+    }
+
+    /// Argument / type-argument counts and pure encodings match the entry.
+    fn fw_args_ok(&self, e: &fw::FwEntry, m: &MoveCall) -> bool {
+        if m.arguments.len() != e.params.len() || m.type_arguments.len() != e.type_args {
+            return false;
+        }
+        e.params.iter().zip(m.arguments.iter()).all(|(p, a)| match p {
+            P::U64 => self.pure_u64(*a).is_ok(),
+            P::Address => self.pure_address(*a).is_ok(),
+            P::VecU64 => self.pure_vec_u64(*a).is_ok(),
+            P::OptU64 => self.pure_opt_u64(*a).is_ok(),
+            P::MutSystemState => match self.get(*a).kind {
+                Kind::Shared { id, mutable } => mutable && fw::system_object_name(&id) == Some("SuiSystemState"),
+                _ => false,
+            },
+            _ => !matches!(self.get(*a).kind, Kind::Pure(_) | Kind::Shared { .. }),
+        })
+    }
+
+    fn framework_call(&mut self, k: usize, e: &fw::FwEntry, m: &MoveCall) -> (String, Vec<String>) {
+        let args = &m.arguments;
+        let t: TypeTag = m.type_arguments.get(0).cloned().unwrap_or_else(sui_type);
+        let tt = Some(t.clone());
+        let heading = format!("#{} {} [framework]", k + 1, e.label);
+        let mut lines = vec![format!("0x{}::{}::{}", e.pkg, e.module, e.function)];
+        if e.type_args == 1 {
+            lines.push(format!("<{}>", fmt_type(&t)));
+        }
+        let res_name = |j: usize| format!("#{}.{}", k + 1, j);
+
+        // Mark a coin's remaining value after `amt` was split off (type now known).
+        let split_from = |this: &mut Self, coin: Argument, amt: Option<u64>| {
+            let c = this.get(coin);
+            let (_, a) = Self::coin_of(&c);
+            let mut nc = c.clone();
+            nc.kind = Kind::Coin { ty: tt.clone(), amt: a.minus(amt) };
+            this.set(coin, nc);
+            c
+        };
+
+        match e.kind {
+            Fw::PaySplit | Fw::PayDivideAndKeep => {
+                let n = self.pure_u64(args[1]).unwrap_or(None);
+                let c = self.get(args[0]);
+                lines.push("Coin:".into());
+                lines.extend(self.describe(&c));
+                if e.kind == Fw::PaySplit {
+                    split_from(self, args[0], n);
+                    let a = self.amount(&tt, n.map(Amt::Exact).unwrap_or(Amt::Unknown));
+                    lines.push(format!("Split off {} (kept by you)", a));
+                } else {
+                    lines.push(format!("Divide into {} coins (kept by you)", n.map(|x| x.to_string()).unwrap_or("?".into())));
+                }
+                self.set_res(k, vec![]);
+            }
+            Fw::PaySplitVec => {
+                let v = self.pure_vec_u64(args[1]).unwrap_or_default();
+                let sum = v.iter().try_fold(0u64, |s, x| x.and_then(|x| s.checked_add(x)));
+                let c = split_from(self, args[0], sum);
+                lines.push("Coin:".into());
+                lines.extend(self.describe(&c));
+                for x in v {
+                    let a = self.amount(&tt, x.map(Amt::Exact).unwrap_or(Amt::Unknown));
+                    lines.push(format!("-> {} (kept by you)", a));
+                }
+                self.set_res(k, vec![]);
+            }
+            Fw::PaySplitAndTransfer => {
+                let n = self.pure_u64(args[1]).unwrap_or(None);
+                let to = self.pure_address(args[2]);
+                let c = split_from(self, args[0], n);
+                let amt = n.map(Amt::Exact).unwrap_or(Amt::Unknown);
+                let a = self.amount(&tt, amt);
+                lines.push(format!("Send: {}", a));
+                lines.push("From:".into());
+                lines.extend(self.describe(&c));
+                let (l, mine) = self.recipient(to);
+                lines.extend(l);
+                if !mine {
+                    self.review.badge(Badge::RecipientNotSelf);
+                    let mut v = Val::new(Kind::Coin { ty: tt.clone(), amt }, "split coin");
+                    v.counted = c.counted;
+                    self.leave(&v);
+                }
+                self.set_res(k, vec![]);
+            }
+            Fw::PayJoin | Fw::CoinJoin | Fw::PayJoinVec => {
+                let d = self.get(args[0]);
+                lines.push("Into:".into());
+                lines.extend(self.describe(&d));
+                let s = self.take(args[1]);
+                lines.push("Merging:".into());
+                lines.extend(self.describe(&s));
+                let srcs = match s.kind {
+                    Kind::Vector(items) => items,
+                    _ => vec![s],
+                };
+                self.merge_into(args[0], &srcs);
+                let mut nd = self.get(args[0]);
+                if let Kind::Coin { amt, .. } = nd.kind {
+                    nd.kind = Kind::Coin { ty: tt.clone(), amt };
+                    self.set(args[0], nd);
+                }
+                self.set_res(k, vec![]);
+            }
+            Fw::PayJoinVecAndTransfer | Fw::CoinSendFunds | Fw::BalanceSendFunds | Fw::PublicTransfer => {
+                let v = self.take(args[0]);
+                let to = self.pure_address(args[1]);
+                lines.extend(self.describe(&v));
+                if v.gas {
+                    self.review.badge(Badge::WholeGasCoin);
+                }
+                if matches!(e.kind, Fw::CoinSendFunds | Fw::BalanceSendFunds) {
+                    lines.push("(to the address balance)".into());
+                }
+                let (l, mine) = self.recipient(to);
+                lines.extend(l);
+                if !mine {
+                    self.review.badge(Badge::RecipientNotSelf);
+                    let typed = retype(&v, &tt, matches!(e.kind, Fw::PublicTransfer));
+                    self.leave(&typed);
+                }
+                self.set_res(k, vec![]);
+            }
+            Fw::PublicShare | Fw::PublicFreeze => {
+                let v = self.take(args[0]);
+                lines.extend(self.describe(&v));
+                self.review.badge(Badge::Irreversible);
+                if e.kind == Fw::PublicShare {
+                    lines.push("-> SHARED: anyone can use it".into());
+                } else {
+                    lines.push("-> FROZEN: nobody can use or".into());
+                    lines.push("   move it again".into());
+                }
+                self.leave(&v);
+                self.set_res(k, vec![]);
+            }
+            Fw::CoinSplit => {
+                let n = self.pure_u64(args[1]).unwrap_or(None);
+                let c = split_from(self, args[0], n);
+                lines.push("From:".into());
+                lines.extend(self.describe(&c));
+                let amt = n.map(Amt::Exact).unwrap_or(Amt::Unknown);
+                let a = self.amount(&tt, amt);
+                lines.push(format!("-> {}: {}", res_name(0), a));
+                let mut nv = Val::new(Kind::Coin { ty: tt.clone(), amt }, res_name(0));
+                nv.counted = c.counted;
+                self.set_res(k, vec![nv]);
+            }
+            Fw::CoinZero | Fw::BalanceZero => {
+                let kind = if e.kind == Fw::CoinZero {
+                    Kind::Coin { ty: tt.clone(), amt: Amt::Exact(0) }
+                } else {
+                    Kind::Balance { ty: tt.clone(), amt: Amt::Exact(0) }
+                };
+                self.note_token(&t);
+                lines.push(format!("-> {}: empty", res_name(0)));
+                self.set_res(k, vec![Val::new(kind, res_name(0))]);
+            }
+            Fw::CoinIntoBalance | Fw::CoinFromBalance => {
+                let v = self.take(args[0]);
+                lines.extend(self.describe(&v));
+                let (_, amt) = Self::coin_of(&v);
+                let kind = if e.kind == Fw::CoinIntoBalance {
+                    Kind::Balance { ty: tt.clone(), amt }
+                } else {
+                    Kind::Coin { ty: tt.clone(), amt }
+                };
+                let mut nv = Val::new(kind, res_name(0));
+                nv.counted = v.counted;
+                nv.gas = v.gas;
+                lines.push(format!("-> {}", res_name(0)));
+                self.set_res(k, vec![nv]);
+            }
+            Fw::CoinDestroyZero => {
+                let v = self.take(args[0]);
+                lines.extend(self.describe(&v));
+                lines.push("(fails unless empty)".into());
+                self.set_res(k, vec![]);
+            }
+            Fw::CoinRedeemFunds | Fw::BalanceRedeemFunds => {
+                let v = self.take(args[0]);
+                lines.extend(self.describe(&v));
+                let (_, amt) = Self::coin_of(&v);
+                let kind = if e.kind == Fw::CoinRedeemFunds {
+                    Kind::Coin { ty: tt.clone(), amt }
+                } else {
+                    Kind::Balance { ty: tt.clone(), amt }
+                };
+                let mut nv = Val::new(kind, res_name(0));
+                nv.counted = v.counted;
+                let a = self.amount(&tt, amt);
+                lines.push(format!("-> {}: {}", res_name(0), a));
+                self.set_res(k, vec![nv]);
+            }
+            Fw::BalanceJoin => {
+                let d = self.get(args[0]);
+                let s = self.take(args[1]);
+                lines.push("Into:".into());
+                lines.extend(self.describe(&d));
+                lines.push("Merging:".into());
+                lines.extend(self.describe(&s));
+                let (_, a) = Self::coin_of(&d);
+                let (_, b) = Self::coin_of(&s);
+                let mut nd = d.clone();
+                nd.kind = Kind::Balance { ty: tt.clone(), amt: a.plus(b) };
+                self.set(args[0], nd);
+                self.set_res(k, vec![]);
+            }
+            Fw::AddStake | Fw::AddStakeNonEntry | Fw::AddStakeMulCoin => {
+                let (coins, validator) = if e.kind == Fw::AddStakeMulCoin { (args[1], args[3]) } else { (args[1], args[2]) };
+                let v = self.take(coins);
+                if v.gas {
+                    self.review.badge(Badge::WholeGasCoin);
+                }
+                let items = match &v.kind {
+                    Kind::Vector(items) => items.clone(),
+                    _ => vec![v.clone()],
+                };
+                let total = items.iter().fold(Amt::Exact(0), |s, x| s.plus(Self::coin_of(x).1));
+                let amt = if e.kind == Fw::AddStakeMulCoin {
+                    match self.pure_opt_u64(args[2]).unwrap_or(None) {
+                        Some(x) => Amt::Exact(x),
+                        None => total,
+                    }
+                } else {
+                    total
+                };
+                let a = self.amount(&Some(sui_type()), amt);
+                lines.push(format!("Stake: {}", a));
+                lines.push("From:".into());
+                lines.extend(self.describe(&v));
+                lines.push("Validator:".into());
+                match self.pure_address(validator) {
+                    Ok(Some(addr)) => lines.push(addr.to_string()),
+                    _ => {
+                        lines.push("computed on chain (UNKNOWN)".into());
+                        if self.coverage == Coverage::Full {
+                            self.coverage = Coverage::Generic;
+                        }
+                    }
+                }
+                lines.push("Stake stays yours (StakedSui)".into());
+                self.staked = self.staked.plus(amt);
+                self.staked_any = true;
+                let stake_amt = match amt {
+                    Amt::Exact(x) => Some(x),
+                    _ => None,
+                };
+                if e.kind == Fw::AddStakeNonEntry {
+                    lines.push(format!("-> {}: StakedSui", res_name(0)));
+                    self.set_res(k, vec![Val::new(Kind::Staked { principal: stake_amt }, res_name(0))]);
+                } else {
+                    self.set_res(k, vec![]);
+                }
+            }
+            Fw::WithdrawStake | Fw::WithdrawStakeNonEntry | Fw::ConvertToFungible | Fw::RedeemFungible => {
+                let v = self.take(args[1]);
+                lines.extend(self.describe(&v));
+                match e.kind {
+                    Fw::WithdrawStake => lines.push("SUI + rewards return to you".into()),
+                    Fw::WithdrawStakeNonEntry => {
+                        lines.push(format!("-> {}: SUI balance (+ rewards)", res_name(0)));
+                        let b = Val::new(Kind::Balance { ty: Some(sui_type()), amt: Amt::Unknown }, res_name(0));
+                        self.set_res(k, vec![b]);
+                    }
+                    Fw::ConvertToFungible => {
+                        lines.push(format!("-> {}: FungibleStakedSui", res_name(0)));
+                        let o = Val::new(
+                            Kind::Object {
+                                ty: Some(StructTag::new(
+                                    Address::THREE,
+                                    ident("staking_pool"),
+                                    ident("FungibleStakedSui"),
+                                    vec![],
+                                )),
+                            },
+                            res_name(0),
+                        );
+                        self.set_res(k, vec![o]);
+                    }
+                    _ => {
+                        lines.push(format!("-> {}: SUI balance", res_name(0)));
+                        let b = Val::new(Kind::Balance { ty: Some(sui_type()), amt: Amt::Unknown }, res_name(0));
+                        self.set_res(k, vec![b]);
+                    }
+                }
+                if self.res_count[k].is_none() {
+                    self.set_res(k, vec![]);
+                }
+            }
+        }
+        (heading, lines)
+    }
+
+    fn generic_call(&mut self, k: usize, m: &MoveCall) -> (String, Vec<String>) {
+        let framework = fw::framework_pkg(&m.package).is_some();
+        if self.coverage == Coverage::Full {
+            self.coverage = Coverage::Generic;
+        }
+        if !framework {
+            self.review.badge(Badge::UnknownContract);
+        }
+        let fname = format!("{}::{}", m.module, m.function);
+        self.call_names[k] = fname.clone();
+        let mut lines = vec!["Package:".to_string()];
+        if framework {
+            lines.push(format!("{} [framework]", fmt_pkg(&m.package)));
+        } else {
+            lines.push(m.package.to_string());
+        }
+        lines.push(fname.clone());
+        if !m.type_arguments.is_empty() {
+            lines.push("Type args:".into());
+            for t in &m.type_arguments {
+                match token(t) {
+                    Some(tok) => {
+                        lines.push(format!("{} [built-in] =", tok.symbol));
+                        lines.push(fmt_type(t));
+                    }
+                    None => lines.push(fmt_type(t)),
+                }
+            }
+        }
+        if !m.arguments.is_empty() {
+            lines.push("Args:".into());
+        }
+        for (i, a) in m.arguments.iter().enumerate() {
+            let v = self.get(*a);
+            let d = self.describe(&v);
+            for (n, l) in d.into_iter().enumerate() {
+                if n == 0 {
+                    lines.push(format!("{} {}", i, l));
+                } else {
+                    lines.push(l);
+                }
+            }
+            if !v.holds_value() {
+                continue;
+            }
+            if v.gas {
+                // &mut gas coin: the callee can split any amount off it.
+                self.review.badge(Badge::WholeGasCoin);
+                lines.push("  ENTIRE gas coin at stake".into());
+                self.leave(&v);
+                continue;
+            }
+            let slots = self.slots(*a);
+            let is_result = matches!(slots.get(0), Some(Slot::Res(..)));
+            let later = slots.iter().any(|s| self.used_after(*s, k));
+            if v.owned_input {
+                // Unknown signature: by value (taken) or &mut (modified).
+                lines.push("  may be taken or modified".into());
+                let mut whole = v.clone();
+                if let Kind::Coin { ty, amt: Amt::Exact(b) } = &v.kind {
+                    whole.kind = Kind::Coin { ty: ty.clone(), amt: Amt::UpTo(*b) };
+                } else if let Kind::Coin { ty, .. } = &v.kind {
+                    whole.kind = Kind::Coin { ty: ty.clone(), amt: Amt::Unknown };
+                }
+                self.leave(&whole);
+                if !later {
+                    self.take(*a);
+                }
+            } else if is_result && later {
+                // Passed by reference (used again later): may be modified.
+                lines.push("  by reference, may be modified".into());
+                let mut nv = v.clone();
+                if let Kind::Coin { ty, amt } = &v.kind {
+                    let up = match amt {
+                        Amt::Exact(x) | Amt::UpTo(x) => Amt::UpTo(*x),
+                        Amt::Unknown => Amt::Unknown,
+                    };
+                    nv.kind = Kind::Coin { ty: ty.clone(), amt: up };
+                    self.leave(&Val { kind: Kind::Coin { ty: ty.clone(), amt: up }, ..v.clone() });
+                } else {
+                    self.leave(&v);
+                }
+                self.set(*a, nv);
+            } else {
+                lines.push(format!("  -> into {}", fname));
+                self.leave(&v);
+                self.take(*a);
+            }
+        }
+        lines.push(format!("Results: #{}.* (unknown)", k + 1));
+        (format!("#{} MoveCall", k + 1), lines)
+    }
+
+    // --- final assembly ------------------------------------------------------
+
+    fn finish(mut self) -> Review {
+        let tx = self.tx;
+        // Network
+        self.review.chain = match &tx.expiration {
+            TransactionExpiration::ValidDuring { chain, .. } | TransactionExpiration::Validity { chain, .. } => {
+                if chain.inner() == &MAINNET_CHAIN_ID {
+                    "Network: mainnet (bound in tx)".into()
+                } else if chain.inner() == &TESTNET_CHAIN_ID {
+                    "Network: testnet (bound in tx)".into()
+                } else {
+                    format!("Network: UNKNOWN chain\n{}", chain)
+                }
+            }
+            _ => "Network: not bound in tx".into(),
+        };
+
+        // Header: sender, expiry, withdrawals, command count.
+        let mut head = Vec::new();
+        match self.own_index(&tx.sender) {
+            Some(n) => head.push(format!("Sender: your account #{}", n)),
+            None => {
+                self.review.badge(Badge::NotYourAccount);
+                head.push("Sender: NOT a cached account".into());
+            }
+        }
+        head.push(tx.sender.to_string());
+        match &tx.expiration {
+            TransactionExpiration::None => {}
+            TransactionExpiration::Epoch(e) => head.push(format!("Expires after epoch {}", e)),
+            TransactionExpiration::ValidDuring { min_epoch, max_epoch, nonce, .. }
+            | TransactionExpiration::Validity { min_epoch, max_epoch, nonce, .. } => {
+                let f = |e: &Option<u64>| e.map(|x| x.to_string()).unwrap_or_else(|| "-".into());
+                head.push(format!("Valid epochs: {} to {}", f(min_epoch), f(max_epoch)));
+                head.push(format!("Nonce: {}", nonce));
+            }
+            _ => head.push("Expiration: unrecognised".into()),
+        }
+        head.extend(self.header.drain(..));
+        let n = self.ptb.commands.len();
+        head.push(format!("{} command{}", n, if n == 1 { "" } else { "s" }));
+        self.review.sections.insert(0, (String::new(), head.into_iter().map(|l| Field::new("", l)).collect()));
+
+        // Summary
+        let summary = self.summary();
+        self.review.sections.push(("Summary".into(), summary.into_iter().map(|l| Field::new("", l)).collect()));
+
+        // Gas
+        let gp = &tx.gas_payment;
+        let budget = units(gp.budget, 9);
+        self.review.fee.push(Field::new("Gas budget", format!("{} SUI", budget)));
+        self.review.fee.push(Field::new("Gas price", format!("{} MIST", gp.price)));
+        if gp.owner != tx.sender {
+            self.review.badge(Badge::SponsoredGas);
+            match self.own_index(&gp.owner) {
+                Some(n) => self.review.fee.push(Field::new("Gas owner", format!("SPONSOR: your account #{}", n))),
+                None => self.review.fee.push(Field::new("Gas owner", "SPONSOR")),
+            }
+            self.review.fee.push(Field::new("", gp.owner.to_string()));
+        } else {
+            let w = self.who(&gp.owner);
+            if self.is_own(&gp.owner) {
+                self.review.fee.push(Field::new("Gas owner", w));
+            } else {
+                self.review.fee.push(Field::new("Gas owner", "sender"));
+            }
+        }
+        if gp.objects.is_empty() {
+            self.review.fee.push(Field::new("", "Gas paid from address balance"));
+        } else {
+            let n = gp.objects.len();
+            let line = match self.gas_total {
+                Some(v) => format!("{} gas coin(s), {} SUI [verified]", n, units(v, 9)),
+                None => format!("{} gas coin(s), balance not verified", n),
+            };
+            self.review.fee.push(Field::new("", line));
+            if self.review.badges.contains(&Badge::WholeGasCoin) {
+                for r in &gp.objects {
+                    self.review.fee.push(Field::new("", r.object_id().to_string()));
+                }
+            }
+        }
+
+        self.review.coverage = self.coverage;
+        if self.coverage == Coverage::Generic {
+            self.review.fee.push(Field::new("", "Generic view: contract semantics"));
+            self.review.fee.push(Field::new("", "unknown. All coins and objects it"));
+            self.review.fee.push(Field::new("", "can touch are listed above."));
+        }
+
+        self.review.digests.push(Field::new("Tx digest", tx.digest().to_base58()));
+        self.review.digests.push(Field::new("Signing digest", format!("0x{}", hex::encode(tx.signing_digest()))));
+        if self.coverage == Coverage::Blind {
+            self.review.title = "BLIND SIGNING".into();
+        }
+        self.review
+    }
+
+    fn summary(&mut self) -> Vec<String> {
+        let mut lines = Vec::new();
+        // group coin-like outs by type
+        let mut groups: Vec<(Option<TypeTag>, Vec<Out>)> = Vec::new();
+        let mut objects: Vec<Out> = Vec::new();
+        for o in self.outs.clone() {
+            if !o.coinlike {
+                objects.push(o);
+                continue;
+            }
+            match groups.iter_mut().find(|g| g.0 == o.ty) {
+                Some(g) => g.1.push(o),
+                None => groups.push((o.ty.clone(), vec![o])),
+            }
+        }
+        if groups.is_empty() && objects.is_empty() {
+            lines.push("Nothing leaves your account".into());
+            lines.push("(except gas)".into());
+        } else {
+            lines.push("Leaving your account:".into());
+        }
+        for (ty, outs) in groups {
+            let mut exact: u128 = 0;
+            let mut open = Vec::new();
+            for o in &outs {
+                if o.counted {
+                    continue;
+                }
+                match o.amt {
+                    Amt::Exact(v) => exact += v as u128,
+                    _ => open.push(o.clone()),
+                }
+            }
+            let ex = u64::try_from(exact).ok();
+            let total = self.amount(&ty, ex.map(Amt::Exact).unwrap_or(Amt::Unknown));
+            if open.is_empty() {
+                lines.push(format!("  {}", total));
+            } else {
+                lines.push(format!("  >= {}", total));
+                for o in open {
+                    match o.amt {
+                        Amt::UpTo(v) => {
+                            let a = self.amount(&ty, Amt::Exact(v));
+                            lines.push(format!("  up to {}, entire", a));
+                        }
+                        _ => lines.push("  up to entire".into()),
+                    }
+                    lines.push(format!("  {}", o.what));
+                }
+            }
+        }
+        if !objects.is_empty() {
+            lines.push("Objects leaving:".into());
+            for o in objects {
+                match (o.ty.as_ref(), o.amt) {
+                    (Some(_), Amt::Exact(v)) => lines.push(format!("  {} (principal {} SUI)", o.what, units(v, 9))),
+                    _ => lines.push(format!("  {}", o.what)),
+                }
+            }
+        }
+        if self.staked_any {
+            let a = self.amount(&Some(sui_type()), self.staked);
+            lines.push(format!("Staked (stays yours): {}", a));
+        }
+        // Coin types behind the symbols used above (names never replace hex).
+        let toks = self.tokens_seen.clone();
+        let non_sui: Vec<_> = toks.iter().filter(|t| t.symbol != "SUI").collect();
+        if !non_sui.is_empty() {
+            lines.push("Coin types [built-in]:".into());
+            for t in non_sui {
+                lines.push(format!("{} = {}", t.symbol, t.coin_type));
+            }
+        }
+        lines
+    }
+}
+
+fn raw_amt(a: Amt) -> String {
+    match a {
+        Amt::Exact(v) => v.to_string(),
+        Amt::UpTo(v) => format!("up to {}", v),
+        Amt::Unknown => "?".into(),
+    }
+}
+
+fn fmt_pkg_short(a: &Address) -> String {
+    let b = a.inner();
+    if b[..30].iter().all(|&x| x == 0) {
+        format!("0x{:x}", u16::from_be_bytes([b[30], b[31]]))
+    } else {
+        a.to_string()
+    }
+}
+
+fn ident(s: &'static str) -> Identifier { Identifier::from_static(s) }
+
+/// When the framework call fixes the type (`Coin<T>`), use it for an
+/// unverified coin; `public_transfer<T>` of a non-coin keeps the object.
+fn retype(v: &Val, t: &Option<TypeTag>, any_object: bool) -> Val {
+    let mut out = v.clone();
+    match &v.kind {
+        Kind::Coin { amt, .. } => out.kind = Kind::Coin { ty: t.clone(), amt: *amt },
+        Kind::Balance { amt, .. } => out.kind = Kind::Balance { ty: t.clone(), amt: *amt },
+        Kind::Object { ty: None } | Kind::Unknown if !any_object => {
+            out.kind = Kind::Coin { ty: t.clone(), amt: Amt::Unknown }
+        }
+        Kind::Vector(items) => out.kind = Kind::Vector(items.iter().map(|x| retype(x, t, any_object)).collect()),
+        _ => {}
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_amt_arithmetic() {
+        assert_eq!(Amt::Exact(5).plus(Amt::Exact(6)), Amt::Exact(11));
+        assert_eq!(Amt::Exact(5).plus(Amt::UpTo(6)), Amt::UpTo(11));
+        assert_eq!(Amt::Exact(u64::MAX).plus(Amt::Exact(1)), Amt::Unknown);
+        assert_eq!(Amt::Exact(5).minus(Some(7)), Amt::Exact(0));
+        assert_eq!(Amt::Exact(5).minus(None), Amt::UpTo(5));
+        assert_eq!(Amt::Unknown.minus(Some(1)), Amt::Unknown);
+    }
+
+    #[test]
+    fn test_fmt_type_shortens_only_framework() {
+        let t: TypeTag = "0x2::coin::Coin<0x2::sui::SUI>".parse().unwrap();
+        assert_eq!(fmt_type(&t), "0x2::coin::Coin<0x2::sui::SUI>");
+        let u: TypeTag = "0x102::a::B".parse().unwrap();
+        assert_eq!(fmt_type(&u), format!("0x{:0>64}::a::B", "102"));
+    }
+
+    #[test]
+    fn test_chain_ids() {
+        assert_eq!(Digest::new(MAINNET_CHAIN_ID).to_base58(), "4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S");
+        assert_eq!(Digest::new(TESTNET_CHAIN_ID).to_base58(), "69WiPg3DAQiwdxfncX6wYQ2siKwAe6L9BZthQea3JNMD");
+    }
+
+    #[test]
+    fn test_garbage_rejected() {
+        let ctx = SuiContext { own_addresses: &[] };
+        assert!(matches!(review_sui_tx(&[], &[], &ctx), Err(SuiClearError::Malformed(_))));
+        assert!(matches!(review_sui_tx(&[0, 0, 0xff], &[], &ctx), Err(SuiClearError::Malformed(_))));
+        assert_eq!(SuiClearError::Malformed("non_canonical".into()).code(), "non_canonical");
+    }
+}
