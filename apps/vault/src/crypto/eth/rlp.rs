@@ -1,8 +1,11 @@
-//! Minimal RLP *encoder* (Ethereum Recursive Length Prefix).
+//! Minimal RLP encoder and strict decoder (Ethereum Recursive Length Prefix).
 //!
-//! Only what EIP-1559 transaction encoding needs: byte strings, unsigned
-//! integers (minimal big-endian, zero = empty string), and lists. There is no
-//! decoder: the device only ever produces RLP, never parses untrusted RLP.
+//! The encoder covers what EIP-1559 transactions need: byte strings, unsigned
+//! integers (minimal big-endian, zero = empty string), and lists. The decoder
+//! parses untrusted transactions from dapps for clear signing and rejects
+//! every non-canonical form (a single byte < 0x80 wrapped in a prefix,
+//! long-form lengths for short payloads, leading zeros in lengths, trailing
+//! bytes), so one byte string has exactly one meaning.
 //! Spec: https://ethereum.org/en/developers/docs/data-structures-and-encoding/rlp/
 
 /// Encode a length prefix for a payload of `len` bytes, using `short_base`
@@ -53,9 +56,132 @@ pub fn encode_list(payload: &[u8], out: &mut Vec<u8>) {
     out.extend_from_slice(payload);
 }
 
+/// A decoded RLP item borrowing from the input.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Rlp<'a> {
+    Bytes(&'a [u8]),
+    List(Vec<Rlp<'a>>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RlpError {
+    Truncated,
+    NonCanonical,
+    Trailing,
+    TooDeep,
+    Expected,
+}
+
+const MAX_RLP_DEPTH: usize = 8;
+
+/// Decode exactly one item spanning all of `data`.
+pub fn decode(data: &[u8]) -> Result<Rlp<'_>, RlpError> {
+    let (item, used) = decode_item(data, 0)?;
+    if used != data.len() {
+        return Err(RlpError::Trailing);
+    }
+    Ok(item)
+}
+
+fn decode_len(data: &[u8], n: usize) -> Result<usize, RlpError> {
+    let b = data.get(..n).ok_or(RlpError::Truncated)?;
+    if n == 0 || n > 4 || b[0] == 0 {
+        return Err(RlpError::NonCanonical);
+    }
+    Ok(b.iter().fold(0usize, |acc, &x| (acc << 8) | x as usize))
+}
+
+fn decode_item(data: &[u8], depth: usize) -> Result<(Rlp<'_>, usize), RlpError> {
+    if depth > MAX_RLP_DEPTH {
+        return Err(RlpError::TooDeep);
+    }
+    let p = *data.first().ok_or(RlpError::Truncated)?;
+    let (is_list, hdr, len) = match p {
+        0x00..=0x7f => return Ok((Rlp::Bytes(&data[..1]), 1)),
+        0x80..=0xb7 => (false, 1, (p - 0x80) as usize),
+        0xb8..=0xbf => {
+            let n = (p - 0xb7) as usize;
+            let l = decode_len(&data[1..], n)?;
+            if l <= 55 {
+                return Err(RlpError::NonCanonical);
+            }
+            (false, 1 + n, l)
+        }
+        0xc0..=0xf7 => (true, 1, (p - 0xc0) as usize),
+        0xf8..=0xff => {
+            let n = (p - 0xf7) as usize;
+            let l = decode_len(&data[1..], n)?;
+            if l <= 55 {
+                return Err(RlpError::NonCanonical);
+            }
+            (true, 1 + n, l)
+        }
+    };
+    let end = hdr.checked_add(len).ok_or(RlpError::Truncated)?;
+    let payload = data.get(hdr..end).ok_or(RlpError::Truncated)?;
+    if !is_list {
+        if len == 1 && payload[0] < 0x80 {
+            return Err(RlpError::NonCanonical);
+        }
+        return Ok((Rlp::Bytes(payload), end));
+    }
+    let mut items = Vec::new();
+    let mut at = 0;
+    while at < payload.len() {
+        let (it, used) = decode_item(&payload[at..], depth + 1)?;
+        items.push(it);
+        at += used;
+    }
+    Ok((Rlp::List(items), end))
+}
+
+impl<'a> Rlp<'a> {
+    pub fn bytes(&self) -> Result<&'a [u8], RlpError> {
+        match self {
+            Rlp::Bytes(b) => Ok(b),
+            _ => Err(RlpError::Expected),
+        }
+    }
+
+    pub fn list(&self) -> Result<&[Rlp<'a>], RlpError> {
+        match self {
+            Rlp::List(l) => Ok(l),
+            _ => Err(RlpError::Expected),
+        }
+    }
+
+    /// Unsigned integer: minimal big-endian (no leading zero), ≤ 16 bytes.
+    pub fn uint(&self) -> Result<u128, RlpError> {
+        let b = self.bytes()?;
+        if b.len() > 16 {
+            return Err(RlpError::Expected);
+        }
+        if b.first() == Some(&0) {
+            return Err(RlpError::NonCanonical);
+        }
+        Ok(b.iter().fold(0u128, |acc, &x| (acc << 8) | x as u128))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_decode_strictness() {
+        assert_eq!(decode(&[0x83, b'd', b'o', b'g']).unwrap(), Rlp::Bytes(b"dog"));
+        assert_eq!(decode(&[0x05]).unwrap(), Rlp::Bytes(&[0x05]));
+        assert_eq!(decode(&[0x81, 0x05]), Err(RlpError::NonCanonical), "single byte must not be prefixed");
+        assert_eq!(decode(&[0x81, 0x80]).unwrap(), Rlp::Bytes(&[0x80]));
+        assert_eq!(decode(&[0xb8, 0x05, 1, 2, 3, 4, 5]), Err(RlpError::NonCanonical), "long form for short");
+        assert_eq!(decode(&[0x83, b'd', b'o']), Err(RlpError::Truncated));
+        assert_eq!(decode(&[0x80, 0x00]), Err(RlpError::Trailing));
+        assert_eq!(decode(&[0xc0]).unwrap(), Rlp::List(vec![]));
+        assert_eq!(Rlp::Bytes(&[0x00, 0x01]).uint(), Err(RlpError::NonCanonical));
+        assert_eq!(Rlp::Bytes(&[]).uint(), Ok(0));
+        let long = [0xb8u8, 0x38].iter().copied().chain(std::iter::repeat(b'a').take(56)).collect::<Vec<_>>();
+        assert!(matches!(decode(&long), Ok(Rlp::Bytes(b)) if b.len() == 56));
+    }
 
     fn bytes(b: &[u8]) -> Vec<u8> {
         let mut o = Vec::new();

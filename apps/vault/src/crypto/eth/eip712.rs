@@ -312,7 +312,7 @@ fn decode_hex(s: &str) -> Result<Vec<u8>> {
     hex::decode(h).map_err(|_| err(format!("bad hex {}", s)))
 }
 
-fn encode_atomic(ty: &str, v: &Value) -> Result<[u8; 32]> {
+pub(crate) fn encode_atomic(ty: &str, v: &Value) -> Result<[u8; 32]> {
     let mut out = [0u8; 32];
     match ty {
         "string" => {
@@ -418,7 +418,7 @@ fn bit_length(n: &[u8; 32]) -> usize {
     0
 }
 
-fn parse_uint(v: &Value, bits: usize) -> Result<[u8; 32]> {
+pub(crate) fn parse_uint(v: &Value, bits: usize) -> Result<[u8; 32]> {
     let (mag, neg) = parse_magnitude(v)?;
     if neg && bit_length(&mag) > 0 {
         return Err(err("negative value for unsigned type"));

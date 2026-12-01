@@ -73,6 +73,7 @@ fn test_eip1559_sign_recovers_to_signer() {
         to: parse_address("0x70997970C51812dc3A010C7d01b50e0d17dc79C8").unwrap(),
         value: parse_eth_to_wei("0.01").unwrap(),
         data: vec![],
+        access_list: Vec::new(),
     };
     let digest = tx.signing_hash();
     let signed = sign_transaction(&tx, &signer).unwrap();

@@ -19,16 +19,16 @@ fn cases() -> Vec<Eip1559Tx> {
     vec![
         // typical Sepolia transfer
         Eip1559Tx { chain_id: 11_155_111, nonce: 0, max_priority_fee_per_gas: 1_000_000_000,
-            max_fee_per_gas: 20_000_000_000, gas_limit: 21_000, to, value: 10u128.pow(16), data: vec![] },
+            max_fee_per_gas: 20_000_000_000, gas_limit: 21_000, to, value: 10u128.pow(16), data: vec![], access_list: Vec::new() },
         // mainnet, larger nonce, odd values, contract-call-sized gas
         Eip1559Tx { chain_id: 1, nonce: 1_234_567, max_priority_fee_per_gas: 1,
-            max_fee_per_gas: 123_456_789_012, gas_limit: 65_000, to, value: 1, data: vec![] },
+            max_fee_per_gas: 123_456_789_012, gas_limit: 65_000, to, value: 1, data: vec![], access_list: Vec::new() },
         // zero value + data (exercises long-form RLP string > 55 bytes)
         Eip1559Tx { chain_id: 1, nonce: 0, max_priority_fee_per_gas: 0, max_fee_per_gas: 0,
-            gas_limit: 100_000, to, value: 0, data: (0u8..=99).collect() },
+            gas_limit: 100_000, to, value: 0, data: (0u8..=99).collect(), access_list: Vec::new() },
         // huge value (> u64)
         Eip1559Tx { chain_id: 1, nonce: 42, max_priority_fee_per_gas: 2_000_000_000,
-            max_fee_per_gas: 50_000_000_000, gas_limit: 21_000, to, value: 1_000_000u128 * 10u128.pow(18), data: vec![] },
+            max_fee_per_gas: 50_000_000_000, gas_limit: 21_000, to, value: 1_000_000u128 * 10u128.pow(18), data: vec![], access_list: Vec::new() },
     ]
 }
 

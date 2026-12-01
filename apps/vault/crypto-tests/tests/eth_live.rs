@@ -36,6 +36,7 @@ fn sepolia_accepts_our_encoding_and_signature() {
         to: eth::parse_address("0x70997970C51812dc3A010C7d01b50e0d17dc79C8").unwrap(),
         value: 1,
         data: vec![],
+        access_list: Vec::new(),
     };
     let signed = eth::sign_transaction(&tx, &signer).unwrap();
     let err = rpc.send_raw_transaction(&signed.raw_hex()).expect_err("an empty account cannot pay");

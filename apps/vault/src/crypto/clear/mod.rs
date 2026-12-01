@@ -12,8 +12,12 @@
 //!
 //! Everything here is pure (no Xous deps) so `crypto-tests` can include it.
 
+pub mod abi;
 pub mod chains;
 pub mod digest;
+pub mod eth_712;
+pub mod eth_calls;
+pub mod eth_tx;
 pub mod policy;
 pub mod tokens;
 pub mod u256;
@@ -90,6 +94,17 @@ impl Badge {
 
     /// Badges that force a typed confirmation even on a fully decoded review.
     pub fn is_warning(&self) -> bool { true }
+
+    /// Display order: most dangerous first.
+    fn severity(&self) -> u8 {
+        match self {
+            Badge::UnlimitedApproval | Badge::NotYourAccount | Badge::WholeGasCoin | Badge::ZeroAddress => 0,
+            Badge::UnknownContract | Badge::RecipientNotSelf | Badge::SelfIsContract | Badge::ValueToContract => 1,
+            Badge::LongLived { .. } | Badge::ExpiredDeadline | Badge::Irreversible | Badge::UnknownChain(_) => 2,
+            Badge::PartialDecode | Badge::UnknownToken | Badge::SponsoredGas => 3,
+            Badge::Upgradeable => 4,
+        }
+    }
 }
 
 /// One labelled value on a review screen.
@@ -168,7 +183,9 @@ fn push_field(out: &mut String, f: &Field) {
 /// coverage, digests. The title is the page header (passed to paginate).
 pub fn render(r: &Review) -> String {
     let mut out = String::new();
-    for b in &r.badges {
+    let mut badges: Vec<&Badge> = r.badges.iter().collect();
+    badges.sort_by_key(|b| b.severity());
+    for b in badges {
         out.push_str("!! ");
         out.push_str(&b.text());
         out.push('\n');

@@ -27,7 +27,9 @@ pub struct Eip1559Tx {
     pub to: [u8; 20],
     pub value: u128,
     pub data: Vec<u8>,
-    // access_list is always empty for the transfers this wallet builds.
+    /// EIP-2930 access list: (address, storage keys). Empty for the
+    /// transfers this wallet builds; dapp transactions may carry one.
+    pub access_list: Vec<([u8; 20], Vec<[u8; 32]>)>,
 }
 
 impl Eip1559Tx {
@@ -42,7 +44,18 @@ impl Eip1559Tx {
         encode_bytes(&self.to, &mut p);
         encode_uint(self.value, &mut p);
         encode_bytes(&self.data, &mut p);
-        encode_list(&[], &mut p); // empty access list
+        let mut al = Vec::new();
+        for (addr, keys) in &self.access_list {
+            let mut item = Vec::new();
+            encode_bytes(addr, &mut item);
+            let mut ks = Vec::new();
+            for k in keys {
+                encode_bytes(k, &mut ks);
+            }
+            encode_list(&ks, &mut item);
+            encode_list(&item, &mut al);
+        }
+        encode_list(&al, &mut p);
         p
     }
 
@@ -69,6 +82,93 @@ impl Eip1559Tx {
     /// Maximum total cost the sender can be charged: value + gas_limit * max_fee_per_gas.
     pub fn max_total_cost(&self) -> Option<u128> {
         (self.gas_limit as u128).checked_mul(self.max_fee_per_gas)?.checked_add(self.value)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TxDecodeError {
+    /// Not an EIP-1559 (type 2) transaction.
+    UnsupportedType(u8),
+    /// EIP-7702 (type 4): delegating the account to code. Always refused.
+    Refused7702,
+    /// Contract creation (empty `to`).
+    ContractCreation,
+    Malformed,
+    NonCanonical,
+}
+
+impl Eip1559Tx {
+    /// Parse an unsigned EIP-1559 signing payload (`0x02 || rlp([...9 fields])`)
+    /// from an untrusted host. Strict: the bytes must re-encode identically.
+    pub fn decode_unsigned(payload: &[u8]) -> std::result::Result<Self, TxDecodeError> {
+        use super::rlp::{decode, RlpError};
+        let ty = *payload.first().ok_or(TxDecodeError::Malformed)?;
+        match ty {
+            EIP1559_TX_TYPE => {}
+            0x04 => return Err(TxDecodeError::Refused7702),
+            t => return Err(TxDecodeError::UnsupportedType(t)),
+        }
+        let map = |e: RlpError| match e {
+            RlpError::NonCanonical => TxDecodeError::NonCanonical,
+            _ => TxDecodeError::Malformed,
+        };
+        let root = decode(&payload[1..]).map_err(map)?;
+        let f = root.list().map_err(map)?;
+        if f.len() != 9 {
+            return Err(TxDecodeError::Malformed);
+        }
+        let to_bytes = f[5].bytes().map_err(map)?;
+        if to_bytes.is_empty() {
+            return Err(TxDecodeError::ContractCreation);
+        }
+        if to_bytes.len() != 20 {
+            return Err(TxDecodeError::Malformed);
+        }
+        let mut to = [0u8; 20];
+        to.copy_from_slice(to_bytes);
+        let u64f = |i: usize| -> std::result::Result<u64, TxDecodeError> {
+            let v = f[i].uint().map_err(map)?;
+            if v > u64::MAX as u128 { Err(TxDecodeError::Malformed) } else { Ok(v as u64) }
+        };
+        let mut access_list = Vec::new();
+        for item in f[8].list().map_err(map)? {
+            let pair = item.list().map_err(map)?;
+            if pair.len() != 2 {
+                return Err(TxDecodeError::Malformed);
+            }
+            let a = pair[0].bytes().map_err(map)?;
+            if a.len() != 20 {
+                return Err(TxDecodeError::Malformed);
+            }
+            let mut addr = [0u8; 20];
+            addr.copy_from_slice(a);
+            let mut keys = Vec::new();
+            for k in pair[1].list().map_err(map)? {
+                let kb = k.bytes().map_err(map)?;
+                if kb.len() != 32 {
+                    return Err(TxDecodeError::Malformed);
+                }
+                let mut key = [0u8; 32];
+                key.copy_from_slice(kb);
+                keys.push(key);
+            }
+            access_list.push((addr, keys));
+        }
+        let tx = Eip1559Tx {
+            chain_id: u64f(0)?,
+            nonce: u64f(1)?,
+            max_priority_fee_per_gas: f[2].uint().map_err(map)?,
+            max_fee_per_gas: f[3].uint().map_err(map)?,
+            gas_limit: u64f(4)?,
+            to,
+            value: f[6].uint().map_err(map)?,
+            data: f[7].bytes().map_err(map)?.to_vec(),
+            access_list,
+        };
+        if tx.signing_payload() != payload {
+            return Err(TxDecodeError::NonCanonical);
+        }
+        Ok(tx)
     }
 }
 

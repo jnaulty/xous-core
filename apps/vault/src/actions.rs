@@ -3668,6 +3668,7 @@ impl<'a> ActionManager<'a> {
             to: recipient,
             value,
             data: Vec::new(),
+            access_list: Vec::new(),
         };
         let max_cost = match tx.max_total_cost() {
             Some(c) => c,

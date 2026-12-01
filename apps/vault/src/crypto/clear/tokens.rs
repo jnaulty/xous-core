@@ -76,10 +76,26 @@ pub fn is_permit2(chain_id: u64, address: &[u8; 20]) -> bool {
     address == &PERMIT2 && PERMIT2_CHAINS.contains(&chain_id)
 }
 
+/// Well-known non-token contracts (name only; no decoding implied).
+/// Ethereum mainnet addresses from spec §6.1 (Sourcify-verified 2026-11-30).
+pub const EVM_CONTRACTS: &[(u64, [u8; 20], &str)] = &[
+    (1, h20("0x66a9893cC07D91D95644AEDD05D03f95e1dBA8Af"), "Uniswap Universal Router v2"),
+    (1, h20("0x3fC91A3afd70395Cd496C647d5a6CC9D4B2b7FAD"), "Uniswap Universal Router v1.2"),
+    (1, h20("0xEf1c6E67703c7BD7107eed8303Fbe6EC2554BF6B"), "Uniswap Universal Router v1"),
+    (1, h20("0xE592427A0AEce92De3Edee1F18E0157C05861564"), "Uniswap V3 SwapRouter"),
+    (1, h20("0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45"), "Uniswap SwapRouter02"),
+    (1, h20("0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2"), "Aave v3 Pool"),
+    (1, h20("0x111111125421cA6dc452d289314280a0f8842A65"), "1inch Router v6"),
+    (1, h20("0x0000000000000068F116a894984e2DB1123eB395"), "Seaport 1.6"),
+];
+
 /// Name for a well-known contract address (spenders, routers), if any.
 pub fn evm_contract_name(chain_id: u64, address: &[u8; 20]) -> Option<&'static str> {
     if is_permit2(chain_id, address) {
         return Some("Uniswap Permit2");
+    }
+    if let Some((_, _, n)) = EVM_CONTRACTS.iter().find(|(c, a, _)| *c == chain_id && a == address) {
+        return Some(n);
     }
     evm_token(chain_id, address).map(|t| t.symbol)
 }
