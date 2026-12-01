@@ -1,8 +1,10 @@
-# Precursor wallet bridge (protocol v1)
+# Precursor wallet bridge (protocol v2)
 
 Lets a computer ask the Precursor's `vault` app (built with `--feature crypto-wallet`)
-to share addresses and sign messages / EIP-712 typed data. Every request is shown
-on the device and must be approved there, with the wallet password.
+to share addresses and sign messages, EIP-712 typed data and transactions. Every
+signing request is decoded and shown on the device ("clear signing", see
+`../../docs/clear-signing-spec.md`) and must be approved there, with the wallet
+password.
 
 This is the device-side foundation for dapp integration (a desktop
 WalletConnect companion or a browser extension would speak this protocol).
@@ -41,6 +43,23 @@ unverified* — the device cannot check it.
 | `get_accounts` | `chain`: `eth` \| `btc` \| `sui` | `{chain, accounts:[address]}` (btc also `network`) |
 | `sign_message` | `chain`, `message_hex` (0x-hex, ≤ 2048 bytes), `format` (btc only: `bip322` default, or `legacy`) | `{address, signature}` |
 | `sign_typed_data` | `chain: "eth"`, `typed_data`: EIP-712 v4 JSON | `{address, signature}` |
+| `blob_put` (v2) | `blob` (SHA-256 hex of the whole payload), `offset`, `total`, `data_b64` | `{received}` (immediate, no approval) |
+| `sign_transaction` (v2) | eth: `chain`, `tx_hex` (unsigned EIP-1559 payload `0x02 ‖ rlp(...)`) or `blob` | `{address, raw_tx, tx_hash}` (signed, **not** broadcast) |
+| | sui: `chain`, `tx_b64` (TransactionData BCS) or `blob`; optional `objects_b64: [...]` or `objects_blob` (owned objects the tx uses, so amounts can be shown and checked against the tx's digests) | `{address, signature, digest}` |
+
+Version: requests carry `"v":1` or `"v":2`; `blob_put` and `sign_transaction`
+need `"v":2`. `get_info` lists `"protocols":[1,2]` and the accepted EVM chain ids
+(Ethereum 1, Base 8453, Sepolia 11155111, Base Sepolia 84532).
+
+Large payloads: one CTAPHID message holds 7609 bytes. Upload anything bigger
+with `blob_put` (chunks in order, ≤ 256 KiB in total, RAM only), then pass its
+name as `blob`. `objects_blob` is the objects concatenated as
+`u32 little-endian length ‖ object BCS`. Staged blobs are dropped when the next
+request is submitted.
+
+`get_accounts` answers from the device's address cache (filled the first time
+the wallet is unlocked), so it only needs an on-device "share?" approval, not the
+password.
 
 Signature formats: Ethereum `0x` r‖s‖v hex (v = 27/28, EIP-191 for messages,
 EIP-712 digest for typed data); Bitcoin base64 (BIP-322 simple witness or legacy
@@ -54,9 +73,24 @@ m/44'/784'/a'/0'/0', where `a` is the wallet's default account.
 Errors: `bad_json`, `unsupported_version`, `unknown_method`, `bad_chain`,
 `bad_message_hex`, `message_too_long`, `bad_format`, `bad_origin`,
 `bad_typed_data: ...`, `busy`, `bad_poll`, `unknown_request`, `no_wallet`,
-`too_large`.
+`too_large`; v2: `bad_tx`, `bad_blob`, `blob_too_large`, `blob_out_of_order`,
+`blob_hash_mismatch`, `unknown_blob`, `bad_objects`, `unsupported_tx_type`
+(only EIP-1559 is accepted), `refused_7702` (EIP-7702 delegation is never
+signed), `unsupported_contract_creation`, `unsupported_chain`, `non_canonical`,
+`fee_too_high` (max fee above 500 gwei), `bad_fees`, `too_complex`,
+`chain_mismatch`, `object_mismatch`, `sender_mismatch`, `unsupported_tx_kind`,
+`malformed`, `blind_sign_disabled`.
 
 ## On-device review
+
+Every review ends with how much the device understood:
+
+| Coverage | Meaning | Confirmation |
+|---|---|---|
+| Fully decoded | built-in decoder (ERC-20, permits, Permit2, WETH, USDC; Sui framework calls) | approve/reject; typed `yes` if any warning badge |
+| Generic view | Sui call to an unknown package (every coin/object it can touch is listed), or EIP-712 of an unknown type (every field listed) | typed `yes` |
+| BLIND | not decoded | refused unless Crypto menu > Blind signing is on; then typed `blind` |
+
 
 - Typed data shows the domain, every message field (up to 24; more are flagged
   as not shown and then require typing `yes`), and the digest. Permit / Permit2
@@ -72,9 +106,13 @@ pip install fido2
 ./precursor_wallet.py accounts --chain eth
 ./precursor_wallet.py sign-message --chain btc --format bip322 "Proof of keys: ..."
 ./precursor_wallet.py --origin https://app.example.org sign-typed-data permit.json
+./precursor_wallet.py sign-transaction --chain eth 0x02f8...      # unsigned EIP-1559 payload
+./precursor_wallet.py sign-transaction --chain sui <tx_b64> --object <obj_b64>
 python3 -m unittest            # offline tests against a fake device
 ```
 
 Development without hardware: hosted builds of the vault have a
-"Bridge self-test" menu item that pushes a sample EIP-712 request through the
-same queue / approval / signing / poll path the USB thread uses.
+"Bridge self-test" menu item that pushes a sample request (EIP-712 mail,
+unlimited USDC approval, USDC transfer on Base, Permit2 PermitSingle, or an
+undecodable call) through the same queue / approval / signing / poll path the
+USB thread uses.

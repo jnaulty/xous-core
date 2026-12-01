@@ -3609,8 +3609,61 @@ impl<'a> ActionManager<'a> {
     }
 
     #[cfg(feature = "crypto-wallet")]
-    fn bridge_sign_sui_tx(&self, _tx: &[u8], _objects: &[Vec<u8>], _header: &str) -> crate::crypto::bridge::Outcome {
-        crate::crypto::bridge::Outcome::Error("unsupported_tx_kind".into())
+    fn bridge_sign_sui_tx(&self, tx_bcs: &[u8], objects: &[Vec<u8>], header: &str) -> crate::crypto::bridge::Outcome {
+        use crate::crypto::bridge::Outcome;
+        use crate::crypto::clear::sui_ptb::{decode_tx, review_sui_tx, SuiContext};
+        use crate::crypto::{Chain, ExtendedKey, KeyDerivationType, SuiEd25519Signer};
+        use serde_json::json;
+        let own: Vec<sui_sdk_types::Address> = self
+            .cached_addresses("sui")
+            .iter()
+            .filter_map(|a| crate::crypto::sui::transaction::parse_address(a).ok())
+            .collect();
+        let review = match review_sui_tx(tx_bcs, objects, &SuiContext { own_addresses: &own }) {
+            Ok(r) => r,
+            Err(e) => return Outcome::Error(e.code().into()),
+        };
+        if let Err(o) = self.bridge_confirm(header, &review) {
+            return o;
+        }
+        // review_sui_tx already decoded these exact bytes canonically.
+        let tx = match decode_tx(tx_bcs) {
+            Ok(t) => t,
+            Err(e) => return Outcome::Error(e.code().into()),
+        };
+        let record = match self.choose_bridge_wallet(header) {
+            Ok(r) => r,
+            Err(o) => return o,
+        };
+        let seed = match self.unlock_bip39_seed(&record, &record.name) {
+            Some(s) => s,
+            None => return Outcome::Rejected,
+        };
+        let signer = match ExtendedKey::from_seed(&seed[..], KeyDerivationType::Ed25519)
+            .and_then(|m| m.derive_path(&Chain::Sui.standard_path(record.default_account, 0, 0)))
+            .and_then(|k| SuiEd25519Signer::new(&k))
+        {
+            Ok(s) => s,
+            Err(e) => return Outcome::Error(format!("{:?}", e)),
+        };
+        // The review said who the sender is; only sign if it's this wallet.
+        if tx.sender != *signer.sui_address() {
+            self.modals
+                .show_notification("Not signed: the transaction's sender\nis not this wallet's address.", None)
+                .ok();
+            return Outcome::Error("sender_mismatch".into());
+        }
+        match signer.sign_transaction(&tx) {
+            Ok(sig) => {
+                self.modals.show_notification("Signed. The signature was sent to the host.", None).ok();
+                Outcome::Ok(json!({
+                    "address": signer.address_string(),
+                    "signature": sig.to_base64(),
+                    "digest": tx.digest().to_string(),
+                }))
+            }
+            Err(e) => Outcome::Error(format!("{:?}", e)),
+        }
     }
 
     /// Crypto menu > Blind signing: show / change the persistent setting
