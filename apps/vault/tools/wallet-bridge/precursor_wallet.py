@@ -22,13 +22,19 @@ Requires: pip install fido2   (python-fido2 0.9+ or 2.x)
 """
 
 import argparse
+import base64
+import hashlib
 import json
 import sys
 import time
 
 WALLET_REQUEST = 0x75
 WALLET_POLL = 0x76
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
+# Largest JSON document per CTAPHID message; bigger payloads go through blob_put.
+MAX_MESSAGE = 7609
+# Raw bytes per blob_put chunk (base64 grows them by 4/3; leaves room for JSON).
+BLOB_CHUNK = 5000
 
 
 class BridgeError(Exception):
@@ -110,6 +116,39 @@ class WalletBridge:
     def sign_typed_data(self, typed_data: dict, **kw):
         return self.request("sign_typed_data", {"chain": "eth", "typed_data": typed_data}, **kw)
 
+    def put_blob(self, data: bytes) -> str:
+        """Stage `data` on the device (protocol v2); returns its name."""
+        name = hashlib.sha256(data).hexdigest()
+        offset = 0
+        while True:
+            chunk = data[offset : offset + BLOB_CHUNK]
+            r = self.request(
+                "blob_put",
+                {"blob": name, "offset": offset, "total": len(data), "data_b64": base64.b64encode(chunk).decode()},
+            )
+            offset += len(chunk)
+            if r.get("received") != offset:
+                raise BridgeError("blob upload out of sync: %r" % r)
+            if offset >= len(data):
+                return name
+
+    def sign_transaction(self, chain, tx: bytes, objects=None, **kw):
+        """eth: unsigned EIP-1559 payload (0x02 || rlp). sui: TransactionData
+        BCS, plus the owned objects it uses (BCS) so amounts can be shown."""
+        params = {"chain": chain}
+        if chain == "eth":
+            params["tx_hex"] = "0x" + tx.hex()
+        else:
+            params["tx_b64"] = base64.b64encode(tx).decode()
+        if objects:
+            params["objects_b64"] = [base64.b64encode(o).decode() for o in objects]
+        if len(_encode({"v": PROTOCOL_VERSION, "method": "sign_transaction", "params": params, "origin": kw.get("origin") or ""})) > MAX_MESSAGE:
+            params = {"chain": chain, "blob": self.put_blob(tx)}
+            if objects:
+                packed = b"".join(len(o).to_bytes(4, "little") + o for o in objects)
+                params["objects_blob"] = self.put_blob(packed)
+        return self.request("sign_transaction", params, **kw)
+
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -126,6 +165,10 @@ def main(argv=None):
     m.add_argument("message")
     t = sub.add_parser("sign-typed-data")
     t.add_argument("file", help="EIP-712 v4 JSON file ('-' for stdin)")
+    x = sub.add_parser("sign-transaction", help="sign (not broadcast) an unsigned transaction")
+    x.add_argument("--chain", required=True, choices=["eth", "sui"])
+    x.add_argument("tx", help="eth: 0x-hex unsigned EIP-1559 payload; sui: base64 TransactionData")
+    x.add_argument("--object", action="append", default=[], help="sui: base64 object BCS (repeatable)")
     args = p.parse_args(argv)
 
     try:
@@ -138,6 +181,10 @@ def main(argv=None):
         elif args.cmd == "sign-message":
             msg = bytes.fromhex(args.message.removeprefix("0x")) if args.hex else args.message.encode()
             out = bridge.sign_message(args.chain, msg, args.format, **kw)
+        elif args.cmd == "sign-transaction":
+            tx = bytes.fromhex(args.tx.removeprefix("0x")) if args.chain == "eth" else base64.b64decode(args.tx)
+            objs = [base64.b64decode(o) for o in args.object]
+            out = bridge.sign_transaction(args.chain, tx, objs, **kw)
         else:
             f = sys.stdin if args.file == "-" else open(args.file)
             out = bridge.sign_typed_data(json.load(f), **kw)

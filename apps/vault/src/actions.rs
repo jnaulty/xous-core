@@ -28,6 +28,10 @@ use crate::storage::{self, PasswordRecord, StorageContent};
 use crate::totp::TotpAlgorithm;
 use crate::{ItemLists, SelectedEntry, VaultMode};
 use crate::{ListItem, ListKey, storage::TotpRecord};
+
+/// Pref-key prefix for cached public wallet addresses.
+#[cfg(feature = "crypto-wallet")]
+const ADDR_PREF_PREFIX: &str = "crypto.addr.";
 #[cfg(feature = "vaultperf")]
 const FILE_ID_APPS_VAULT_SRC_ACTIONS: u32 = 1;
 
@@ -60,6 +64,8 @@ pub enum ActionOp {
     MenuTransferBtcStage2,
     #[cfg(feature = "crypto-wallet")]
     MenuConfigureRpc,
+    #[cfg(feature = "crypto-wallet")]
+    MenuBlindSigning,
     /// A wallet-bridge request arrived over USB (crypto::bridge).
     #[cfg(feature = "crypto-wallet")]
     WalletBridgeRequest,
@@ -3148,12 +3154,77 @@ impl<'a> ActionManager<'a> {
             }
         };
         match Mnemonic::parse(mnemonic_str.as_str()) {
-            Ok(m) => Some(zeroize::Zeroizing::new(m.to_seed(""))),
+            Ok(m) => {
+                let seed = zeroize::Zeroizing::new(m.to_seed(""));
+                self.cache_wallet_addresses(record, &seed[..]);
+                Some(seed)
+            }
             Err(e) => {
                 self.report_err("Invalid mnemonic", Some(e));
                 None
             }
         }
+    }
+
+    /// Pref key for a wallet's cached public address. `chain` is "eth",
+    /// "sui" or "btc-<network>".
+    #[cfg(feature = "crypto-wallet")]
+    fn addr_pref_key(record: &storage::CryptoSeedRecord, chain: &str) -> String {
+        format!("{}{}.{}.{}", ADDR_PREF_PREFIX, hex::encode(record.fingerprint), record.default_account, chain)
+    }
+
+    #[cfg(feature = "crypto-wallet")]
+    fn btc_addr_chain(&self) -> String { format!("btc-{}", self.get_btc_network().name()) }
+
+    /// Remember the wallet's public addresses (owner decision D6) so reviews
+    /// can say "you" and `get_accounts` can answer before the password.
+    /// Public data, stored in the PDDB (encrypted at rest), outside the
+    /// wallet password.
+    #[cfg(feature = "crypto-wallet")]
+    fn cache_wallet_addresses(&self, record: &storage::CryptoSeedRecord, seed: &[u8]) {
+        use crate::crypto::btc::BtcSigner;
+        use crate::crypto::eth::EthSigner;
+        use crate::crypto::{Chain, ExtendedKey, KeyDerivationType, SuiEd25519Signer};
+        let acct = record.default_account;
+        let derive = |kind: KeyDerivationType, path: &str| ExtendedKey::from_seed(seed, kind).and_then(|m| m.derive_path(path));
+        let btc_net = self.get_btc_network();
+        let mut entries = Vec::new();
+        if let Ok(s) = derive(KeyDerivationType::Secp256k1, &Chain::Ethereum.standard_path(acct, 0, 0)).and_then(|k| EthSigner::new(&k)) {
+            entries.push(("eth".to_string(), s.address_checksum()));
+        }
+        if let Ok(s) = derive(KeyDerivationType::Ed25519, &Chain::Sui.standard_path(acct, 0, 0)).and_then(|k| SuiEd25519Signer::new(&k)) {
+            entries.push(("sui".to_string(), s.address_string()));
+        }
+        if let Ok(a) = derive(KeyDerivationType::Secp256k1, &btc_net.bip84_path(acct, 0))
+            .and_then(|k| BtcSigner::new(&k))
+            .and_then(|s| s.address_for(btc_net))
+        {
+            entries.push((self.btc_addr_chain(), a));
+        }
+        for (chain, addr) in entries {
+            let key = Self::addr_pref_key(record, &chain);
+            if self.get_pref(&key).as_deref() != Some(addr.as_str()) {
+                self.set_pref(&key, &addr).ok();
+            }
+        }
+    }
+
+    /// Every cached address for `chain` across all wallets.
+    #[cfg(feature = "crypto-wallet")]
+    fn cached_addresses(&self, chain: &str) -> Vec<String> {
+        use crate::storage::VAULT_CRYPTO_PREFS_DICT;
+        let keys = self.pddb.borrow().list_keys(VAULT_CRYPTO_PREFS_DICT, None).unwrap_or_default();
+        let suffix = format!(".{}", chain);
+        keys.iter()
+            .filter(|k| k.starts_with(ADDR_PREF_PREFIX) && k.ends_with(&suffix))
+            .filter_map(|k| self.get_pref(k))
+            .collect()
+    }
+
+    /// Device clock as UNIX seconds, or None if it was never set.
+    #[cfg(feature = "crypto-wallet")]
+    fn wallet_now(&self) -> Option<u64> {
+        crate::totp::get_current_unix_time().ok().filter(|t| *t > 1_700_000_000)
     }
 
     /// Unlock the wallet and build the Ethereum signer for the record's account.
@@ -3260,19 +3331,27 @@ impl<'a> ActionManager<'a> {
         use crate::crypto::{Chain, ExtendedKey, KeyDerivationType, SuiEd25519Signer};
         use serde_json::json;
 
-        /// Longest single value shown on a review screen.
-        const MAX_VALUE_CHARS: usize = 80;
-        /// Most typed-data fields listed on one review screen.
-        const MAX_FIELDS_SHOWN: usize = 24;
-
         let header = format!(
             "WALLET REQUEST (USB)\nFrom (reported by host, unverified):\n{}\n\n",
             req.origin.as_deref().unwrap_or("(not given)")
         );
 
+        match &req.method {
+            Method::SignTransaction { chain, tx, objects, .. } => {
+                return self.bridge_sign_transaction(*chain, tx, objects, &header);
+            }
+            Method::SignTypedData { typed } => return self.bridge_sign_typed_data(typed, &header),
+            Method::GetAccounts { chain } => {
+                if let Some(o) = self.bridge_cached_accounts(*chain, &header) {
+                    return o;
+                }
+            }
+            Method::BlobPut { .. } | Method::GetInfo => return Outcome::Error("unexpected".into()),
+            Method::SignMessage { .. } => {}
+        }
+
         // Review + approval (before unlocking anything).
         let (summary, needs_typed_yes) = match &req.method {
-            Method::GetInfo => return Outcome::Error("unexpected".into()),
             Method::GetAccounts { chain } => (format!("Share your {} address with the host?", chain.name()), false),
             Method::SignMessage { chain, message, btc_format } => {
                 let shown = match core::str::from_utf8(message) {
@@ -3286,36 +3365,7 @@ impl<'a> ActionManager<'a> {
                 };
                 (format!("Sign a {} message{}:\n\n{}", chain.name(), fmt, shown), false)
             }
-            Method::SignTypedData { typed } => {
-                let mut t = String::new();
-                for w in typed.warnings() {
-                    t.push_str(&format!("⚠ {}\n", w));
-                }
-                if !t.is_empty() {
-                    t.push('\n');
-                }
-                t.push_str(&format!("Sign typed data (EIP-712): {}\n\nDomain:\n", typed.primary_type));
-                for (k, v) in typed.domain_lines() {
-                    t.push_str(&format!(" {}: {}\n", k, v));
-                }
-                t.push_str("\nMessage:\n");
-                let lines = typed.display_lines();
-                for (k, v) in lines.iter().take(MAX_FIELDS_SHOWN) {
-                    let v = if v.chars().count() > MAX_VALUE_CHARS {
-                        format!("{}…", v.chars().take(MAX_VALUE_CHARS).collect::<String>())
-                    } else {
-                        v.clone()
-                    };
-                    t.push_str(&format!(" {}: {}\n", k, v));
-                }
-                if lines.len() > MAX_FIELDS_SHOWN {
-                    t.push_str(&format!(" … and {} more fields NOT shown\n", lines.len() - MAX_FIELDS_SHOWN));
-                }
-                if let Ok(d) = typed.signing_hash() {
-                    t.push_str(&format!("\nDigest: 0x{}", hex::encode(d)));
-                }
-                (t, !typed.warnings().is_empty() || lines.len() > MAX_FIELDS_SHOWN)
-            }
+            _ => return Outcome::Error("unexpected".into()),
         };
         self.show_paged("Wallet request", &format!("{}{}", header, summary));
         let approved = if needs_typed_yes {
@@ -3349,17 +3399,13 @@ impl<'a> ActionManager<'a> {
         };
         let btc_net = self.get_btc_network();
         let result: crate::crypto::Result<serde_json::Value> = (|| match &req.method {
-            Method::GetAccounts { chain: BChain::Eth } | Method::SignMessage { chain: BChain::Eth, .. } | Method::SignTypedData { .. } => {
+            Method::GetAccounts { chain: BChain::Eth } | Method::SignMessage { chain: BChain::Eth, .. } => {
                 let s = EthSigner::new(&derive(KeyDerivationType::Secp256k1, &Chain::Ethereum.standard_path(acct, 0, 0))?)?;
                 let address = s.address_checksum();
                 Ok(match &req.method {
                     Method::GetAccounts { .. } => json!({"chain": "eth", "accounts": [address]}),
                     Method::SignMessage { message, .. } => {
                         json!({"address": address, "signature": format!("0x{}", hex::encode(s.sign_personal_message(message)?))})
-                    }
-                    Method::SignTypedData { typed } => {
-                        let sig = s.sign_digest(&typed.signing_hash()?)?;
-                        json!({"address": address, "signature": format!("0x{}", hex::encode(sig.to_rsv_bytes()))})
                     }
                     _ => unreachable!(),
                 })
@@ -3388,7 +3434,7 @@ impl<'a> ActionManager<'a> {
                     _ => json!({"chain": "sui", "accounts": [address]}),
                 })
             }
-            Method::GetInfo => Err(crate::crypto::CryptoError::Other("unexpected".into())),
+            _ => Err(crate::crypto::CryptoError::Other("unexpected".into())),
         })();
         match result {
             Ok(v) => {
@@ -3402,12 +3448,268 @@ impl<'a> ActionManager<'a> {
         }
     }
 
-    /// Hosted builds: push a sample EIP-712 request through the bridge exactly
-    /// as the USB thread would, run the approval UI, then show the poll result.
+    /// Show a clear-signing review and get the confirmation the policy asks
+    /// for. `Err` is the outcome to report (rejected / blind signing off).
+    #[cfg(feature = "crypto-wallet")]
+    fn bridge_confirm(&self, header: &str, review: &crate::crypto::clear::Review) -> Result<(), crate::crypto::bridge::Outcome> {
+        use crate::crypto::bridge::Outcome;
+        use crate::crypto::clear::policy::{confirmation, BlindSign, Confirm, BLIND_OFF_MESSAGE, BLIND_SIGN_PREF};
+        let setting = BlindSign::from_pref(self.get_pref(BLIND_SIGN_PREF).as_deref());
+        let confirm = confirmation(review, setting);
+        if confirm == Confirm::RefuseBlindOff {
+            self.modals.show_notification(&format!("{}{}", header, BLIND_OFF_MESSAGE), None).ok();
+            return Err(Outcome::Error("blind_sign_disabled".into()));
+        }
+        self.show_paged(&review.title, &format!("{}{}", header, crate::crypto::clear::render(review)));
+        let approved = match confirm {
+            Confirm::YesNo => self.yes_no_approval("Approve this request?"),
+            Confirm::Typed(word) => self.typed_confirmation(word),
+            Confirm::RefuseBlindOff => false,
+        };
+        if approved { Ok(()) } else { Err(Outcome::Rejected) }
+    }
+
+    /// Ask the user to type `word` (after reviewing every page).
+    #[cfg(feature = "crypto-wallet")]
+    fn typed_confirmation(&self, word: &str) -> bool {
+        match self
+            .modals
+            .alert_builder(&format!("Reviewed every page?\nType '{}' to approve:", word))
+            .field(None, Some(password_validator))
+            .build()
+        {
+            Ok(t) => t.content()[0].content.trim().eq_ignore_ascii_case(word),
+            Err(_) => false,
+        }
+    }
+
+    /// `get_accounts` from the address cache: approval, no password.
+    /// None = not cached yet (fall back to unlocking).
+    #[cfg(feature = "crypto-wallet")]
+    fn bridge_cached_accounts(
+        &self,
+        chain: crate::crypto::bridge::Chain,
+        header: &str,
+    ) -> Option<crate::crypto::bridge::Outcome> {
+        use crate::crypto::bridge::{Chain as BChain, Outcome};
+        use serde_json::json;
+        let record = match self.choose_bridge_wallet(header) {
+            Ok(r) => r,
+            Err(o) => return Some(o),
+        };
+        let key_chain = match chain {
+            BChain::Eth => "eth".to_string(),
+            BChain::Sui => "sui".to_string(),
+            BChain::Btc => self.btc_addr_chain(),
+        };
+        let addr = self.get_pref(&Self::addr_pref_key(&record, &key_chain))?;
+        self.show_paged(
+            "Share address",
+            &format!("{}Share your {} address with the host?\n\n{}", header, chain.name(), addr),
+        );
+        if !self.yes_no_approval("Share this address?") {
+            return Some(Outcome::Rejected);
+        }
+        Some(Outcome::Ok(match chain {
+            BChain::Btc => json!({"chain": "btc", "network": self.get_btc_network().name(), "accounts": [addr]}),
+            BChain::Eth => json!({"chain": "eth", "accounts": [addr]}),
+            BChain::Sui => json!({"chain": "sui", "accounts": [addr]}),
+        }))
+    }
+
+    /// EIP-712 through the clear-signing recognisers.
+    #[cfg(feature = "crypto-wallet")]
+    fn bridge_sign_typed_data(
+        &self,
+        typed: &crate::crypto::eth::eip712::TypedData,
+        header: &str,
+    ) -> crate::crypto::bridge::Outcome {
+        use crate::crypto::bridge::Outcome;
+        use crate::crypto::clear::eth_712::review_typed_data;
+        use crate::crypto::clear::eth_calls::EthCtx;
+        use serde_json::json;
+        let own: Vec<[u8; 20]> =
+            self.cached_addresses("eth").iter().filter_map(|a| crate::crypto::eth::parse_address(a).ok()).collect();
+        let review = match review_typed_data(typed, &EthCtx { own: &own, now: self.wallet_now() }) {
+            Ok(r) => r,
+            Err(e) => return Outcome::Error(e.code().into()),
+        };
+        if let Err(o) = self.bridge_confirm(header, &review) {
+            return o;
+        }
+        let record = match self.choose_bridge_wallet(header) {
+            Ok(r) => r,
+            Err(o) => return o,
+        };
+        let signer = match self.unlock_eth_signer(&record, &record.name) {
+            Some(s) => s,
+            None => return Outcome::Rejected,
+        };
+        let sig = typed.signing_hash().and_then(|d| signer.sign_digest(&d));
+        match sig {
+            Ok(sig) => {
+                self.modals.show_notification("Signed. The signature was sent to the host.", None).ok();
+                Outcome::Ok(json!({"address": signer.address_checksum(), "signature": format!("0x{}", hex::encode(sig.to_rsv_bytes()))}))
+            }
+            Err(e) => Outcome::Error(format!("{:?}", e)),
+        }
+    }
+
+    /// `sign_transaction`: decode, review, confirm, unlock, sign (not broadcast).
+    #[cfg(feature = "crypto-wallet")]
+    fn bridge_sign_transaction(
+        &self,
+        chain: crate::crypto::bridge::Chain,
+        tx: &crate::crypto::bridge::Payload,
+        objects: &[Vec<u8>],
+        header: &str,
+    ) -> crate::crypto::bridge::Outcome {
+        use crate::crypto::bridge::{Chain as BChain, Outcome, Payload};
+        let bytes = match tx {
+            Payload::Inline(b) => b,
+            Payload::Blob(_) => return Outcome::Error("unknown_blob".into()),
+        };
+        match chain {
+            BChain::Eth => self.bridge_sign_eth_tx(bytes, header),
+            BChain::Sui => self.bridge_sign_sui_tx(bytes, objects, header),
+            BChain::Btc => Outcome::Error("bad_chain".into()),
+        }
+    }
+
+    #[cfg(feature = "crypto-wallet")]
+    fn bridge_sign_eth_tx(&self, payload: &[u8], header: &str) -> crate::crypto::bridge::Outcome {
+        use crate::crypto::bridge::Outcome;
+        use crate::crypto::clear::eth_calls::EthCtx;
+        use crate::crypto::clear::eth_tx::review_eth_tx;
+        use serde_json::json;
+        let own: Vec<[u8; 20]> =
+            self.cached_addresses("eth").iter().filter_map(|a| crate::crypto::eth::parse_address(a).ok()).collect();
+        let (review, tx) = match review_eth_tx(payload, &EthCtx { own: &own, now: self.wallet_now() }) {
+            Ok(x) => x,
+            Err(e) => return Outcome::Error(e.code().into()),
+        };
+        if let Err(o) = self.bridge_confirm(header, &review) {
+            return o;
+        }
+        let record = match self.choose_bridge_wallet(header) {
+            Ok(r) => r,
+            Err(o) => return o,
+        };
+        let signer = match self.unlock_eth_signer(&record, &record.name) {
+            Some(s) => s,
+            None => return Outcome::Rejected,
+        };
+        match crate::crypto::eth::sign_transaction(&tx, &signer) {
+            Ok(signed) => {
+                self.modals.show_notification("Signed. The transaction was sent to the host to broadcast.", None).ok();
+                Outcome::Ok(json!({"address": signer.address_checksum(), "raw_tx": signed.raw_hex(), "tx_hash": signed.hash_hex()}))
+            }
+            Err(e) => Outcome::Error(format!("{:?}", e)),
+        }
+    }
+
+    #[cfg(feature = "crypto-wallet")]
+    fn bridge_sign_sui_tx(&self, _tx: &[u8], _objects: &[Vec<u8>], _header: &str) -> crate::crypto::bridge::Outcome {
+        crate::crypto::bridge::Outcome::Error("unsupported_tx_kind".into())
+    }
+
+    /// Crypto menu > Blind signing: show / change the persistent setting
+    /// (owner decision D1: once on it stays on; each blind request still
+    /// shows the blind screen and must be confirmed by typing "blind").
+    #[cfg(feature = "crypto-wallet")]
+    pub(crate) fn menu_blind_signing(&mut self) {
+        use crate::crypto::clear::policy::{BlindSign, BLIND_SIGN_PREF};
+        let current = BlindSign::from_pref(self.get_pref(BLIND_SIGN_PREF).as_deref());
+        match current {
+            BlindSign::On => {
+                if self.yes_no_approval("Blind signing is ON.\n\nTurn it off?") {
+                    self.set_pref(BLIND_SIGN_PREF, BlindSign::Off.as_pref()).ok();
+                    self.modals.show_notification("Blind signing is now off.", None).ok();
+                }
+            }
+            BlindSign::Off => {
+                self.modals
+                    .show_notification(
+                        "Blind signing is OFF.\n\nWhen on, the device can sign\ntransactions it cannot decode.\nYou will only see the contract\naddress and a digest, and must\ntype 'blind' for each one.\n\nOnly enable this if you can\ncheck the digest elsewhere.",
+                        None,
+                    )
+                    .ok();
+                if self.typed_confirmation("enable") {
+                    self.set_pref(BLIND_SIGN_PREF, BlindSign::On.as_pref()).ok();
+                    self.modals.show_notification("Blind signing is now ON.", None).ok();
+                }
+            }
+        }
+    }
+
+    /// Hosted builds: push a sample request through the bridge exactly as the
+    /// USB thread would, run the approval UI, then show the poll result.
     #[cfg(all(feature = "crypto-wallet", feature = "hosted"))]
     pub(crate) fn bridge_self_test(&mut self) {
         use crate::crypto::bridge;
-        let sample = r#"{"v":1,"method":"sign_typed_data","origin":"https://selftest.local",
+        use crate::crypto::clear::abi::{encode, parse_signature, selector, AbiValue};
+        use crate::crypto::clear::U256;
+        use crate::crypto::eth::{parse_address, Eip1559Tx};
+
+        const MAIL: &str = "EIP-712 mail (generic)";
+        const APPROVE: &str = "Unlimited USDC approve";
+        const TRANSFER: &str = "USDC transfer on Base";
+        const PERMIT2: &str = "Permit2 PermitSingle";
+        const BLIND: &str = "Unknown contract (blind)";
+        self.modals.add_list(vec![MAIL, APPROVE, TRANSFER, PERMIT2, BLIND]).ok();
+        let choice = match self.modals.get_radiobutton("Bridge self-test sample:") {
+            Ok(c) => c,
+            Err(_) => return,
+        };
+        let call = |sig: &str, args: Vec<AbiValue>| {
+            let (_, types) = parse_signature(sig).unwrap();
+            let mut d = selector(sig).to_vec();
+            d.extend(encode(&types, &args));
+            d
+        };
+        let addr = |s: &str| AbiValue::Address(parse_address(s).unwrap());
+        let tx = |chain_id: u64, to: &str, data: Vec<u8>| {
+            let t = Eip1559Tx {
+                chain_id,
+                nonce: 7,
+                max_priority_fee_per_gas: 1_000_000_000,
+                max_fee_per_gas: 20_000_000_000,
+                gas_limit: 90_000,
+                to: parse_address(to).unwrap(),
+                value: 0,
+                data,
+                access_list: vec![],
+            };
+            format!(
+                r#"{{"v":2,"method":"sign_transaction","origin":"https://selftest.local","params":{{"chain":"eth","tx_hex":"0x{}"}}}}"#,
+                hex::encode(t.signing_payload())
+            )
+        };
+        let sample = match choice.as_str() {
+            APPROVE => tx(
+                1,
+                "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+                call("approve(address,uint256)", vec![addr("0x000000000022D473030F116dDEE9F6B43aC78BA3"), AbiValue::Uint(U256::MAX)]),
+            ),
+            TRANSFER => tx(
+                8453,
+                "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+                call(
+                    "transfer(address,uint256)",
+                    vec![addr("0x8ba1f109551bD432803012645Ac136ddd64DBA72"), AbiValue::Uint(U256::from_u128(1_250_000_000))],
+                ),
+            ),
+            BLIND => tx(1, "0x111111125421cA6dc452d289314280a0f8842A65", vec![0x07, 0xed, 0x23, 0x79, 0, 0, 0, 1]),
+            PERMIT2 => r#"{"v":2,"method":"sign_typed_data","origin":"https://selftest.local","params":{"chain":"eth","typed_data":{
+              "types":{"EIP712Domain":[{"name":"name","type":"string"},{"name":"chainId","type":"uint256"},{"name":"verifyingContract","type":"address"}],
+                "PermitSingle":[{"name":"details","type":"PermitDetails"},{"name":"spender","type":"address"},{"name":"sigDeadline","type":"uint256"}],
+                "PermitDetails":[{"name":"token","type":"address"},{"name":"amount","type":"uint160"},{"name":"expiration","type":"uint48"},{"name":"nonce","type":"uint48"}]},
+              "primaryType":"PermitSingle",
+              "domain":{"name":"Permit2","chainId":1,"verifyingContract":"0x000000000022D473030F116dDEE9F6B43aC78BA3"},
+              "message":{"details":{"token":"0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48","amount":"1461501637330902918203684832716283019655932542975","expiration":"1830000000","nonce":"0"},
+                         "spender":"0x66a9893cC07D91D95644AEDD05D03f95e1dBA8Af","sigDeadline":"1830000000"}}}}"#
+                .to_string(),
+            _ => r#"{"v":1,"method":"sign_typed_data","origin":"https://selftest.local",
             "params":{"chain":"eth","typed_data":{
               "types":{"EIP712Domain":[{"name":"name","type":"string"},{"name":"version","type":"string"},
                 {"name":"chainId","type":"uint256"},{"name":"verifyingContract","type":"address"}],
@@ -3416,7 +3718,9 @@ impl<'a> ActionManager<'a> {
               "primaryType":"Mail",
               "domain":{"name":"Ether Mail","version":"1","chainId":1,"verifyingContract":"0xCcCCccccCCCCcCCCCCCcCcCccCcCCCcCcccccccC"},
               "message":{"from":{"name":"Cow","wallet":"0xCD2a3d9F938E13CD947Ec05AbC7FE734Df8DD826"},
-                         "to":{"name":"Bob","wallet":"0xbBbBBBBbbBBBbbbBbbBbbbbBBbBbbbbBbBbbBBbB"},"contents":"Hello, Bob!"}}}}"#;
+                         "to":{"name":"Bob","wallet":"0xbBbBBBBbbBBBbbbBbbBbbbbBBbBbbbbBbBbbBBbB"},"contents":"Hello, Bob!"}}}}"#
+                .to_string(),
+        };
         let req = match bridge::parse_request(sample.as_bytes()) {
             Ok(r) => r,
             Err(e) => {

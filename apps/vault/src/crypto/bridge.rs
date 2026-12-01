@@ -30,12 +30,29 @@
 //!                   btc: format "bip322" (default) | "legacy" (base64)
 //!                   sui: Sui PersonalMessage (base64 flag||sig||pubkey)
 //!   sign_typed_data {chain:"eth", typed_data:{EIP-712 v4 JSON}} -> {signature, address}
+//!
+//! Protocol v2 (requests with "v":2; v1 requests keep working):
+//!   blob_put         {blob:<sha256 hex>, offset, total, data_b64} -> immediate {received}
+//!                    Stages payloads bigger than one CTAPHID message. RAM only,
+//!                    one blob at a time, ≤ 256 KiB, chunks in order; the
+//!                    finished blob must hash to its name.
+//!   sign_transaction eth: {chain:"eth", tx_hex | blob}
+//!                         unsigned EIP-1559 payload (0x02 || rlp(...)) -> {address, raw_tx, tx_hash}
+//!                    sui: {chain:"sui", tx_b64 | blob, objects_b64?:[..] | objects_blob?}
+//!                         TransactionData BCS (+ the owned objects it uses,
+//!                         for amounts) -> {address, signature, digest}
+//!                    objects_blob = concatenation of (u32 LE length || object BCS).
 
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use super::eth::eip712::TypedData;
 
-pub const PROTOCOL_VERSION: u64 = 1;
+pub const PROTOCOL_VERSION: u64 = 2;
+/// Largest staged blob.
+pub const MAX_BLOB_BYTES: usize = 256 * 1024;
+/// Most objects accepted with a Sui transaction.
+pub const MAX_SUI_OBJECTS: usize = 64;
 pub const MAX_MESSAGE_BYTES: usize = 7609;
 /// Longest message accepted for sign_message (must fit on review screens).
 pub const MAX_SIGN_MESSAGE_BYTES: usize = 2048;
@@ -72,12 +89,22 @@ pub enum BtcFormat {
     Legacy,
 }
 
+/// Bytes given inline or staged with `blob_put` (resolved at submit time).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Payload {
+    Inline(Vec<u8>),
+    Blob([u8; 32]),
+}
+
 #[derive(Debug, Clone)]
 pub enum Method {
     GetInfo,
     GetAccounts { chain: Chain },
     SignMessage { chain: Chain, message: Vec<u8>, btc_format: BtcFormat },
     SignTypedData { typed: TypedData },
+    /// Immediate: handled on the USB thread by `BridgeState::blob_put`.
+    BlobPut { name: [u8; 32], offset: usize, total: usize, data: Vec<u8> },
+    SignTransaction { chain: Chain, tx: Payload, objects: Vec<Vec<u8>>, objects_blob: Option<[u8; 32]> },
 }
 
 impl Method {
@@ -87,6 +114,8 @@ impl Method {
             Method::GetAccounts { .. } => "get_accounts",
             Method::SignMessage { .. } => "sign_message",
             Method::SignTypedData { .. } => "sign_typed_data",
+            Method::BlobPut { .. } => "blob_put",
+            Method::SignTransaction { .. } => "sign_transaction",
         }
     }
 }
@@ -110,8 +139,11 @@ pub fn info_response() -> Vec<u8> {
             "device": "precursor",
             "app": "vault",
             "protocol": PROTOCOL_VERSION,
-            "methods": ["get_info", "get_accounts", "sign_message", "sign_typed_data"],
-            "chains": ["eth", "btc", "sui"]
+            "protocols": [1, 2],
+            "methods": ["get_info", "get_accounts", "sign_message", "sign_typed_data", "blob_put", "sign_transaction"],
+            "chains": ["eth", "btc", "sui"],
+            "eth_chain_ids": super::clear::chains::CHAINS.iter().map(|c| c.id).collect::<Vec<_>>(),
+            "clear_signing": {"builtin": 1, "packs": 0}
         }
     })
     .to_string()
@@ -132,9 +164,10 @@ pub fn parse_request(payload: &[u8]) -> Result<Request, String> {
         return Err("too_large".into());
     }
     let v: Value = serde_json::from_slice(payload).map_err(|_| "bad_json".to_string())?;
-    if v.get("v").and_then(|x| x.as_u64()) != Some(PROTOCOL_VERSION) {
-        return Err("unsupported_version".into());
-    }
+    let version = match v.get("v").and_then(|x| x.as_u64()) {
+        Some(n @ 1..=PROTOCOL_VERSION) => n,
+        _ => return Err("unsupported_version".into()),
+    };
     let origin = match v.get("origin") {
         None | Some(Value::Null) => None,
         Some(Value::String(s)) => {
@@ -181,9 +214,114 @@ pub fn parse_request(payload: &[u8]) -> Result<Request, String> {
             typed.signing_hash().map_err(|e| format!("bad_typed_data: {:?}", e))?;
             Method::SignTypedData { typed }
         }
+        "blob_put" | "sign_transaction" if version < 2 => return Err("unsupported_version".into()),
+        "blob_put" => {
+            let name = blob_name(params.get("blob")).ok_or("bad_blob")?;
+            let num = |k: &str| params.get(k).and_then(|x| x.as_u64()).map(|x| x as usize).ok_or_else(|| "bad_blob".to_string());
+            let (offset, total) = (num("offset")?, num("total")?);
+            let data = params
+                .get("data_b64")
+                .and_then(|d| d.as_str())
+                .and_then(base64_decode)
+                .ok_or("bad_blob")?;
+            if total > MAX_BLOB_BYTES {
+                return Err("blob_too_large".into());
+            }
+            Method::BlobPut { name, offset, total, data }
+        }
+        "sign_transaction" => {
+            let chain = chain()?;
+            let tx = match chain {
+                Chain::Eth => match (params.get("tx_hex").and_then(|t| t.as_str()), params.get("blob")) {
+                    (Some(h), None) => Payload::Inline(decode_hex(h).ok_or("bad_tx")?),
+                    (None, Some(b)) => Payload::Blob(blob_name(Some(b)).ok_or("bad_blob")?),
+                    _ => return Err("bad_tx".into()),
+                },
+                Chain::Sui => match (params.get("tx_b64").and_then(|t| t.as_str()), params.get("blob")) {
+                    (Some(t), None) => Payload::Inline(base64_decode(t).ok_or("bad_tx")?),
+                    (None, Some(b)) => Payload::Blob(blob_name(Some(b)).ok_or("bad_blob")?),
+                    _ => return Err("bad_tx".into()),
+                },
+                Chain::Btc => return Err("bad_chain".into()),
+            };
+            // Catch malformed / refused ETH txs before bothering the user.
+            if let (Chain::Eth, Payload::Inline(bytes)) = (chain, &tx) {
+                precheck_eth_tx(bytes)?;
+            }
+            let mut objects = Vec::new();
+            if let Some(list) = params.get("objects_b64") {
+                if chain != Chain::Sui {
+                    return Err("bad_objects".into());
+                }
+                for o in list.as_array().ok_or("bad_objects")? {
+                    objects.push(o.as_str().and_then(base64_decode).ok_or("bad_objects")?);
+                }
+                if objects.len() > MAX_SUI_OBJECTS {
+                    return Err("too_complex".into());
+                }
+            }
+            let objects_blob = match params.get("objects_blob") {
+                None => None,
+                Some(b) if chain == Chain::Sui && objects.is_empty() => Some(blob_name(Some(b)).ok_or("bad_blob")?),
+                Some(_) => return Err("bad_objects".into()),
+            };
+            Method::SignTransaction { chain, tx, objects, objects_blob }
+        }
         _ => return Err("unknown_method".into()),
     };
     Ok(Request { method, origin })
+}
+
+/// Reject ETH payloads the review would refuse anyway (type, encoding, chain).
+pub fn precheck_eth_tx(bytes: &[u8]) -> Result<(), String> {
+    use super::eth::tx::{Eip1559Tx, TxDecodeError};
+    let tx = Eip1559Tx::decode_unsigned(bytes).map_err(|e| {
+        match e {
+            TxDecodeError::UnsupportedType(_) => "unsupported_tx_type",
+            TxDecodeError::Refused7702 => "refused_7702",
+            TxDecodeError::ContractCreation => "unsupported_contract_creation",
+            TxDecodeError::Malformed => "bad_tx",
+            TxDecodeError::NonCanonical => "non_canonical",
+        }
+        .to_string()
+    })?;
+    if super::clear::chains::evm_chain(tx.chain_id).is_none() {
+        return Err("unsupported_chain".into());
+    }
+    Ok(())
+}
+
+fn blob_name(v: Option<&Value>) -> Option<[u8; 32]> {
+    let b = decode_hex(v?.as_str()?)?;
+    if b.len() != 32 {
+        return None;
+    }
+    let mut n = [0u8; 32];
+    n.copy_from_slice(&b);
+    Some(n)
+}
+
+fn base64_decode(s: &str) -> Option<Vec<u8>> {
+    use base64ct::{Base64, Encoding};
+    Base64::decode_vec(s).ok()
+}
+
+/// Split an `objects_blob` (u32 LE length || bytes, repeated).
+pub fn split_objects_blob(mut b: &[u8]) -> Result<Vec<Vec<u8>>, String> {
+    let mut out = Vec::new();
+    while !b.is_empty() {
+        if b.len() < 4 {
+            return Err("bad_objects".into());
+        }
+        let n = u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize;
+        let item = b.get(4..4 + n).ok_or("bad_objects")?;
+        out.push(item.to_vec());
+        b = &b[4 + n..];
+        if out.len() > MAX_SUI_OBJECTS {
+            return Err("too_complex".into());
+        }
+    }
+    Ok(out)
 }
 
 /// Outcome of a request after the user acted on it.
@@ -192,6 +330,14 @@ pub enum Outcome {
     Ok(Value),
     Rejected,
     Error(String),
+}
+
+/// A payload being uploaded with `blob_put`.
+#[derive(Debug, Default)]
+struct Blob {
+    name: [u8; 32],
+    total: usize,
+    data: Vec<u8>,
 }
 
 #[derive(Debug, Clone)]
@@ -206,19 +352,83 @@ enum Slot {
 pub struct BridgeState {
     slot: Slot,
     next_id: u32,
+    /// Finished blobs (by name) plus at most one in progress.
+    blobs: Vec<Blob>,
 }
 
 impl BridgeState {
     /// `seed` should be random so request ids aren't predictable across boots.
-    pub fn new(seed: u32) -> Self { BridgeState { slot: Slot::Idle, next_id: seed | 1 } }
+    pub fn new(seed: u32) -> Self { BridgeState { slot: Slot::Idle, next_id: seed | 1, blobs: Vec::new() } }
+
+    fn staged_bytes(&self) -> usize { self.blobs.iter().map(|b| b.data.len()).sum() }
+
+    /// USB thread: store one `blob_put` chunk. Immediate response.
+    pub fn blob_put(&mut self, name: [u8; 32], offset: usize, total: usize, data: &[u8]) -> Vec<u8> {
+        let ok = |received: usize| {
+            json!({"v": PROTOCOL_VERSION, "status": "ok", "result": {"received": received}}).to_string().into_bytes()
+        };
+        if offset == 0 {
+            // (Re)start this blob.
+            self.blobs.retain(|b| b.name != name);
+            if total > MAX_BLOB_BYTES || self.staged_bytes() + total > MAX_BLOB_BYTES {
+                return error_response("blob_too_large");
+            }
+            self.blobs.push(Blob { name, total, data: Vec::with_capacity(total) });
+        }
+        let blob = match self.blobs.iter_mut().find(|b| b.name == name) {
+            Some(b) => b,
+            None => return error_response("blob_out_of_order"),
+        };
+        if offset != blob.data.len() || total != blob.total {
+            return error_response("blob_out_of_order");
+        }
+        if blob.data.len() + data.len() > blob.total {
+            return error_response("blob_too_large");
+        }
+        blob.data.extend_from_slice(data);
+        if blob.data.len() == blob.total {
+            let digest: [u8; 32] = Sha256::digest(&blob.data).into();
+            if digest != blob.name {
+                self.blobs.retain(|b| b.name != name);
+                return error_response("blob_hash_mismatch");
+            }
+        }
+        ok(blob.data.len())
+    }
+
+    /// Take a complete blob (it is consumed).
+    fn take_blob(&mut self, name: &[u8; 32]) -> Result<Vec<u8>, Vec<u8>> {
+        let i = self
+            .blobs
+            .iter()
+            .position(|b| &b.name == name && b.data.len() == b.total)
+            .ok_or_else(|| error_response("unknown_blob"))?;
+        Ok(self.blobs.swap_remove(i).data)
+    }
 
     /// Queue a request; returns the pending response bytes and its id.
-    pub fn submit(&mut self, request: Request) -> Result<(u32, Vec<u8>), Vec<u8>> {
+    pub fn submit(&mut self, mut request: Request) -> Result<(u32, Vec<u8>), Vec<u8>> {
         match self.slot {
             Slot::Pending { .. } => return Err(error_response("busy")),
             // An unread result is dropped by a new request (the host gave up on it).
             Slot::Done { .. } | Slot::Idle => {}
         }
+        // Resolve staged payloads now, so the UI thread only sees bytes.
+        if let Method::SignTransaction { chain, tx, objects, objects_blob } = &mut request.method {
+            if let Payload::Blob(name) = tx {
+                let bytes = self.take_blob(&name.clone())?;
+                if *chain == Chain::Eth {
+                    precheck_eth_tx(&bytes).map_err(|e| error_response(&e))?;
+                }
+                *tx = Payload::Inline(bytes);
+            }
+            if let Some(name) = objects_blob.take() {
+                let bytes = self.take_blob(&name)?;
+                *objects = split_objects_blob(&bytes).map_err(|e| error_response(&e))?;
+            }
+        }
+        // Anything still staged belongs to an abandoned upload.
+        self.blobs.clear();
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(2);
         self.slot = Slot::Pending { id, request, taken: false };
@@ -294,7 +504,8 @@ mod tests {
     #[test]
     fn test_parse_errors() {
         assert_eq!(req("not json").unwrap_err(), "bad_json");
-        assert_eq!(req(r#"{"v":2,"method":"get_info"}"#).unwrap_err(), "unsupported_version");
+        assert_eq!(req(r#"{"v":3,"method":"get_info"}"#).unwrap_err(), "unsupported_version");
+        assert_eq!(req(r#"{"v":0,"method":"get_info"}"#).unwrap_err(), "unsupported_version");
         assert_eq!(req(r#"{"v":1,"method":"nope"}"#).unwrap_err(), "unknown_method");
         assert_eq!(req(r#"{"v":1,"method":"get_accounts","params":{"chain":"doge"}}"#).unwrap_err(), "bad_chain");
         assert_eq!(
@@ -336,5 +547,95 @@ mod tests {
         st.take();
         st.complete(id2, Outcome::Rejected);
         assert!(String::from_utf8(st.poll(format!(r#"{{"request":{}}}"#, id2).as_bytes())).unwrap().contains("rejected"));
+    }
+
+    fn sha(b: &[u8]) -> String { hex::encode(Sha256::digest(b)) }
+
+    // Unsigned EIP-1559 transfer on chain 1 (built with our encoder).
+    fn eth_tx_hex() -> String {
+        let tx = crate::crypto::eth::Eip1559Tx {
+            chain_id: 1,
+            nonce: 0,
+            max_priority_fee_per_gas: 1,
+            max_fee_per_gas: 2,
+            gas_limit: 21_000,
+            to: [0x11; 20],
+            value: 1,
+            data: vec![],
+            access_list: vec![],
+        };
+        hex::encode(tx.signing_payload())
+    }
+
+    #[test]
+    fn test_v2_methods_need_v2() {
+        let body = format!(r#"{{"v":1,"method":"sign_transaction","params":{{"chain":"eth","tx_hex":"{}"}}}}"#, eth_tx_hex());
+        assert_eq!(req(&body).unwrap_err(), "unsupported_version");
+        let body = body.replacen(r#""v":1"#, r#""v":2"#, 1);
+        assert!(matches!(req(&body).unwrap().method, Method::SignTransaction { chain: Chain::Eth, .. }));
+        // v1 methods still work under v2
+        assert!(matches!(req(r#"{"v":2,"method":"get_info"}"#).unwrap().method, Method::GetInfo));
+    }
+
+    #[test]
+    fn test_sign_transaction_prechecks() {
+        let mut bad = eth_tx_hex();
+        bad.replace_range(0..2, "04");
+        let body = format!(r#"{{"v":2,"method":"sign_transaction","params":{{"chain":"eth","tx_hex":"{}"}}}}"#, bad);
+        assert_eq!(req(&body).unwrap_err(), "refused_7702");
+        let body = r#"{"v":2,"method":"sign_transaction","params":{"chain":"btc","tx_hex":"00"}}"#;
+        assert_eq!(req(body).unwrap_err(), "bad_chain");
+        let body = r#"{"v":2,"method":"sign_transaction","params":{"chain":"eth","tx_hex":"02","objects_b64":[]}}"#;
+        assert!(req(body).is_err());
+        let body = r#"{"v":2,"method":"sign_transaction","params":{"chain":"sui","tx_b64":"AAEC","objects_b64":["AQ=="]}}"#;
+        match req(body).unwrap().method {
+            Method::SignTransaction { tx: Payload::Inline(t), objects, .. } => {
+                assert_eq!(t, vec![0, 1, 2]);
+                assert_eq!(objects, vec![vec![1]]);
+            }
+            _ => panic!(),
+        }
+    }
+
+    #[test]
+    fn test_blob_upload_and_resolution() {
+        let payload = hex::decode(eth_tx_hex()).unwrap();
+        let name = sha(&payload);
+        let mut name_b = [0u8; 32];
+        name_b.copy_from_slice(&hex::decode(&name).unwrap());
+        let mut st = BridgeState::new(5);
+        let (a, b) = payload.split_at(10);
+        // out of order
+        assert!(String::from_utf8(st.blob_put(name_b, 10, payload.len(), b)).unwrap().contains("blob_out_of_order"));
+        assert!(String::from_utf8(st.blob_put(name_b, 0, payload.len(), a)).unwrap().contains("\"received\":10"));
+        assert!(String::from_utf8(st.blob_put(name_b, 10, payload.len(), b)).unwrap().contains("\"ok\""));
+        let body = format!(r#"{{"v":2,"method":"sign_transaction","params":{{"chain":"eth","blob":"{}"}}}}"#, name);
+        let r = req(&body).unwrap();
+        st.submit(r).unwrap();
+        match st.take().unwrap().1.method {
+            Method::SignTransaction { tx: Payload::Inline(t), .. } => assert_eq!(t, payload),
+            _ => panic!(),
+        }
+        // blob consumed
+        let mut st2 = BridgeState::new(5);
+        assert!(String::from_utf8(st2.submit(req(&body).unwrap()).unwrap_err()).unwrap().contains("unknown_blob"));
+        // wrong hash
+        let mut st3 = BridgeState::new(5);
+        let mut wrong = name_b;
+        wrong[0] ^= 1;
+        assert!(String::from_utf8(st3.blob_put(wrong, 0, payload.len(), &payload)).unwrap().contains("blob_hash_mismatch"));
+        // too large
+        assert!(String::from_utf8(st3.blob_put(wrong, 0, MAX_BLOB_BYTES + 1, &[])).unwrap().contains("blob_too_large"));
+    }
+
+    #[test]
+    fn test_objects_blob_split() {
+        let mut b = Vec::new();
+        for item in [&b"ab"[..], &b""[..], &b"xyz"[..]] {
+            b.extend_from_slice(&(item.len() as u32).to_le_bytes());
+            b.extend_from_slice(item);
+        }
+        assert_eq!(split_objects_blob(&b).unwrap(), vec![b"ab".to_vec(), vec![], b"xyz".to_vec()]);
+        assert!(split_objects_blob(&b[..b.len() - 1]).is_err());
     }
 }

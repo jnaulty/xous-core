@@ -63,6 +63,9 @@ fn handle_wallet_vendor(
             Err(e) => bridge::error_response(&e),
             Ok(req) => match req.method {
                 Method::GetInfo => bridge::info_response(),
+                Method::BlobPut { name, offset, total, data } => {
+                    wallet_bridge().lock().unwrap().blob_put(name, offset, total, &data)
+                }
                 _ => match wallet_bridge().lock().unwrap().submit(req) {
                     Ok((_id, resp)) => {
                         xous::send_message(
@@ -307,6 +310,12 @@ fn main() -> ! {
                     Some(ActionOp::MenuConfigureRpc) => {
                         manager.activate();
                         manager.menu_configure_rpc();
+                        manager.deactivate();
+                    }
+                    #[cfg(feature = "crypto-wallet")]
+                    Some(ActionOp::MenuBlindSigning) => {
+                        manager.activate();
+                        manager.menu_blind_signing();
                         manager.deactivate();
                     }
                     Some(ActionOp::MenuClose) => {

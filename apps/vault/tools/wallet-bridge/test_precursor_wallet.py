@@ -15,6 +15,7 @@ class FakeDevice:
         self.polls_left = polls_before_done
         self.pending = None
         self.seen = []
+        self.blobs = {}
 
     def call(self, cmd, data):
         req = json.loads(data)
@@ -22,6 +23,16 @@ class FakeDevice:
         if cmd == pw.WALLET_REQUEST:
             if req["method"] == "get_info":
                 return json.dumps({"v": 1, "status": "ok", "result": {"device": "precursor"}}).encode()
+            if req["method"] == "blob_put":
+                p = req["params"]
+                buf = self.blobs.setdefault(p["blob"], b"")
+                assert p["offset"] == len(buf), "out of order"
+                buf += __import__("base64").b64decode(p["data_b64"])
+                self.blobs[p["blob"]] = buf
+                if len(buf) == p["total"]:
+                    assert __import__("hashlib").sha256(buf).hexdigest() == p["blob"]
+                return json.dumps({"v": 2, "status": "ok", "result": {"received": len(buf)}}).encode()
+            assert len(data) <= pw.MAX_MESSAGE, "request too large for one CTAPHID message"
             if self.pending is not None:
                 return json.dumps({"v": 1, "status": "error", "error": "busy"}).encode()
             self.pending = 77
@@ -70,6 +81,26 @@ class BridgeTests(unittest.TestCase):
         b, _ = self.bridge({"status": "ok", "result": {}}, polls=10**9)
         with self.assertRaisesRegex(pw.BridgeError, "timed out"):
             b.request("get_accounts", {"chain": "eth"}, timeout=0.01)
+
+    def test_sign_transaction_small_is_inline(self):
+        b, dev = self.bridge({"status": "ok", "result": {"raw_tx": "0x02"}})
+        b.sign_transaction("eth", bytes.fromhex("02c0"))
+        req = dev.seen[0][1]
+        self.assertEqual(req["v"], 2)
+        self.assertEqual(req["params"]["tx_hex"], "0x02c0")
+
+    def test_sign_transaction_large_uses_blobs(self):
+        b, dev = self.bridge({"status": "ok", "result": {"signature": "x"}})
+        tx = bytes(range(256)) * 60  # 15 KiB
+        objs = [b"\x01" * 3000, b"\x02" * 3000]
+        b.sign_transaction("sui", tx, objs)
+        methods = [r["method"] for c, r in dev.seen if c == pw.WALLET_REQUEST]
+        self.assertGreater(methods.count("blob_put"), 3)
+        final = [r for c, r in dev.seen if c == pw.WALLET_REQUEST and r["method"] == "sign_transaction"][0]
+        self.assertIn(final["params"]["blob"], dev.blobs)
+        self.assertEqual(dev.blobs[final["params"]["blob"]], tx)
+        packed = dev.blobs[final["params"]["objects_blob"]]
+        self.assertEqual(packed[:4], (3000).to_bytes(4, "little"))
 
 
 if __name__ == "__main__":
