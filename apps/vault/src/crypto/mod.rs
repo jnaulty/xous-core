@@ -26,6 +26,9 @@ pub mod btc;
 #[cfg(feature = "crypto-wallet")]
 pub mod bridge;
 
+#[cfg(feature = "crypto-wallet")]
+pub mod clear;
+
 pub mod display;
 
 // Re-export main types

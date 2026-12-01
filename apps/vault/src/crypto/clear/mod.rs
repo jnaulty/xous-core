@@ -1,0 +1,217 @@
+//! Clear signing: turn the exact bytes about to be signed into a review the
+//! user can check on the device, instead of signing blind.
+//!
+//! Spec: `apps/vault/docs/clear-signing-spec.md` (phase 1 = built-in decoders).
+//!
+//! Rules every decoder follows (spec §0):
+//! 1. Decode the bytes that get signed; host metadata never names anything.
+//! 2. Value-moving fields (recipient, spender, amount, fee, coin types) are
+//!    always shown and never truncated.
+//! 3. Coverage is explicit: every review ends with Fully decoded / Generic
+//!    view / BLIND.
+//!
+//! Everything here is pure (no Xous deps) so `crypto-tests` can include it.
+
+pub mod chains;
+pub mod digest;
+pub mod policy;
+pub mod tokens;
+pub mod u256;
+
+pub use u256::U256;
+
+/// How much of the request the device understood.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Coverage {
+    /// Every field decoded with built-in (or pack) semantics.
+    Full,
+    /// Sui only: structure fully enumerated (every coin/object the tx can
+    /// touch is listed), but the contract's meaning is unknown.
+    Generic,
+    /// The device cannot say what this does.
+    Blind,
+}
+
+impl Coverage {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Coverage::Full => "Fully decoded",
+            Coverage::Generic => "Generic view",
+            Coverage::Blind => "BLIND (not decoded)",
+        }
+    }
+}
+
+/// Risk flags, rendered as "!! TEXT" lines at the top of the first page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Badge {
+    UnlimitedApproval,
+    RecipientNotSelf,
+    UnknownContract,
+    UnknownToken,
+    Upgradeable,
+    /// Signature / approval stays valid for this many days.
+    LongLived { days: u64 },
+    SponsoredGas,
+    UnknownChain(u64),
+    ValueToContract,
+    ZeroAddress,
+    /// The recipient of a token transfer is the token contract itself.
+    SelfIsContract,
+    ExpiredDeadline,
+    PartialDecode,
+    /// Spends from an address the device does not recognise as yours.
+    NotYourAccount,
+    Irreversible,
+    WholeGasCoin,
+}
+
+impl Badge {
+    pub fn text(&self) -> String {
+        match self {
+            Badge::UnlimitedApproval => "UNLIMITED APPROVAL".into(),
+            Badge::RecipientNotSelf => "Recipient is not your account".into(),
+            Badge::UnknownContract => "UNKNOWN CONTRACT".into(),
+            Badge::UnknownToken => "Unknown token (raw amount)".into(),
+            Badge::Upgradeable => "Upgradeable contract".into(),
+            Badge::LongLived { days } => format!("Valid for {} days", days),
+            Badge::SponsoredGas => "Gas paid by someone else".into(),
+            Badge::UnknownChain(id) => format!("Unknown chain id {}", id),
+            Badge::ValueToContract => "Sends ETH to a contract".into(),
+            Badge::ZeroAddress => "Recipient is the zero address".into(),
+            Badge::SelfIsContract => "Recipient is the token contract".into(),
+            Badge::ExpiredDeadline => "Deadline already passed".into(),
+            Badge::PartialDecode => "Partly decoded".into(),
+            Badge::NotYourAccount => "Owner is NOT your account".into(),
+            Badge::Irreversible => "Irreversible".into(),
+            Badge::WholeGasCoin => "Uses your ENTIRE gas coin".into(),
+        }
+    }
+
+    /// Badges that force a typed confirmation even on a fully decoded review.
+    pub fn is_warning(&self) -> bool { true }
+}
+
+/// One labelled value on a review screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Field {
+    pub label: String,
+    pub value: String,
+}
+
+impl Field {
+    pub fn new(label: impl Into<String>, value: impl Into<String>) -> Self {
+        Field { label: label.into(), value: value.into() }
+    }
+}
+
+/// A complete pre-signing review. `render()` turns it into text for
+/// `display::paginate`, which guarantees nothing is cut off.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Review {
+    /// e.g. "Approve token".
+    pub title: String,
+    /// e.g. "Ethereum (chain 1)".
+    pub chain: String,
+    pub badges: Vec<Badge>,
+    /// One per call / PTB command: (heading, fields). Empty heading = none.
+    pub sections: Vec<(String, Vec<Field>)>,
+    pub fee: Vec<Field>,
+    pub coverage: Coverage,
+    /// Signing hash and blind-sign digests (shown last, never truncated).
+    pub digests: Vec<Field>,
+}
+
+impl Review {
+    pub fn new(title: impl Into<String>, chain: impl Into<String>) -> Self {
+        Review {
+            title: title.into(),
+            chain: chain.into(),
+            badges: Vec::new(),
+            sections: Vec::new(),
+            fee: Vec::new(),
+            coverage: Coverage::Full,
+            digests: Vec::new(),
+        }
+    }
+
+    pub fn badge(&mut self, b: Badge) {
+        if !self.badges.contains(&b) {
+            self.badges.push(b);
+        }
+    }
+
+    /// Typed confirmation needed (vs a plain yes/no)?
+    pub fn needs_typed_confirm(&self) -> bool {
+        self.coverage != Coverage::Full || self.badges.iter().any(|b| b.is_warning())
+    }
+}
+
+/// Render a field: short values share the label's line, long ones (addresses,
+/// hashes) go on their own lines so they wrap at a predictable place.
+fn push_field(out: &mut String, f: &Field) {
+    if f.label.is_empty() {
+        out.push_str(&f.value);
+    } else if f.label.len() + 2 + f.value.chars().count() <= crate::crypto::display::WRAP_CHARS {
+        out.push_str(&f.label);
+        out.push_str(": ");
+        out.push_str(&f.value);
+    } else {
+        out.push_str(&f.label);
+        out.push_str(":\n");
+        out.push_str(&f.value);
+    }
+    out.push('\n');
+}
+
+/// Review text, in the order the spec fixes: badges, chain, sections, fee,
+/// coverage, digests. The title is the page header (passed to paginate).
+pub fn render(r: &Review) -> String {
+    let mut out = String::new();
+    for b in &r.badges {
+        out.push_str("!! ");
+        out.push_str(&b.text());
+        out.push('\n');
+    }
+    out.push_str(&r.chain);
+    out.push('\n');
+    for (heading, fields) in &r.sections {
+        if !heading.is_empty() {
+            out.push_str(heading);
+            out.push('\n');
+        }
+        for f in fields {
+            push_field(&mut out, f);
+        }
+    }
+    for f in &r.fee {
+        push_field(&mut out, f);
+    }
+    out.push_str(r.coverage.label());
+    out.push('\n');
+    for f in &r.digests {
+        push_field(&mut out, f);
+    }
+    out
+}
+
+/// Paginated review pages, ready for `show_paged`-style display.
+pub fn pages(r: &Review) -> Vec<String> { crate::crypto::display::paginate(&r.title, &render(r)) }
+
+/// Format a UNIX timestamp (seconds) as "YYYY-MM-DD HH:MM UTC" without any
+/// date library (civil-from-days, Howard Hinnant's algorithm).
+pub fn format_utc(ts: u64) -> String {
+    let days = (ts / 86_400) as i64;
+    let secs = ts % 86_400;
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{:04}-{:02}-{:02} {:02}:{:02} UTC", y, m, d, secs / 3600, (secs % 3600) / 60)
+}
