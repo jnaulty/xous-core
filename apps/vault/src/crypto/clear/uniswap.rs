@@ -144,6 +144,27 @@ const MAX_COMMANDS: usize = 16;
 const MAX_ACTIONS: usize = 16;
 const MAX_HOPS: usize = 6;
 const BIPS: u64 = 10_000;
+/// A PAY_PORTION of at most this share (1%) to someone else is shown as a
+/// fee, without the "Recipient is not your account" warning. The share is
+/// already deducted from "You receive (at least)".
+const MAX_FEE_BIPS: u64 = 100;
+
+/// Frontend tag some interfaces append after the ABI data: "unix" plus 18
+/// bytes (a millisecond timestamp and 10 more bytes). The router never reads
+/// past its arguments, so it cannot change what the call does; owner
+/// decision 2026-12-02 accepts exactly this shape and shows that it is there.
+const FRONTEND_TAG: &[u8; 4] = b"unix";
+const FRONTEND_TAG_LEN: usize = 22;
+
+fn strip_frontend_tag(data: &[u8]) -> (&[u8], bool) {
+    if data.len() >= 4 + FRONTEND_TAG_LEN {
+        let (call, tag) = data.split_at(data.len() - FRONTEND_TAG_LEN);
+        if tag.starts_with(FRONTEND_TAG) {
+            return (call, true);
+        }
+    }
+    (data, false)
+}
 /// V4 LP fees are in pips (1e-6), capped at 100%; this value marks a pool
 /// whose hook sets the fee per swap.
 const V4_DYNAMIC_FEE: u32 = 0x80_0000;
@@ -340,6 +361,24 @@ impl<'a, 'b> Dec<'a, 'b> {
         self.field(label, v);
     }
 
+    /// PAY_PORTION / TAKE_PORTION: a share of at most 1% to someone else is
+    /// shown as a fee (informational badge); anything else as a payment.
+    fn portion(&mut self, label: &str, heading: &str, of: &str, asset: Asset, to: Who, bips: u32) {
+        match to {
+            Who::Other(a) if bips as u64 <= MAX_FEE_BIPS && a != [0u8; 20] => {
+                self.heading(label, &format!("Fee: {} of {}", bips_pct(bips), of));
+                self.asset_field(&asset);
+                self.field("Fee to", addr_value(self.chain(), &a, false));
+                self.out.badge(Badge::Fee(bips_pct(bips)));
+            }
+            _ => {
+                self.heading(label, heading);
+                self.asset_field(&asset);
+                self.who_field("To", to);
+            }
+        }
+    }
+
     fn add_send(&mut self, a: Asset, v: &U256, at_most: bool) -> Option<()> {
         match self.send.iter_mut().find(|(x, _, _)| *x == a) {
             Some(e) => {
@@ -512,9 +551,8 @@ impl<'a, 'b> Dec<'a, 'b> {
                 let bips = bips as u32;
                 let to = self.who(&addr(&v[1])?, true);
                 self.uses_router_eth |= asset == Asset::Native;
-                self.heading(label, &format!("Pay {} of router's {}", bips_pct(bips), self.name(&asset)));
-                self.asset_field(&asset);
-                self.who_field("To", to);
+                let of = format!("router's {}", self.name(&asset));
+                self.portion(label, &format!("Pay {} of {}", bips_pct(bips), of), &of, asset, to, bips);
                 // floor(balance * bips / 10000) leaves the router; both the
                 // share and the rest only grow with the balance.
                 let bal = self.held.get(asset);
@@ -918,9 +956,7 @@ impl<'a, 'b> Dec<'a, 'b> {
                     return None;
                 }
                 let bips = bips as u32;
-                self.heading(label, &format!("Take {} of output", bips_pct(bips)));
-                self.asset_field(&c);
-                self.who_field("To", to);
+                self.portion(label, &format!("Take {} of output", bips_pct(bips)), "output", c, to, bips);
                 let credit = st.credit.get(c);
                 let share = credit.mul_div_small(bips, BIPS as u32)?;
                 st.credit.set(c, credit.saturating_sub(&share));
@@ -1011,6 +1047,7 @@ impl<'a, 'b> Dec<'a, 'b> {
 
 /// Decode a call to a Universal Router. `None` = Blind.
 pub fn decode(ur: &'static UniversalRouter, value: u128, data: &[u8], ctx: &EthCtx) -> Option<DecodedCall> {
+    let (data, tagged) = strip_frontend_tag(data);
     let (args, dl) = if let Ok(c) = abi::decode_call(SIG_EXECUTE_DEADLINE, data) {
         let dl = c.args[2].as_uint()?;
         (c.args, Some(dl))
@@ -1060,6 +1097,9 @@ pub fn decode(ur: &'static UniversalRouter, value: u128, data: &[u8], ctx: &EthC
             out.field("Deadline", s);
         }
         None => out.field("Deadline", "none".into()),
+    }
+    if tagged {
+        out.field("Extra data", format!("{}-byte frontend tag, ignored by the router", FRONTEND_TAG_LEN));
     }
     // ETH sent along that no command spends stays in the router, where
     // anyone can sweep it.

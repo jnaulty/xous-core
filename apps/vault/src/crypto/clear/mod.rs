@@ -51,7 +51,8 @@ impl Coverage {
     }
 }
 
-/// Risk flags, rendered as "!! TEXT" lines at the top of the first page.
+/// Risk flags, rendered as "!! TEXT" lines at the top of the first page
+/// (informational ones as "i TEXT").
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Badge {
     UnlimitedApproval,
@@ -85,6 +86,9 @@ pub enum Badge {
     HookContract,
     /// An approval inside a router call names a spender other than the router.
     ThirdPartySpender,
+    /// A router call pays a small share (at most 1%) to a third party,
+    /// e.g. an interface fee. Informational: it does not force typed "yes".
+    Fee(String),
 }
 
 impl Badge {
@@ -115,11 +119,12 @@ impl Badge {
             Badge::PackMismatch => "Pack entry does not match call".into(),
             Badge::HookContract => "Pool runs a hook contract".into(),
             Badge::ThirdPartySpender => "Approves a spender other than the router".into(),
+            Badge::Fee(pct) => format!("Pays a {} fee to a third party", pct),
         }
     }
 
     /// Badges that force a typed confirmation even on a fully decoded review.
-    pub fn is_warning(&self) -> bool { true }
+    pub fn is_warning(&self) -> bool { !matches!(self, Badge::Fee(_)) }
 
     /// Display order: most dangerous first.
     fn severity(&self) -> u8 {
@@ -142,7 +147,7 @@ impl Badge {
             | Badge::UnknownChain(_)
             | Badge::NewerVersion(_)
             | Badge::PackMismatch => 2,
-            Badge::PartialDecode | Badge::UnknownToken | Badge::SponsoredGas => 3,
+            Badge::PartialDecode | Badge::UnknownToken | Badge::SponsoredGas | Badge::Fee(_) => 3,
             Badge::Upgradeable => 4,
         }
     }
@@ -230,7 +235,8 @@ pub fn render(r: &Review) -> String {
     let mut badges: Vec<&Badge> = r.badges.iter().collect();
     badges.sort_by_key(|b| b.severity());
     for b in badges {
-        out.push_str("!! ");
+        // Informational badges (no typed confirmation) get a plain marker.
+        out.push_str(if b.is_warning() { "!! " } else { "i " });
         out.push_str(&b.text());
         out.push('\n');
     }

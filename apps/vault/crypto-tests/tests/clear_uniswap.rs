@@ -348,9 +348,13 @@ fn real_transactions() {
                 "#3 Unwrap all router's WETH to ETH",
             ],
         ),
-        // 22 bytes appended after the ABI data (a frontend tag the router
-        // ignores): trailing bytes are never decoded.
-        ("mixed_split", false, &[]),
+        // 22-byte "unix" frontend tag appended after the ABI data (the router
+        // ignores it); accepted in exactly that shape and shown.
+        (
+            "mixed_split",
+            true,
+            &["You send: 5.4912965510735114 ETH", "Extra data:\n22-byte frontend tag, ignored by the router"],
+        ),
         // A 6th argument (a UR 2.1-style `uint256[]` the 2.0 router ignores).
         ("base_v3_exact_out", false, &[]),
     ];
@@ -491,14 +495,16 @@ fn usdc_to_eth_with_permit_fee_and_unwrap() {
         "Spender:\nUniswap Universal Router v2",
         "Amount: UNLIMITED",
         "Nonce: 4",
-        "#3 Pay 0.25% of router's WETH",
-        "To:\n0x8ba1f109551bD432803012645Ac136ddd64DBA72",
+        "#3 Fee: 0.25% of router's WETH",
+        "Fee to:\n0x8ba1f109551bD432803012645Ac136ddd64DBA72",
         "#4 Unwrap all router's WETH to ETH\nAt least: 0.299 ETH\nTo: you",
     ] {
         assert!(r.text.contains(n), "missing {:?} in\n{}", n, r.text);
     }
     assert!(r.review.badges.contains(&Badge::UnlimitedApproval));
-    assert!(r.review.badges.contains(&Badge::RecipientNotSelf), "fee recipient");
+    assert!(!r.review.badges.contains(&Badge::RecipientNotSelf), "a <=1% fee is not a payment warning");
+    assert!(r.review.badges.contains(&Badge::Fee("0.25%".into())));
+    assert!(r.text.contains("\ni Pays a 0.25% fee to a third party\n"), "{}", r.text);
     assert!(r.review.badges.contains(&Badge::Upgradeable), "USDC");
     assert!(!r.review.badges.contains(&Badge::ThirdPartySpender));
     assert_eq!(policy::confirmation(&r.review, policy::BlindSign::Off), policy::Confirm::Typed("yes"));
@@ -667,12 +673,13 @@ fn v4_exact_out_take_portion_and_sub_plan() {
         // exact out 1,000 USDT, 0.15% fee taken: >= 998.5 left for you
         "You receive (at least): 998.5 USDT",
         "#1 Sub-plan:\n#1.1 Uniswap v4:\n#1.1.1 Swap, exact out\nBuy: 1,000 USDT\nMax in: 1,001 USDC",
-        "#1.1.3 Take 0.15% of output",
+        "#1.1.3 Fee: 0.15% of output",
         "#1.1.4 Take output, to you",
     ] {
         assert!(r.text.contains(n), "missing {:?} in\n{}", n, r.text);
     }
-    assert!(r.review.badges.contains(&Badge::RecipientNotSelf));
+    assert!(r.review.badges.contains(&Badge::Fee("0.15%".into())));
+    assert!(!r.review.badges.contains(&Badge::RecipientNotSelf));
     // Sub-plans nest at most once.
     let nested = (Bytes::from(vec![C::EXECUTE_SUB_PLAN]), vec![Bytes::from(sub)]).abi_encode_params();
     blind(&review(1, UR2, 0, execute(&[C::EXECUTE_SUB_PLAN], vec![nested], Some(NOW + 60))));
@@ -801,7 +808,25 @@ fn blind_on_non_canonical_bytes() {
     // trailing bytes after the outer call
     let mut data = execute(&[C::WRAP_ETH], vec![wrap_input()], Some(NOW + 60));
     data.extend_from_slice(b"tag");
-    blind(&review(1, UR2, ETH, data));
+    blind(&review(1, UR2, ETH, data.clone()));
+    // ... the "unix" frontend tag is accepted only in its exact 22-byte shape
+    let call = execute(&[C::WRAP_ETH], vec![wrap_input()], Some(NOW + 60));
+    let mut tag = b"unix".to_vec();
+    tag.extend_from_slice(&[0x5a; 18]);
+    let mut ok = call.clone();
+    ok.extend_from_slice(&tag);
+    let r = review(1, UR2, ETH, ok);
+    full(&r);
+    assert!(r.text.contains("Extra data:\n22-byte frontend tag"), "{}", r.text);
+    for bad in [&tag[..21], &[&tag[..], &[0u8][..]].concat()[..], &[&b"unic"[..], &tag[4..]].concat()[..]] {
+        let mut d = call.clone();
+        d.extend_from_slice(bad);
+        blind(&review(1, UR2, ETH, d));
+    }
+    // a tag after a call that is itself malformed is still Blind
+    let mut d = call[..call.len() - 1].to_vec();
+    d.extend_from_slice(&tag);
+    blind(&review(1, UR2, ETH, d));
     // SWEEP amountMin wider than the router's uint160
     let inp = (ad(USDC), msg_sender(), AU256::from(1) << 160).abi_encode_params();
     blind(&review(1, UR2, 0, execute(&[C::SWEEP], vec![inp], Some(NOW + 60))));
@@ -936,4 +961,50 @@ fn mutated_real_calldata_is_handled() {
             assert_fits(&r);
         }
     }
+}
+
+/// A share of at most 1% paid to someone else is an informational fee (plain
+/// Yes/No); above 1% it is a payment to another account (typed "yes").
+#[test]
+fn small_portion_is_a_fee_large_one_is_a_payment() {
+    let plan = |bips: u64| {
+        execute(
+            &[C::WRAP_ETH, C::PAY_PORTION, C::SWEEP],
+            vec![
+                (this(), u(ETH)).abi_encode_params(),
+                (ad(WETH), ad(OTHER), u(bips as u128)).abi_encode_params(),
+                (ad(WETH), msg_sender(), u(0)).abi_encode_params(),
+            ],
+            Some(NOW + 60),
+        )
+    };
+    let r = review(1, UR2, ETH, plan(100));
+    full(&r);
+    assert!(r.text.contains("#2 Fee: 1% of router's WETH"), "{}", r.text);
+    assert_eq!(r.review.badges, vec![Badge::Fee("1%".into())], "{}", r.text);
+    assert_eq!(policy::confirmation(&r.review, policy::BlindSign::Off), policy::Confirm::YesNo);
+
+    let r = review(1, UR2, ETH, plan(101));
+    full(&r);
+    assert!(r.text.contains("#2 Pay 1.01% of router's WETH"), "{}", r.text);
+    assert!(r.review.badges.contains(&Badge::RecipientNotSelf));
+    assert!(!r.review.badges.iter().any(|b| matches!(b, Badge::Fee(_))));
+    assert_eq!(policy::confirmation(&r.review, policy::BlindSign::Off), policy::Confirm::Typed("yes"));
+}
+
+/// Two more mainnet trades carrying the 22-byte "unix" tag (both reverted on
+/// chain; the calldata is what matters). One pays a 0.01% fee to a third
+/// party, shown as a fee rather than a payment warning.
+#[test]
+fn real_frontend_tagged_trades() {
+    for name in ["unix_tag", "unix_tag_fee"] {
+        let r = review_real(name);
+        full(&r);
+        assert!(r.text.contains("Extra data:\n22-byte frontend tag, ignored by the router"), "{}", r.text);
+        println!("--- {}\n{}", name, r.text);
+    }
+    let r = review_real("unix_tag_fee");
+    assert!(r.review.badges.contains(&Badge::Fee("0.01%".into())), "{}", r.text);
+    assert!(r.text.contains("Fee to:\n0xFb79eBa7fbE8Df42E5e4551BEc542C53Fa817804"), "{}", r.text);
+    assert!(!r.review.badges.contains(&Badge::RecipientNotSelf), "{}", r.text);
 }
