@@ -21,7 +21,7 @@ pub struct EthCtx<'a> {
 }
 
 impl<'a> EthCtx<'a> {
-    fn is_own(&self, a: &[u8; 20]) -> bool { self.own.contains(a) }
+    pub(super) fn is_own(&self, a: &[u8; 20]) -> bool { self.own.contains(a) }
 }
 
 /// A decoded call: title, fields, badges.
@@ -228,6 +228,10 @@ pub fn decode(chain_id: u64, to: &[u8; 20], value: u128, data: &[u8], ctx: &EthC
     }
     if data.len() < 4 {
         return None;
+    }
+    // Universal Router: its own decoder, which accounts for `value` itself.
+    if let Some(ur) = super::uniswap::router(chain_id, to) {
+        return super::uniswap::decode(ur, value, data, ctx);
     }
     let mut d = decode_inner(chain_id, to, data, ctx)?;
     if value != 0 && !(is_weth(chain_id, to) && d.title == "Wrap ETH") {
@@ -469,6 +473,6 @@ fn permit_details(chain_id: u64, ctx: &EthCtx, det: &AbiValue, spender: &[u8; 20
 
 /// Permit2 allowance expiration: 0 means "this block only" in `approve`,
 /// otherwise a UNIX timestamp.
-fn permit2_expiration(ctx: &EthCtx, v: &U256, d: &mut DecodedCall) -> String {
+pub(super) fn permit2_expiration(ctx: &EthCtx, v: &U256, d: &mut DecodedCall) -> String {
     if v.is_zero() { "end of this block".into() } else { deadline(ctx, v, d) }
 }

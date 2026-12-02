@@ -65,3 +65,5 @@ alloy-eips = { version = "2.6", default-features = false, features = ["std"] }
 bip322 = "0.0.12"
 bitcoin = { version = "0.32", features = ["base64", "secp-recovery"] }
 alloy-dyn-abi = { version = "1.7", default-features = false, features = ["std", "eip712"] }
+# `sol!` structs: encode Universal Router / v4 inputs independently of our decoder.
+alloy-sol-types = { version = "1.7", default-features = false, features = ["std"] }

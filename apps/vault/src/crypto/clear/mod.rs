@@ -25,6 +25,7 @@ pub mod sui_objects;
 pub mod sui_ptb;
 pub mod tokens;
 pub mod u256;
+pub mod uniswap;
 
 pub use u256::U256;
 
@@ -80,6 +81,10 @@ pub enum Badge {
     HighRisk,
     /// A pack entry exists but did not match the call; shown generically.
     PackMismatch,
+    /// A Uniswap v4 pool on the route runs a hook contract (custom code).
+    HookContract,
+    /// An approval inside a router call names a spender other than the router.
+    ThirdPartySpender,
 }
 
 impl Badge {
@@ -108,6 +113,8 @@ impl Badge {
             Badge::NewerVersion(p) => format!("Newer version of {} exists", p),
             Badge::HighRisk => "HIGH RISK (per pack)".into(),
             Badge::PackMismatch => "Pack entry does not match call".into(),
+            Badge::HookContract => "Pool runs a hook contract".into(),
+            Badge::ThirdPartySpender => "Approves a spender other than the router".into(),
         }
     }
 
@@ -122,8 +129,13 @@ impl Badge {
             | Badge::WholeGasCoin
             | Badge::ZeroAddress
             | Badge::HighRisk
-            | Badge::OldPack { .. } => 0,
-            Badge::UnknownContract | Badge::RecipientNotSelf | Badge::SelfIsContract | Badge::ValueToContract => 1,
+            | Badge::OldPack { .. }
+            | Badge::ThirdPartySpender => 0,
+            Badge::UnknownContract
+            | Badge::RecipientNotSelf
+            | Badge::SelfIsContract
+            | Badge::ValueToContract
+            | Badge::HookContract => 1,
             Badge::LongLived { .. }
             | Badge::ExpiredDeadline
             | Badge::Irreversible
@@ -191,12 +203,15 @@ impl Review {
     }
 }
 
-/// Render a field: short values share the label's line, long ones (addresses,
-/// hashes) go on their own lines so they wrap at a predictable place.
+/// Render a field: short single-line values share the label's line; long or
+/// multi-line ones (addresses, hashes, lists) go on their own lines so they
+/// wrap at a predictable place.
 fn push_field(out: &mut String, f: &Field) {
     if f.label.is_empty() {
         out.push_str(&f.value);
-    } else if f.label.len() + 2 + f.value.chars().count() <= crate::crypto::display::WRAP_CHARS {
+    } else if !f.value.contains('\n')
+        && f.label.len() + 2 + f.value.chars().count() <= crate::crypto::display::WRAP_CHARS
+    {
         out.push_str(&f.label);
         out.push_str(": ");
         out.push_str(&f.value);

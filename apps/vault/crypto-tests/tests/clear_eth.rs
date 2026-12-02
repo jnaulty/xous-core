@@ -334,9 +334,11 @@ fn review_token_transfer_amounts_and_recipient() {
     let (r, _) = review_eth_tx(&tx_payload(1, USDC, 0, data, 15_000_000_000), &ctx_me(&own)).unwrap();
     assert!(!r.badges.contains(&Badge::RecipientNotSelf));
     assert!(render(&r).contains("To:\nyou\n"));
-    // unknown token: raw units + badge
+    // unknown token: raw units + badge (UNI, not in the built-in table; the
+    // UR address used before now has its own decoder)
     let data = calldata(eth_calls::SIG_TRANSFER, vec![a(OTHER), n(42, 256)]);
-    let (r, _) = review_eth_tx(&tx_payload(1, UR, 0, data, 15_000_000_000), &ctx_me(&own)).unwrap();
+    let uni = "0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984";
+    let (r, _) = review_eth_tx(&tx_payload(1, uni, 0, data, 15_000_000_000), &ctx_me(&own)).unwrap();
     assert!(r.badges.contains(&Badge::UnknownToken));
     assert!(render(&r).contains("42 raw units"));
     // token sent to the token contract itself
