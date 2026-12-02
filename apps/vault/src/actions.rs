@@ -3726,7 +3726,14 @@ impl<'a> ActionManager<'a> {
         const MINE: &str = "Hashi withdrawal to my BTC";
         const PACKS: &str = "List display packs";
         const UNISWAP: &str = "Uniswap v4 swap (Universal Router)";
-        self.modals.add_list(vec![MAIL, APPROVE, TRANSFER, PERMIT2, BLIND, PACK, HASHI, MINE, PACKS, UNISWAP]).ok();
+        const UNI_FEE: &str = "Uniswap trade with a 0.01% fee";
+        const FLUID_PACK: &str = "Install Fluid test pack";
+        const FLUID: &str = "Fluid borrow (Sui)";
+        self.modals
+            .add_list(vec![
+                MAIL, APPROVE, TRANSFER, PERMIT2, BLIND, PACK, HASHI, MINE, PACKS, UNISWAP, UNI_FEE, FLUID_PACK, FLUID,
+            ])
+            .ok();
         let choice = match self.modals.get_radiobutton("Bridge self-test sample:") {
             Ok(c) => c,
             Err(_) => return,
@@ -3755,6 +3762,27 @@ impl<'a> ActionManager<'a> {
                 hex::encode(t.signing_payload())
             )
         };
+        // A real mainnet Universal Router call from a test vector, signed
+        // here by this wallet (deadlines have passed, so the review warns).
+        let ur_tx = |json: &str| {
+            let j: serde_json::Value = serde_json::from_str(json).unwrap();
+            let num = |k: &str| j[k].as_u64().unwrap();
+            let t = Eip1559Tx {
+                chain_id: num("chain_id"),
+                nonce: num("nonce"),
+                max_priority_fee_per_gas: num("max_priority_fee_per_gas") as u128,
+                max_fee_per_gas: num("max_fee_per_gas") as u128,
+                gas_limit: num("gas"),
+                to: parse_address(j["to"].as_str().unwrap()).unwrap(),
+                value: j["value"].as_str().unwrap().parse().unwrap(),
+                data: hex::decode(&j["input"].as_str().unwrap()[2..]).unwrap(),
+                access_list: vec![],
+            };
+            format!(
+                r#"{{"v":2,"method":"sign_transaction","origin":"https://selftest.local","params":{{"chain":"eth","tx_hex":"0x{}"}}}}"#,
+                hex::encode(t.signing_payload())
+            )
+        };
         let sample = match choice.as_str() {
             APPROVE => tx(
                 1,
@@ -3773,26 +3801,32 @@ impl<'a> ActionManager<'a> {
             // A real mainnet Universal Router v2 call (V4_SWAP: exact-out
             // USDC -> USDT -> token, SETTLE_ALL, TAKE_ALL), signed here by
             // this wallet. Its deadline has passed, so the review warns.
-            UNISWAP => {
-                let j: serde_json::Value =
-                    serde_json::from_str(include_str!("../crypto-tests/tests/data/uniswap/v4_exact_out.json")).unwrap();
-                let num = |k: &str| j[k].as_u64().unwrap();
-                let t = Eip1559Tx {
-                    chain_id: num("chain_id"),
-                    nonce: num("nonce"),
-                    max_priority_fee_per_gas: num("max_priority_fee_per_gas") as u128,
-                    max_fee_per_gas: num("max_fee_per_gas") as u128,
-                    gas_limit: num("gas"),
-                    to: parse_address(j["to"].as_str().unwrap()).unwrap(),
-                    value: j["value"].as_str().unwrap().parse().unwrap(),
-                    data: hex::decode(&j["input"].as_str().unwrap()[2..]).unwrap(),
-                    access_list: vec![],
-                };
+            UNISWAP => ur_tx(include_str!("../crypto-tests/tests/data/uniswap/v4_exact_out.json")),
+            // A real mainnet trade (reverted on chain) that pays a 0.01% fee
+            // to a third party and carries the 22-byte "unix" frontend tag.
+            UNI_FEE => ur_tx(include_str!("../crypto-tests/tests/data/uniswap/unix_tag_fee.json")),
+            // Too big for one message (23.9 KB), so it is staged with
+            // blob_put chunks first, as a host would over USB.
+            FLUID_PACK => {
+                use sha2::{Digest, Sha256};
+                let bytes = include_bytes!("../crypto-tests/tests/data/packs/fluid-test.bcs");
+                let name: [u8; 32] = Sha256::digest(bytes).into();
+                let mut bridge = crate::wallet_bridge().lock().unwrap();
+                for (i, chunk) in bytes.chunks(4096).enumerate() {
+                    let r = bridge.blob_put(name, i * 4096, bytes.len(), chunk);
+                    log::info!("self-test blob_put: {}", String::from_utf8_lossy(&r));
+                }
                 format!(
-                    r#"{{"v":2,"method":"sign_transaction","origin":"https://selftest.local","params":{{"chain":"eth","tx_hex":"0x{}"}}}}"#,
-                    hex::encode(t.signing_payload())
+                    r#"{{"v":2,"method":"pack_install","origin":"https://selftest.local","params":{{"blob":"{}"}}}}"#,
+                    hex::encode(name)
                 )
             }
+            // A real mainnet Fluid borrow (someone else's: stops at
+            // sender_mismatch after the review).
+            FLUID => format!(
+                r#"{{"v":2,"method":"sign_transaction","origin":"https://selftest.local","params":{{"chain":"sui","tx_b64":"{}"}}}}"#,
+                include_str!("../crypto-tests/tests/data/fluid/borrow.b64").trim()
+            ),
             // Signed with the public test key, trusted only in hosted builds.
             PACK => {
                 use base64ct::{Base64, Encoding};
