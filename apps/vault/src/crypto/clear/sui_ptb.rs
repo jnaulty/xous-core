@@ -237,6 +237,16 @@ fn token(t: &TypeTag) -> Option<&'static tokens::SuiToken> {
     }
 }
 
+/// A coin type whose symbol a review used.
+#[derive(Debug, Clone)]
+struct SeenToken {
+    symbol: String,
+    decimals: u8,
+    coin_type: String,
+    /// From a display pack (not the built-in list).
+    pack: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Amt {
     Exact(u64),
@@ -283,8 +293,11 @@ enum Kind {
     Shared { id: Address, mutable: bool },
     Receiving(Address),
     Vector(Vec<Val>),
-    /// Built by a pack `Constructor` call: tag + formatted fields.
-    Tagged { tag: String, lines: Vec<String> },
+    /// Built by a pack `Constructor` call: tag + formatted fields, and the
+    /// first integer argument (for `Format::TaggedAmount`).
+    Tagged { tag: String, lines: Vec<String>, amount: Option<u64> },
+    /// `0x1::option::Option<T>` built in the PTB (None inside = empty).
+    Opt(Option<Box<Val>>),
     /// Result of a call the device does not understand.
     Unknown,
 }
@@ -301,17 +314,30 @@ struct Val {
     owned_input: bool,
     /// Its value was already counted as leaving (FundsWithdrawal).
     counted: bool,
+    /// Returned by a call of this pack protocol (a non-coin object the
+    /// protocol made in this transaction; giving it back is not a loss).
+    origin: Option<String>,
 }
 
 impl Val {
     fn new(kind: Kind, name: impl Into<String>) -> Val {
-        Val { kind, name: name.into(), id: None, verified: false, gas: false, owned_input: false, counted: false }
+        Val {
+            kind,
+            name: name.into(),
+            id: None,
+            verified: false,
+            gas: false,
+            owned_input: false,
+            counted: false,
+            origin: None,
+        }
     }
 
     fn holds_value(&self) -> bool {
         match &self.kind {
             Kind::Pure(_) | Kind::Shared { .. } | Kind::Receiving(_) | Kind::Tagged { .. } => false,
             Kind::Vector(v) => v.iter().any(|x| x.holds_value()),
+            Kind::Opt(o) => o.as_ref().map(|x| x.holds_value()).unwrap_or(false),
             _ => true,
         }
     }
@@ -354,7 +380,7 @@ struct Analyzer<'a> {
     /// Verified gas balance before any command (None = not verified).
     gas_total: Option<u64>,
     coverage: Coverage,
-    tokens_seen: Vec<&'static tokens::SuiToken>,
+    tokens_seen: Vec<SeenToken>,
     own_btc: &'a [String],
     packs: &'a dyn PackLookup,
     now: Option<u64>,
@@ -405,8 +431,30 @@ impl<'a> Analyzer<'a> {
 
     // --- amounts ----------------------------------------------------------
 
+    /// Symbol and decimals of a coin type: built-in list first, then a pack
+    /// Token entry (which cannot shadow a built-in one).
+    fn tok(&mut self, t: &TypeTag) -> Option<SeenToken> {
+        if let Some(b) = token(t) {
+            return Some(SeenToken {
+                symbol: b.symbol.to_string(),
+                decimals: b.decimals,
+                coin_type: b.coin_type.to_string(),
+                pack: false,
+            });
+        }
+        if !matches!(t, TypeTag::Struct(_)) {
+            return None;
+        }
+        let coin_type = t.to_string();
+        let se = self.pack_entry(&Binding::SuiCoin { coin_type: coin_type.clone() })?;
+        match se.entry.body {
+            EntryBody::Token { symbol, decimals, .. } => Some(SeenToken { symbol, decimals, coin_type, pack: true }),
+            _ => None,
+        }
+    }
+
     fn note_token(&mut self, t: &TypeTag) {
-        match token(t) {
+        match self.tok(t) {
             Some(tok) => {
                 if !self.tokens_seen.iter().any(|x| x.coin_type == tok.coin_type) {
                     self.tokens_seen.push(tok);
@@ -421,14 +469,14 @@ impl<'a> Analyzer<'a> {
         let (num, unit) = match ty {
             Some(t) => {
                 self.note_token(t);
-                match token(t) {
+                match self.tok(t) {
                     Some(tok) => (
                         match amt {
                             Amt::Exact(v) => units(v, tok.decimals),
                             Amt::UpTo(v) => format!("up to {}", units(v, tok.decimals)),
                             Amt::Unknown => "?".into(),
                         },
-                        tok.symbol.to_string(),
+                        tok.symbol,
                     ),
                     None => (raw_amt(amt), format!("units of {}", fmt_type(t))),
                 }
@@ -479,9 +527,18 @@ impl<'a> Analyzer<'a> {
                     (None, None) => vec![format!("Shared, {}", m), id.to_string()],
                 }
             }
-            Kind::Tagged { tag, lines } => {
+            Kind::Tagged { tag, lines, .. } => {
                 let mut l = vec![format!("{} ({})", tag, v.name)];
                 l.extend(lines.iter().cloned());
+                l
+            }
+            Kind::Opt(None) => vec![format!("none ({})", v.name)],
+            Kind::Opt(Some(inner)) => {
+                let inner = (**inner).clone();
+                let mut l = vec![format!("some ({}):", v.name)];
+                for x in self.describe(&inner) {
+                    l.push(format!("  {}", x));
+                }
                 l
             }
             Kind::Receiving(id) => vec!["Receiving".into(), id.to_string()],
@@ -667,6 +724,13 @@ impl<'a> Analyzer<'a> {
                 }
             }
             Kind::Pure(_) | Kind::Shared { .. } | Kind::Receiving(_) | Kind::Tagged { .. } => {}
+            Kind::Opt(o) => {
+                if let Some(it) = o.clone() {
+                    self.leave(&it);
+                }
+            }
+            // An empty coin / balance (`balance::zero`) carries nothing.
+            Kind::Coin { amt: Amt::Exact(0), .. } | Kind::Balance { amt: Amt::Exact(0), .. } if !v.gas => {}
             Kind::Coin { ty, amt } | Kind::Balance { ty, amt } => {
                 let what = match v.id {
                     Some(id) if v.gas => format!("gas coin {}", id),
@@ -1317,6 +1381,44 @@ impl<'a> Analyzer<'a> {
                     self.set_res(k, vec![]);
                 }
             }
+            Fw::OptionSome => {
+                let v = self.take(args[0]);
+                lines.extend(self.describe(&v));
+                lines.push(format!("-> {}: some(…)", res_name(0)));
+                let mut o = Val::new(Kind::Opt(Some(Box::new(v.clone()))), res_name(0));
+                o.origin = v.origin.clone();
+                self.set_res(k, vec![o]);
+            }
+            Fw::OptionNone => {
+                lines.push(format!("-> {}: none", res_name(0)));
+                self.set_res(k, vec![Val::new(Kind::Opt(None), res_name(0))]);
+            }
+            Fw::OptionDestroySome => {
+                let v = self.take(args[0]);
+                lines.extend(self.describe(&v));
+                let inner = match v.kind {
+                    Kind::Opt(Some(x)) => *x,
+                    // From a call whose result the device does not know: the
+                    // chain guarantees the type, nothing else.
+                    _ => {
+                        let ty = match &t {
+                            TypeTag::Struct(st) => Some((**st).clone()),
+                            _ => None,
+                        };
+                        let mut x = Val::new(Kind::Object { ty }, res_name(0));
+                        x.origin = v.origin.clone();
+                        x
+                    }
+                };
+                lines.push(format!("-> {} (aborts if none)", res_name(0)));
+                self.set_res(k, vec![inner]);
+            }
+            Fw::OptionDestroyNone => {
+                let v = self.take(args[0]);
+                lines.extend(self.describe(&v));
+                lines.push("(aborts unless none)".into());
+                self.set_res(k, vec![]);
+            }
         }
         (heading, lines)
     }
@@ -1366,6 +1468,18 @@ impl<'a> Analyzer<'a> {
 
     /// Substitute `$n` type parameters and parse a pack struct type.
     fn pack_type(type_tag: &str, targs: &[TypeTag]) -> Option<StructTag> {
+        let mut s = type_tag.to_string();
+        for (i, t) in targs.iter().enumerate().rev() {
+            s = s.replace(&format!("${}", i), &t.to_string());
+        }
+        if s.contains('$') {
+            return None;
+        }
+        s.parse().ok()
+    }
+
+    /// Substitute `$n` and parse any type (`$0` alone, or a struct type).
+    fn pack_typetag(type_tag: &str, targs: &[TypeTag]) -> Option<TypeTag> {
         let mut s = type_tag.to_string();
         for (i, t) in targs.iter().enumerate().rev() {
             s = s.replace(&format!("${}", i), &t.to_string());
@@ -1472,6 +1586,26 @@ impl<'a> Analyzer<'a> {
                 Kind::Tagged { lines, .. } => (lines, false),
                 _ => (vec!["?".into()], false),
             },
+            (Format::TaggedAmount { type_tag, words }, _) => match self.get(a).kind {
+                Kind::Tagged { tag, amount, .. } => {
+                    let word = words.iter().find(|(k, _)| *k == tag).map(|(_, w)| w.clone()).unwrap_or(tag);
+                    match amount {
+                        Some(x) => {
+                            let ty = Self::pack_typetag(type_tag, &m.type_arguments);
+                            (vec![format!("{} {}", word, self.amount(&ty, Amt::Exact(x)))], false)
+                        }
+                        None => (vec![word], false),
+                    }
+                }
+                _ => (vec!["?".into()], false),
+            },
+            (Format::CoinUnits { type_tag }, Some(MoveValue::Int(n))) => match n.to_u64() {
+                Some(x) => {
+                    let ty = Self::pack_typetag(type_tag, &m.type_arguments);
+                    (vec![self.amount(&ty, Amt::Exact(x))], false)
+                }
+                None => (vec![format!("{} units", n.to_decimal())], false),
+            },
             (fmt, Some(mv)) => self.fmt_move(fmt, mv),
             (_, None) => {
                 let v = self.get(a);
@@ -1524,8 +1658,17 @@ impl<'a> Analyzer<'a> {
             }
         }
         for f in &fields {
-            if f.format == Format::Tagged && !matches!(self.get(m.arguments[f.param as usize]).kind, Kind::Tagged { .. }) {
+            let tagged = matches!(f.format, Format::Tagged | Format::TaggedAmount { .. });
+            if tagged && !matches!(self.get(m.arguments[f.param as usize]).kind, Kind::Tagged { .. }) {
                 return None;
+            }
+        }
+        // Returned params must come back as a return of the same type.
+        let mut passthrough: Vec<(usize, Val)> = Vec::new();
+        for (p, a) in params.iter().zip(&m.arguments) {
+            if let ParamType::MoveStruct { type_tag, by: RefKind::Returned } = p {
+                let j = returns.iter().position(|r| matches!(r, ParamType::MoveStruct { type_tag: t, .. } if t == type_tag))?;
+                passthrough.push((j, self.get(*a)));
             }
         }
 
@@ -1571,16 +1714,28 @@ impl<'a> Analyzer<'a> {
         // Coin flow: by-value objects go into the protocol; &mut may be changed.
         for (p, a) in params.iter().zip(&m.arguments) {
             if let ParamType::MoveStruct { by, .. } = p {
+                // A non-coin object this protocol made earlier in the PTB going
+                // back to it is not a loss for the user.
+                let ours = |v: &Val| {
+                    let inner = match &v.kind {
+                        Kind::Opt(Some(x)) => x,
+                        _ => v,
+                    };
+                    matches!(inner.kind, Kind::Object { .. }) && inner.origin.as_deref() == Some(e.protocol.as_str())
+                };
                 match by {
                     RefKind::Value => {
                         let v = self.take(*a);
-                        if v.holds_value() {
+                        if v.holds_value() && !ours(&v) {
                             self.leave(&v);
                         }
                     }
+                    RefKind::Returned => {
+                        self.take(*a);
+                    }
                     RefKind::Mut => {
                         let v = self.get(*a);
-                        if v.holds_value() {
+                        if v.holds_value() && !ours(&v) {
                             if v.gas {
                                 self.review.badge(Badge::WholeGasCoin);
                             }
@@ -1606,11 +1761,20 @@ impl<'a> Analyzer<'a> {
             // The built value is shown in full wherever it is used.
             let tagged = lines.split_off(1);
             lines.push("(shown where it is used)".into());
-            let v = Val::new(Kind::Tagged { tag: title.clone(), lines: tagged }, format!("#{}.0", k + 1));
+            let amount = decoded.iter().flatten().find_map(|mv| match mv {
+                MoveValue::Int(n) => n.to_u64(),
+                _ => None,
+            });
+            let v = Val::new(Kind::Tagged { tag: title.clone(), lines: tagged, amount }, format!("#{}.0", k + 1));
             self.set_res(k, vec![v]);
         } else {
             let mut vals = Vec::new();
             for (j, r) in returns.iter().enumerate() {
+                if let Some((_, v)) = passthrough.iter().find(|(pj, _)| *pj == j) {
+                    lines.push(format!("Returns {} (given back)", v.name));
+                    vals.push(v.clone());
+                    continue;
+                }
                 let name = format!("#{}.{} from {}", k + 1, j, e.protocol);
                 let kind = match r {
                     ParamType::MoveStruct { type_tag, .. } => match Self::pack_coin_type(type_tag, &m.type_arguments) {
@@ -1620,7 +1784,10 @@ impl<'a> Analyzer<'a> {
                     },
                     _ => Kind::Unknown,
                 };
-                let v = Val::new(kind, name);
+                let mut v = Val::new(kind, name);
+                if matches!(v.kind, Kind::Object { .. }) {
+                    v.origin = Some(e.protocol.clone());
+                }
                 let d = self.describe(&v);
                 lines.push(format!("Returns {}", d.join(" ")));
                 vals.push(v);
@@ -1653,9 +1820,9 @@ impl<'a> Analyzer<'a> {
         if !m.type_arguments.is_empty() {
             lines.push("Type args:".into());
             for t in &m.type_arguments {
-                match token(t) {
+                match self.tok(t) {
                     Some(tok) => {
-                        lines.push(format!("{} [built-in] =", tok.symbol));
+                        lines.push(format!("{} [{}] =", tok.symbol, if tok.pack { "pack" } else { "built-in" }));
                         lines.push(fmt_type(t));
                     }
                     None => lines.push(fmt_type(t)),
@@ -1891,11 +2058,13 @@ impl<'a> Analyzer<'a> {
         }
         // Coin types behind the symbols used above (names never replace hex).
         let toks = self.tokens_seen.clone();
-        let non_sui: Vec<_> = toks.iter().filter(|t| t.symbol != "SUI").collect();
-        if !non_sui.is_empty() {
-            lines.push("Coin types [built-in]:".into());
-            for t in non_sui {
-                lines.push(format!("{} = {}", t.symbol, t.coin_type));
+        for pack in [false, true] {
+            let these: Vec<_> = toks.iter().filter(|t| t.pack == pack && !(t.symbol == "SUI" && !t.pack)).collect();
+            if !these.is_empty() {
+                lines.push(format!("Coin types [{}]:", if pack { "pack" } else { "built-in" }));
+                for t in these {
+                    lines.push(format!("{} = {}", t.symbol, t.coin_type));
+                }
             }
         }
         lines

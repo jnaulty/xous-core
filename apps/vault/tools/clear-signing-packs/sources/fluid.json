@@ -1,0 +1,1047 @@
+{
+ "protocol": "Fluid",
+ "source": "fluid.io fluid-sdk-BTUCdH3H.js mainnet",
+ "notes": [
+  "Package and object ids are the mainnet `production` config embedded in the fluid.io web app (assets/fluid-sdk-BTUCdH3H.js, fetched 2026-12-02): packages.vaults/liquidity/oracle/lending and objects.vaultRegistry/liquidityRegistry/oracleRegistry/lendingRegistry. The same bundle holds a separate mainnet `staging` deployment (vaults 0x2e39b917...) that is deliberately not included.",
+  "Signatures checked against Sui mainnet GraphQL on 2026-12-02 (all packages version 1, no upgrades).",
+  "Market / reserve / oracle object ids: the only objects of their types on mainnet (GraphQL objects(type:...)), and the ones every fluid.io transaction uses.",
+  "OperateAmount: the SDK maps {add} -> structs::positive, {remove} -> negative; for collateral add = deposit, for debt add = borrow; debt max = repay all (needs a debtIn budget), collateral max = withdraw all.",
+  "fUSDC: on-chain CoinMetadata of FToken<USDC> says symbol fUSDC, 6 decimals.",
+  "operate takes the Option<PositionOwnerCap> by value and returns it (third return value); fluid.io PTBs destroy_some + transfer it back to the sender, so it is marked `returned`.",
+  "Argument names from the SDK builders: lending deposit (amount, minShares), mint_with_min_amount_out (shares, minShares, amount), redeem_with_min_amount_out (sharesIn, minAssets), withdraw (assets, sharesIn), liquidate (debtIn, debtAmt, colPerUnitDebt, absorbFlag), oracle (registry, oracle, adapter, pythInfo)."
+ ],
+ "entries": [
+  {
+   "kind": "name",
+   "address": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+   "name": "Fluid vaults"
+  },
+  {
+   "kind": "name",
+   "address": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3",
+   "name": "Fluid liquidity"
+  },
+  {
+   "kind": "name",
+   "address": "0x2caaa38d2c1c424d8ec79750c110d2211f2e06d66a9a261204f721175da15bcc",
+   "name": "Fluid oracle"
+  },
+  {
+   "kind": "name",
+   "address": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+   "name": "Fluid lending"
+  },
+  {
+   "kind": "name",
+   "address": "0x1aa798a27078d82ec208910c3aebd2c68f41e4412ebba30c941107b4d372a624",
+   "name": "Fluid hBTC/USDC vault"
+  },
+  {
+   "kind": "name",
+   "address": "0xe598cc749e0907d6454fdf779611b2efee7fdb2d756ff2706385bfed493bc608",
+   "name": "Fluid vault registry"
+  },
+  {
+   "kind": "name",
+   "address": "0xddeb96aeff09698e7fdcdefb6923642d0e2da1febcaf656371cf7e55bb339a0a",
+   "name": "Fluid liquidity registry"
+  },
+  {
+   "kind": "name",
+   "address": "0xbdd8821616dbaefce589b5f53f89f90785e3113a4bfe51be43504cede376db02",
+   "name": "Fluid hBTC reserve"
+  },
+  {
+   "kind": "name",
+   "address": "0x87b5457e6f842b7109554f93fead63077284f61f341f3a1b032d1462e105cda3",
+   "name": "Fluid USDC reserve"
+  },
+  {
+   "kind": "name",
+   "address": "0x359f818813a10a4bc3862536dafa6bc2bef0bf3597b090539fd05a89cf8fb368",
+   "name": "Fluid oracle registry"
+  },
+  {
+   "kind": "name",
+   "address": "0x6f745622c8cdddf8bf285bd57c394dab718f224adbe51d068e3b702939653784",
+   "name": "Fluid hBTC/USDC oracle"
+  },
+  {
+   "kind": "name",
+   "address": "0x22794c3a37c5320e5acb6b9cdba6e256bc08867e9de8afd2a4b5d8ea7061fea3",
+   "name": "Fluid RedStone adapter"
+  },
+  {
+   "kind": "name",
+   "address": "0xe64832d1b4c9a75139a7313aee69da891297d8397fda2863b5bdcc4af0b79758",
+   "name": "Pyth hBTC price (Fluid)"
+  },
+  {
+   "kind": "name",
+   "address": "0x98307ab7e769b60257f4b12c20e0976fb57bbe898409b568a3044cf94b3f5647",
+   "name": "Fluid lending registry"
+  },
+  {
+   "kind": "name",
+   "address": "0x11bacb8b84491e096083f871496099d5522dfc115a0314199121e7d9f3ecb5de",
+   "name": "Fluid fUSDC lending"
+  },
+  {
+   "kind": "token",
+   "coin_type": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842::lending_state::FToken<0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC>",
+   "symbol": "fUSDC",
+   "decimals": 6,
+   "token_name": "Fluid USDC"
+  },
+  {
+   "kind": "call",
+   "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+   "module": "user",
+   "function": "operate",
+   "intent": "Vault: change position",
+   "type_args": 2,
+   "params": [
+    {
+     "struct": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3::registry::Registry",
+     "by": "imm"
+    },
+    {
+     "struct": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743::vault_market::VaultMarket<$0,$1>",
+     "by": "mut"
+    },
+    {
+     "struct": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743::registry::VaultRegistry",
+     "by": "imm"
+    },
+    {
+     "struct": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3::reserve::TokenReserve<$0>",
+     "by": "mut"
+    },
+    {
+     "struct": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3::reserve::TokenReserve<$1>",
+     "by": "mut"
+    },
+    {
+     "struct": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743::position::Position",
+     "by": "mut"
+    },
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000001::option::Option<0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743::position::PositionOwnerCap>",
+     "by": "returned"
+    },
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000001::option::Option<0x2caaa38d2c1c424d8ec79750c110d2211f2e06d66a9a261204f721175da15bcc::view::PriceQuote>",
+     "by": "value"
+    },
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000002::balance::Balance<$0>",
+     "by": "value"
+    },
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000002::balance::Balance<$1>",
+     "by": "value"
+    },
+    {
+     "struct": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743::structs::OperateAmount",
+     "by": "value"
+    },
+    {
+     "struct": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743::structs::OperateAmount",
+     "by": "value"
+    },
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000002::clock::Clock",
+     "by": "imm"
+    }
+   ],
+   "returns": [
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000002::balance::Balance<$0>",
+     "by": "value"
+    },
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000002::balance::Balance<$1>",
+     "by": "value"
+    },
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000001::option::Option<0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743::position::PositionOwnerCap>",
+     "by": "value"
+    }
+   ],
+   "fields": [
+    {
+     "param": 10,
+     "label": "Collateral",
+     "format": {
+      "tagged_amount": {
+       "type": "$0",
+       "words": {
+        "positive": "deposit",
+        "negative": "withdraw",
+        "max": "withdraw all",
+        "none": "no change"
+       }
+      }
+     },
+     "role": "amount"
+    },
+    {
+     "param": 11,
+     "label": "Debt",
+     "format": {
+      "tagged_amount": {
+       "type": "$1",
+       "words": {
+        "positive": "borrow",
+        "negative": "repay",
+        "max": "repay all",
+        "none": "no change"
+       }
+      }
+     },
+     "role": "amount"
+    },
+    {
+     "param": 8,
+     "label": "Collateral in",
+     "format": "coin_amount",
+     "role": "amount"
+    },
+    {
+     "param": 9,
+     "label": "Repay funds in",
+     "format": "coin_amount",
+     "role": "amount"
+    },
+    {
+     "param": 5,
+     "label": "Position",
+     "format": "raw",
+     "role": "info"
+    },
+    {
+     "param": 1,
+     "label": "Vault",
+     "format": "raw",
+     "role": "info"
+    }
+   ],
+   "note": "Withdrawn, borrowed and unused funds come back as balances"
+  },
+  {
+   "kind": "call",
+   "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+   "module": "user",
+   "function": "init_position",
+   "intent": "Vault: open position",
+   "type_args": 2,
+   "params": [
+    {
+     "struct": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743::vault_market::VaultMarket<$0,$1>",
+     "by": "mut"
+    },
+    {
+     "struct": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743::registry::VaultRegistry",
+     "by": "imm"
+    }
+   ],
+   "returns": [
+    {
+     "struct": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743::position::Position",
+     "by": "value"
+    },
+    {
+     "struct": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743::position::PositionOwnerCap",
+     "by": "value"
+    }
+   ],
+   "fields": [
+    {
+     "param": 0,
+     "label": "Vault",
+     "format": "raw",
+     "role": "info"
+    }
+   ],
+   "note": "New position + its key (PositionOwnerCap)"
+  },
+  {
+   "kind": "call",
+   "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+   "module": "user",
+   "function": "close_position",
+   "intent": "Vault: close position",
+   "type_args": 2,
+   "params": [
+    {
+     "struct": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743::vault_market::VaultMarket<$0,$1>",
+     "by": "imm"
+    },
+    {
+     "struct": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743::registry::VaultRegistry",
+     "by": "imm"
+    },
+    {
+     "struct": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743::position::Position",
+     "by": "value"
+    },
+    {
+     "struct": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743::position::PositionOwnerCap",
+     "by": "value"
+    }
+   ],
+   "returns": [],
+   "fields": [
+    {
+     "param": 2,
+     "label": "Position",
+     "format": "raw",
+     "role": "info"
+    },
+    {
+     "param": 3,
+     "label": "Position key",
+     "format": "raw",
+     "role": "info"
+    }
+   ],
+   "note": "Deletes the empty position and its key"
+  },
+  {
+   "kind": "call",
+   "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+   "module": "user",
+   "function": "liquidate",
+   "intent": "Vault: liquidate positions",
+   "type_args": 2,
+   "params": [
+    {
+     "struct": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3::registry::Registry",
+     "by": "imm"
+    },
+    {
+     "struct": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743::vault_market::VaultMarket<$0,$1>",
+     "by": "mut"
+    },
+    {
+     "struct": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743::registry::VaultRegistry",
+     "by": "imm"
+    },
+    {
+     "struct": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3::reserve::TokenReserve<$0>",
+     "by": "mut"
+    },
+    {
+     "struct": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3::reserve::TokenReserve<$1>",
+     "by": "mut"
+    },
+    {
+     "struct": "0x2caaa38d2c1c424d8ec79750c110d2211f2e06d66a9a261204f721175da15bcc::view::PriceQuote",
+     "by": "imm"
+    },
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000002::balance::Balance<$1>",
+     "by": "value"
+    },
+    "u64",
+    "u128",
+    "bool",
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000002::clock::Clock",
+     "by": "imm"
+    }
+   ],
+   "returns": [
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000002::balance::Balance<$0>",
+     "by": "value"
+    },
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000002::balance::Balance<$1>",
+     "by": "value"
+    }
+   ],
+   "fields": [
+    {
+     "param": 6,
+     "label": "Debt paid in",
+     "format": "coin_amount",
+     "role": "amount"
+    },
+    {
+     "param": 7,
+     "label": "Debt to cover",
+     "format": {
+      "coin_units": "$1"
+     },
+     "role": "amount"
+    },
+    {
+     "param": 8,
+     "label": "Min col per debt",
+     "format": "raw",
+     "role": "info"
+    },
+    {
+     "param": 9,
+     "label": "Absorb",
+     "format": "bool",
+     "role": "info"
+    }
+   ],
+   "note": "Liquidation: not a normal user action",
+   "flags": [
+    "high_risk"
+   ]
+  },
+  {
+   "kind": "call",
+   "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+   "module": "position",
+   "function": "share",
+   "intent": "Vault: share new position",
+   "type_args": 0,
+   "params": [
+    {
+     "struct": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743::position::Position",
+     "by": "value"
+    }
+   ],
+   "returns": [],
+   "fields": [
+    {
+     "param": 0,
+     "label": "Position",
+     "format": "raw",
+     "role": "info"
+    }
+   ],
+   "note": "Fluid positions are shared; the key stays with you"
+  },
+  {
+   "kind": "constructor",
+   "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+   "module": "structs",
+   "function": "positive",
+   "tag": "positive",
+   "params": [
+    "u64"
+   ],
+   "fields": [
+    {
+     "param": 0,
+     "label": "Amount",
+     "format": "raw",
+     "role": "info"
+    }
+   ]
+  },
+  {
+   "kind": "constructor",
+   "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+   "module": "structs",
+   "function": "negative",
+   "tag": "negative",
+   "params": [
+    "u64"
+   ],
+   "fields": [
+    {
+     "param": 0,
+     "label": "Amount",
+     "format": "raw",
+     "role": "info"
+    }
+   ]
+  },
+  {
+   "kind": "constructor",
+   "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+   "module": "structs",
+   "function": "max",
+   "tag": "max",
+   "params": [],
+   "fields": []
+  },
+  {
+   "kind": "constructor",
+   "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+   "module": "structs",
+   "function": "none",
+   "tag": "none",
+   "params": [],
+   "fields": []
+  },
+  {
+   "kind": "call",
+   "package": "0x2caaa38d2c1c424d8ec79750c110d2211f2e06d66a9a261204f721175da15bcc",
+   "module": "view",
+   "function": "get_exchange_rate_operate",
+   "intent": "Read oracle price",
+   "type_args": 0,
+   "params": [
+    {
+     "struct": "0x2caaa38d2c1c424d8ec79750c110d2211f2e06d66a9a261204f721175da15bcc::registry::OracleRegistry",
+     "by": "imm"
+    },
+    {
+     "struct": "0x2caaa38d2c1c424d8ec79750c110d2211f2e06d66a9a261204f721175da15bcc::oracle::Oracle",
+     "by": "imm"
+    },
+    {
+     "struct": "0xfa84e5620fda505bbeb9178316a555e1db36f8932dee44210dd88a6464a76ef6::price_adapter::PriceAdapter",
+     "by": "imm"
+    },
+    {
+     "struct": "0x55300367a2d40813727ccac4ecee977a39fb9cdb46f2e6b2c354b9798f5de2c0::price_info::PriceInfoObject",
+     "by": "imm"
+    },
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000002::clock::Clock",
+     "by": "imm"
+    }
+   ],
+   "returns": [
+    {
+     "struct": "0x2caaa38d2c1c424d8ec79750c110d2211f2e06d66a9a261204f721175da15bcc::view::PriceQuote",
+     "by": "value"
+    }
+   ],
+   "fields": [
+    {
+     "param": 1,
+     "label": "Oracle",
+     "format": "raw",
+     "role": "info"
+    }
+   ],
+   "note": "Price check used by the vault"
+  },
+  {
+   "kind": "call",
+   "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+   "module": "user",
+   "function": "deposit",
+   "intent": "Lend",
+   "type_args": 1,
+   "params": [
+    {
+     "struct": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842::registry::LendingRegistry",
+     "by": "imm"
+    },
+    {
+     "struct": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842::lending_state::LendingState<$0>",
+     "by": "mut"
+    },
+    {
+     "struct": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3::registry::Registry",
+     "by": "imm"
+    },
+    {
+     "struct": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3::reserve::TokenReserve<$0>",
+     "by": "mut"
+    },
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000002::balance::Balance<$0>",
+     "by": "value"
+    },
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000002::clock::Clock",
+     "by": "imm"
+    }
+   ],
+   "returns": [
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000002::balance::Balance<0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842::lending_state::FToken<$0>>",
+     "by": "value"
+    }
+   ],
+   "fields": [
+    {
+     "param": 4,
+     "label": "Deposit",
+     "format": "coin_amount",
+     "role": "amount"
+    },
+    {
+     "param": 1,
+     "label": "Market",
+     "format": "raw",
+     "role": "info"
+    }
+   ],
+   "note": "You get fTokens (shares) back"
+  },
+  {
+   "kind": "call",
+   "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+   "module": "user",
+   "function": "deposit_with_min_amount_out",
+   "intent": "Lend",
+   "type_args": 1,
+   "params": [
+    {
+     "struct": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842::registry::LendingRegistry",
+     "by": "imm"
+    },
+    {
+     "struct": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842::lending_state::LendingState<$0>",
+     "by": "mut"
+    },
+    {
+     "struct": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3::registry::Registry",
+     "by": "imm"
+    },
+    {
+     "struct": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3::reserve::TokenReserve<$0>",
+     "by": "mut"
+    },
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000002::balance::Balance<$0>",
+     "by": "value"
+    },
+    "u64",
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000002::clock::Clock",
+     "by": "imm"
+    }
+   ],
+   "returns": [
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000002::balance::Balance<0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842::lending_state::FToken<$0>>",
+     "by": "value"
+    }
+   ],
+   "fields": [
+    {
+     "param": 4,
+     "label": "Deposit",
+     "format": "coin_amount",
+     "role": "amount"
+    },
+    {
+     "param": 5,
+     "label": "Min shares out",
+     "format": {
+      "coin_units": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842::lending_state::FToken<$0>"
+     },
+     "role": "min_out"
+    },
+    {
+     "param": 1,
+     "label": "Market",
+     "format": "raw",
+     "role": "info"
+    }
+   ],
+   "note": "You get fTokens (shares) back"
+  },
+  {
+   "kind": "call",
+   "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+   "module": "user",
+   "function": "mint",
+   "intent": "Lend (exact shares)",
+   "type_args": 1,
+   "params": [
+    {
+     "struct": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842::registry::LendingRegistry",
+     "by": "imm"
+    },
+    {
+     "struct": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842::lending_state::LendingState<$0>",
+     "by": "mut"
+    },
+    {
+     "struct": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3::registry::Registry",
+     "by": "imm"
+    },
+    {
+     "struct": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3::reserve::TokenReserve<$0>",
+     "by": "mut"
+    },
+    "u64",
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000002::balance::Balance<$0>",
+     "by": "value"
+    },
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000002::clock::Clock",
+     "by": "imm"
+    }
+   ],
+   "returns": [
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000002::balance::Balance<0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842::lending_state::FToken<$0>>",
+     "by": "value"
+    },
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000002::balance::Balance<$0>",
+     "by": "value"
+    }
+   ],
+   "fields": [
+    {
+     "param": 4,
+     "label": "Shares",
+     "format": {
+      "coin_units": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842::lending_state::FToken<$0>"
+     },
+     "role": "info"
+    },
+    {
+     "param": 5,
+     "label": "Pay with",
+     "format": "coin_amount",
+     "role": "amount"
+    },
+    {
+     "param": 1,
+     "label": "Market",
+     "format": "raw",
+     "role": "info"
+    }
+   ],
+   "note": "Unused funds come back"
+  },
+  {
+   "kind": "call",
+   "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+   "module": "user",
+   "function": "mint_with_min_amount_out",
+   "intent": "Lend (exact shares)",
+   "type_args": 1,
+   "params": [
+    {
+     "struct": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842::registry::LendingRegistry",
+     "by": "imm"
+    },
+    {
+     "struct": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842::lending_state::LendingState<$0>",
+     "by": "mut"
+    },
+    {
+     "struct": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3::registry::Registry",
+     "by": "imm"
+    },
+    {
+     "struct": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3::reserve::TokenReserve<$0>",
+     "by": "mut"
+    },
+    "u64",
+    "u64",
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000002::balance::Balance<$0>",
+     "by": "value"
+    },
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000002::clock::Clock",
+     "by": "imm"
+    }
+   ],
+   "returns": [
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000002::balance::Balance<0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842::lending_state::FToken<$0>>",
+     "by": "value"
+    },
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000002::balance::Balance<$0>",
+     "by": "value"
+    }
+   ],
+   "fields": [
+    {
+     "param": 4,
+     "label": "Shares",
+     "format": {
+      "coin_units": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842::lending_state::FToken<$0>"
+     },
+     "role": "info"
+    },
+    {
+     "param": 5,
+     "label": "Min shares",
+     "format": {
+      "coin_units": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842::lending_state::FToken<$0>"
+     },
+     "role": "min_out"
+    },
+    {
+     "param": 6,
+     "label": "Pay with",
+     "format": "coin_amount",
+     "role": "amount"
+    },
+    {
+     "param": 1,
+     "label": "Market",
+     "format": "raw",
+     "role": "info"
+    }
+   ],
+   "note": "Unused funds come back"
+  },
+  {
+   "kind": "call",
+   "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+   "module": "user",
+   "function": "redeem",
+   "intent": "Stop lending (all shares)",
+   "type_args": 1,
+   "params": [
+    {
+     "struct": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842::registry::LendingRegistry",
+     "by": "imm"
+    },
+    {
+     "struct": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842::lending_state::LendingState<$0>",
+     "by": "mut"
+    },
+    {
+     "struct": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3::registry::Registry",
+     "by": "imm"
+    },
+    {
+     "struct": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3::reserve::TokenReserve<$0>",
+     "by": "mut"
+    },
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000002::balance::Balance<0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842::lending_state::FToken<$0>>",
+     "by": "value"
+    },
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000002::clock::Clock",
+     "by": "imm"
+    }
+   ],
+   "returns": [
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000002::balance::Balance<$0>",
+     "by": "value"
+    }
+   ],
+   "fields": [
+    {
+     "param": 4,
+     "label": "Shares in",
+     "format": "coin_amount",
+     "role": "amount"
+    },
+    {
+     "param": 1,
+     "label": "Market",
+     "format": "raw",
+     "role": "info"
+    }
+   ]
+  },
+  {
+   "kind": "call",
+   "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+   "module": "user",
+   "function": "redeem_with_min_amount_out",
+   "intent": "Stop lending (all shares)",
+   "type_args": 1,
+   "params": [
+    {
+     "struct": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842::registry::LendingRegistry",
+     "by": "imm"
+    },
+    {
+     "struct": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842::lending_state::LendingState<$0>",
+     "by": "mut"
+    },
+    {
+     "struct": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3::registry::Registry",
+     "by": "imm"
+    },
+    {
+     "struct": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3::reserve::TokenReserve<$0>",
+     "by": "mut"
+    },
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000002::balance::Balance<0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842::lending_state::FToken<$0>>",
+     "by": "value"
+    },
+    "u64",
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000002::clock::Clock",
+     "by": "imm"
+    }
+   ],
+   "returns": [
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000002::balance::Balance<$0>",
+     "by": "value"
+    }
+   ],
+   "fields": [
+    {
+     "param": 4,
+     "label": "Shares in",
+     "format": "coin_amount",
+     "role": "amount"
+    },
+    {
+     "param": 5,
+     "label": "Min out",
+     "format": {
+      "coin_units": "$0"
+     },
+     "role": "min_out"
+    },
+    {
+     "param": 1,
+     "label": "Market",
+     "format": "raw",
+     "role": "info"
+    }
+   ]
+  },
+  {
+   "kind": "call",
+   "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+   "module": "user",
+   "function": "withdraw",
+   "intent": "Stop lending (amount)",
+   "type_args": 1,
+   "params": [
+    {
+     "struct": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842::registry::LendingRegistry",
+     "by": "imm"
+    },
+    {
+     "struct": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842::lending_state::LendingState<$0>",
+     "by": "mut"
+    },
+    {
+     "struct": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3::registry::Registry",
+     "by": "imm"
+    },
+    {
+     "struct": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3::reserve::TokenReserve<$0>",
+     "by": "mut"
+    },
+    "u64",
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000002::balance::Balance<0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842::lending_state::FToken<$0>>",
+     "by": "value"
+    },
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000002::clock::Clock",
+     "by": "imm"
+    }
+   ],
+   "returns": [
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000002::balance::Balance<$0>",
+     "by": "value"
+    },
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000002::balance::Balance<0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842::lending_state::FToken<$0>>",
+     "by": "value"
+    }
+   ],
+   "fields": [
+    {
+     "param": 4,
+     "label": "Withdraw",
+     "format": {
+      "coin_units": "$0"
+     },
+     "role": "info"
+    },
+    {
+     "param": 5,
+     "label": "Shares in",
+     "format": "coin_amount",
+     "role": "amount"
+    },
+    {
+     "param": 1,
+     "label": "Market",
+     "format": "raw",
+     "role": "info"
+    }
+   ],
+   "note": "Unused shares come back"
+  },
+  {
+   "kind": "call",
+   "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+   "module": "user",
+   "function": "withdraw_with_max_shares_burn",
+   "intent": "Stop lending (amount)",
+   "type_args": 1,
+   "params": [
+    {
+     "struct": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842::registry::LendingRegistry",
+     "by": "imm"
+    },
+    {
+     "struct": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842::lending_state::LendingState<$0>",
+     "by": "mut"
+    },
+    {
+     "struct": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3::registry::Registry",
+     "by": "imm"
+    },
+    {
+     "struct": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3::reserve::TokenReserve<$0>",
+     "by": "mut"
+    },
+    "u64",
+    "u64",
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000002::balance::Balance<0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842::lending_state::FToken<$0>>",
+     "by": "value"
+    },
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000002::clock::Clock",
+     "by": "imm"
+    }
+   ],
+   "returns": [
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000002::balance::Balance<$0>",
+     "by": "value"
+    },
+    {
+     "struct": "0x0000000000000000000000000000000000000000000000000000000000000002::balance::Balance<0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842::lending_state::FToken<$0>>",
+     "by": "value"
+    }
+   ],
+   "fields": [
+    {
+     "param": 4,
+     "label": "Withdraw",
+     "format": {
+      "coin_units": "$0"
+     },
+     "role": "info"
+    },
+    {
+     "param": 5,
+     "label": "Max shares burned",
+     "format": {
+      "coin_units": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842::lending_state::FToken<$0>"
+     },
+     "role": "info"
+    },
+    {
+     "param": 6,
+     "label": "Shares in",
+     "format": "coin_amount",
+     "role": "amount"
+    },
+    {
+     "param": 1,
+     "label": "Market",
+     "format": "raw",
+     "role": "info"
+    }
+   ],
+   "note": "Unused shares come back"
+  }
+ ]
+}
