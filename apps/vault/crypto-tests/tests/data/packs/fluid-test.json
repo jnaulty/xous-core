@@ -1,0 +1,216 @@
+{
+ "title": "Fluid (test key)",
+ "series": 2,
+ "seq": 1,
+ "issued_at": 1796169600,
+ "expires_at": 1801353600,
+ "signer": "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12",
+ "merkle_root": "c45b0c2fa27cd1154669d7854e685d8fe129a71e8018f97014909a7ec7511633",
+ "sha256": "f55d32fde40ddfd86abbcc3dc3e42d36461f55679fa76bda8ed7c2938fb4a760",
+ "entries": [
+  {
+   "protocol": "Fluid",
+   "kind": "name",
+   "what": "Fluid vaults",
+   "binding_id": "4268c7e51fe8f2e5772a717f082af343"
+  },
+  {
+   "protocol": "Fluid",
+   "kind": "name",
+   "what": "Fluid liquidity",
+   "binding_id": "e1eb642d7ec3178d0439a1e148c25cd7"
+  },
+  {
+   "protocol": "Fluid",
+   "kind": "name",
+   "what": "Fluid oracle",
+   "binding_id": "f3700d5002bf0a766278e17d37307c8b"
+  },
+  {
+   "protocol": "Fluid",
+   "kind": "name",
+   "what": "Fluid lending",
+   "binding_id": "de29ae7df206e29dbedfd106abb0937d"
+  },
+  {
+   "protocol": "Fluid",
+   "kind": "name",
+   "what": "Fluid hBTC/USDC vault",
+   "binding_id": "bee56ee508ba830d57a406fdbb049aa9"
+  },
+  {
+   "protocol": "Fluid",
+   "kind": "name",
+   "what": "Fluid vault registry",
+   "binding_id": "2098db5bed20f049b39e348a452ed749"
+  },
+  {
+   "protocol": "Fluid",
+   "kind": "name",
+   "what": "Fluid liquidity registry",
+   "binding_id": "899a7280558c4b21fdf5a3b03ee6da60"
+  },
+  {
+   "protocol": "Fluid",
+   "kind": "name",
+   "what": "Fluid hBTC reserve",
+   "binding_id": "fdf16dde2572d74faadf56a16fd3c03f"
+  },
+  {
+   "protocol": "Fluid",
+   "kind": "name",
+   "what": "Fluid USDC reserve",
+   "binding_id": "f56bc325d940b090933fb2734c1d2ac9"
+  },
+  {
+   "protocol": "Fluid",
+   "kind": "name",
+   "what": "Fluid oracle registry",
+   "binding_id": "720802fa2605169fee1dbcbed742f9f2"
+  },
+  {
+   "protocol": "Fluid",
+   "kind": "name",
+   "what": "Fluid hBTC/USDC oracle",
+   "binding_id": "5aeb6fe106349b39253fe2e66cce2c3a"
+  },
+  {
+   "protocol": "Fluid",
+   "kind": "name",
+   "what": "Fluid RedStone adapter",
+   "binding_id": "3ba59c529886bad33f729010c2756319"
+  },
+  {
+   "protocol": "Fluid",
+   "kind": "name",
+   "what": "Pyth hBTC price (Fluid)",
+   "binding_id": "68d704f12e390c7ca681b1ee44751780"
+  },
+  {
+   "protocol": "Fluid",
+   "kind": "name",
+   "what": "Fluid lending registry",
+   "binding_id": "3cd04cc7f7c6e72a0adfe5a7f246dacc"
+  },
+  {
+   "protocol": "Fluid",
+   "kind": "name",
+   "what": "Fluid fUSDC lending",
+   "binding_id": "71ce717ae01adae1e573bd2e01355f27"
+  },
+  {
+   "protocol": "Fluid",
+   "kind": "token",
+   "what": "fUSDC",
+   "binding_id": "a417473452cef4a016c65e6f006078b6"
+  },
+  {
+   "protocol": "Fluid",
+   "kind": "call",
+   "what": "user::operate",
+   "binding_id": "8f3dae1459d9860a576a898fcd05b417"
+  },
+  {
+   "protocol": "Fluid",
+   "kind": "call",
+   "what": "user::init_position",
+   "binding_id": "b22ab4f9e0a0fe6dfe75bc0840440ba1"
+  },
+  {
+   "protocol": "Fluid",
+   "kind": "call",
+   "what": "user::close_position",
+   "binding_id": "2711bd9a4ea122a8b5ac06e1b0e32d10"
+  },
+  {
+   "protocol": "Fluid",
+   "kind": "call",
+   "what": "user::liquidate",
+   "binding_id": "57245bb6befae10ebeeea7c191936cf3"
+  },
+  {
+   "protocol": "Fluid",
+   "kind": "call",
+   "what": "position::share",
+   "binding_id": "cf334358ea15e59be8f88648a33339cb"
+  },
+  {
+   "protocol": "Fluid",
+   "kind": "constructor",
+   "what": "structs::positive",
+   "binding_id": "d38e933dc29d6c0d93add0951ca22e0c"
+  },
+  {
+   "protocol": "Fluid",
+   "kind": "constructor",
+   "what": "structs::negative",
+   "binding_id": "98b97fbb4c88dc007ff0169bc80a9259"
+  },
+  {
+   "protocol": "Fluid",
+   "kind": "constructor",
+   "what": "structs::max",
+   "binding_id": "283e154115fb3e6d48a2d1807c789750"
+  },
+  {
+   "protocol": "Fluid",
+   "kind": "constructor",
+   "what": "structs::none",
+   "binding_id": "397f10f374c0b39c557ab4db68a268ff"
+  },
+  {
+   "protocol": "Fluid",
+   "kind": "call",
+   "what": "view::get_exchange_rate_operate",
+   "binding_id": "8923fd9d38a3e04a8bb2ba985d9e1102"
+  },
+  {
+   "protocol": "Fluid",
+   "kind": "call",
+   "what": "user::deposit",
+   "binding_id": "bb1c3e2fe425d5f6f94b86f145bb0952"
+  },
+  {
+   "protocol": "Fluid",
+   "kind": "call",
+   "what": "user::deposit_with_min_amount_out",
+   "binding_id": "9b8a53c1ca6ab1b2ac759d1ce46fae5d"
+  },
+  {
+   "protocol": "Fluid",
+   "kind": "call",
+   "what": "user::mint",
+   "binding_id": "467ba204989e98ab29cabc936a2cd6aa"
+  },
+  {
+   "protocol": "Fluid",
+   "kind": "call",
+   "what": "user::mint_with_min_amount_out",
+   "binding_id": "f802df9b843076d14277f4a7a19ea764"
+  },
+  {
+   "protocol": "Fluid",
+   "kind": "call",
+   "what": "user::redeem",
+   "binding_id": "edd609e7f90fa094b6b1860042e3918b"
+  },
+  {
+   "protocol": "Fluid",
+   "kind": "call",
+   "what": "user::redeem_with_min_amount_out",
+   "binding_id": "4da271afa7ce7369251f8193fbbb166a"
+  },
+  {
+   "protocol": "Fluid",
+   "kind": "call",
+   "what": "user::withdraw",
+   "binding_id": "5372bb682b2e74108de0100f5906eaff"
+  },
+  {
+   "protocol": "Fluid",
+   "kind": "call",
+   "what": "user::withdraw_with_max_shares_burn",
+   "binding_id": "bf3e681d34a773571894db08de34f88a"
+  }
+ ]
+}

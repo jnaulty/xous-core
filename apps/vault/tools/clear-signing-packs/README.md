@@ -12,6 +12,7 @@ notes on where every fact came from. Present:
 | Protocol | Covers |
 |---|---|
 | Hashi (Sui) | `withdraw::request_withdrawal`, `withdraw::cancel_withdrawal`, `deposit::deposit` and the `utxo::utxo_id` / `utxo::utxo` constructors; names for the package and the shared `Hashi` object |
+| Fluid (Sui) | Vaults: `user::operate` (collateral deposit/withdraw, debt borrow/repay, "all"), `init_position`, `close_position`, `position::share`, `liquidate` (flagged high risk), the `structs::{positive,negative,max,none}` constructors and the oracle's `view::get_exchange_rate_operate`. Lending: `user::deposit`/`mint`/`redeem`/`withdraw` and their limit variants. Names for the four packages, the hBTC/USDC vault, reserves, registries and oracle objects; the fUSDC token. IDs from the fluid.io app's SDK config (see the notes in the file) |
 
 ## Build
 
@@ -20,6 +21,8 @@ pip install pynacl
 # emulator / tests: the public test key (seed = 32 x 0x42)
 python3 build_pack.py --test-key --series 1 --seq 1 --issued-at 1796083200 \
     --title "Hashi (test)" -o out/hashi.bcs sources/hashi.json
+python3 build_pack.py --test-key --series 2 --seq 1 --issued-at 1796169600 \
+    --title "Fluid (test key)" -o out/fluid.bcs sources/fluid.json
 
 # your own signer (owner decision D2)
 python3 build_pack.py --keygen my-pack.key          # prints the public key

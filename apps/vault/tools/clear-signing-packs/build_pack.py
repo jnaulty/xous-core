@@ -69,7 +69,7 @@ def addr32(s):
 
 # --- schema (variant order mirrors src/crypto/clear/pack.rs) ---------------
 
-REF = {"imm": 0, "mut": 1, "value": 2}
+REF = {"imm": 0, "mut": 1, "value": 2, "returned": 3}
 ROLE = {"info": 0, "amount": 1, "recipient": 2, "spender": 3, "deadline": 4, "min_out": 5, "slippage": 6}
 MOVE_PRIM = {"bool": 10, "u8": 11, "u16": 12, "u32": 13, "u64": 14, "u128": 15, "u256": 16,
              "address": 17, "string": 20}
@@ -99,6 +99,10 @@ def fmt(f):
     if "enum" in f: return variant(2, vec(f["enum"], lambda kv: u64(kv[0]) + string(kv[1])))
     if "units" in f: return variant(3, u8(f["units"][0]) + string(f["units"][1]))
     if "btc_witness_program" in f: return variant(7, u8(f["btc_witness_program"]))
+    if "coin_units" in f: return variant(11, string(f["coin_units"]))
+    if "tagged_amount" in f:
+        t = f["tagged_amount"]
+        return variant(12, string(t["type"]) + vec(sorted(t["words"].items()), lambda kv: string(kv[0]) + string(kv[1])))
     raise ValueError(f)
 
 
@@ -111,6 +115,8 @@ def binding(e):
         return variant(2, addr32(e["package"]) + string(e["module"]) + string(e["function"]))
     if e["kind"] == "name":
         return variant(5, addr32(e["address"]))
+    if e["kind"] == "token":
+        return variant(4, string(e["coin_type"]))
     raise ValueError(e["kind"])
 
 
@@ -122,6 +128,8 @@ def body(e):
         return variant(1, string(e["tag"]) + vec(e["params"], param) + vec(e["fields"], field))
     if e["kind"] == "name":
         return variant(3, string(e["name"]))
+    if e["kind"] == "token":
+        return variant(2, string(e["symbol"]) + u8(e["decimals"]) + string(e["token_name"]))
     raise ValueError(e["kind"])
 
 
@@ -168,7 +176,7 @@ def build(sources, seed, series, seq, min_valid_seq, issued_at, title):
         src = json.load(open(path))
         for e in src["entries"]:
             entries.append(entry(e, src["protocol"], src["source"]))
-            label = e.get("function") and "%s::%s" % (e["module"], e["function"]) or e.get("name")
+            label = e.get("function") and "%s::%s" % (e["module"], e["function"]) or e.get("name") or e.get("symbol")
             index.append({"protocol": src["protocol"], "kind": e["kind"], "what": label,
                           "binding_id": binding_id(e).hex()})
     leaves = [blake(b"\x00", e) for e in entries]

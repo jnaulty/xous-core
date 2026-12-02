@@ -438,6 +438,9 @@ Companion (desktop helper / extension) downloads packs from a static site, lets 
 > - `signer_add` asks for a typed `trust` (no password; same reason as the blind-signing setting).
 > - Only Sui entries are accepted so far; EVM bindings are refused with `pack_unsupported`.
 > - Pipeline: `tools/clear-signing-packs/build_pack.py` (independent Python BCS encoder; Rust tests verify its output byte for byte).
+> - Added for Fluid (2026-12-02, appended variants only): `RefKind::Returned` (by value and handed back as the one return of the same type, e.g. the `Option<PositionOwnerCap>` that `operate` takes and returns; not counted as leaving, never allowed on coin/balance types or in constructors); `Format::CoinUnits { type_tag }` (integer in units of a coin type, `$n` allowed: "Min shares out: 0 fUSDC"); `Format::TaggedAmount { type_tag, words }` (a constructor value with a signed amount, `words` maps the constructor tag to its meaning per field: collateral positive = "deposit", debt positive = "borrow"). Constructors keep their first integer argument for this.
+> - Pack `SuiCoin` Token entries are now used for amounts (built-in tokens first; a pack token may not reuse a built-in coin type or symbol, case-insensitive); the review lists them under "Coin types [pack]".
+> - Built-in `0x1::option::{some, none, destroy_some, destroy_none}` (signatures checked by the live framework test). A non-coin object a protocol returned earlier in the PTB and gives back to the same protocol is not counted as leaving; empty (`zero`) coins/balances are not either.
 
 Encoding: **BCS** (deterministic; already in firmware via `bcs`; TS via `@mysten/bcs`, Python via a 100-line encoder). Hashes: **Blake2b-256** (already in firmware). Signatures: **Ed25519** (`ed25519-dalek`, already a dependency).
 
@@ -765,18 +768,23 @@ All of these protocols route user actions through PTBs touching **shared** objec
 
 The BTC side of a deposit is an ordinary BTC send to a Hashi Taproot deposit address. Whether the device can verify that address belongs to the user (derive it from a pinned Hashi committee key + derivation path) is **[U]**, left for after phase 2 (DECISION D12).
 
-### 5.2 Fluid (Instadapp Fluid on Sui): **identification high confidence, package IDs [U]**
+### 5.2 Fluid (Instadapp Fluid on Sui): **package IDs verified from fluid.io (2026-12-02)**
 
 Identity: launch coverage (crypto.news, The Block, 2026-11-19) quotes Instadapp co-founder Samyak Jain and describes USDC lending against hBTC, launched together with Hashi. No other Sui protocol named "Fluid" was found (FlowX / "Fluid" liquid staking: no evidence).
 
-Package IDs found **on chain only** (matching Fluid's vault/liquidity-layer design; market type `VaultMarket<hBTC, USDC>`); **no official doc lists them. Confirm with Fluid/Mysten before shipping a pack.**
+**Source (2026-12-02):** the fluid.io web app ships Fluid's Sui SDK with the mainnet config inline (`https://fluid.io/assets/fluid-sdk-BTUCdH3H.js`, object `Fn` = `mainnet` `production`; a separate mainnet `staging` set with vaults `0x2e39b917…` is in the same file and is not used). It lists `packages.{library, liquidity, lending, lendingRewards, oracle, vaults}` and `objects.{liquidityRegistry, lendingRegistry, oracleRegistry, vaultRegistry, …}`; all IDs below match it. Cross-checks on chain: every package is version 1 with no upgrades; `VaultMarket<hBTC,USDC>`, `LendingState<USDC>` and the two `TokenReserve`s are the only objects of their types; the ~50 user transactions from Nov 25 – Dec 2 call exactly these. No other public doc lists the IDs. The pack source is `tools/clear-signing-packs/sources/fluid.json`.
 
 | Package | ID (v1) |
 |---|---|
-| Vault (user entry points) | `0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743` [V exists; modules `operate_logic`, `position`, `structs`, …] |
-| Liquidity layer (internal; `user::operate` needs `UserCap`) | `0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3` [V via agent] |
-| Oracle | `0x2caaa38d2c1c424d8ec79750c110d2211f2e06d66a9a261204f721175da15bcc` [V via agent] |
-| `VaultMarket<hBTC, USDC>` object | `0x1aa798a27078d82ec208910c3aebd2c68f41e4412ebba30c941107b4d372a624` [V via agent] |
+| Vault (user entry points) | `0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743` [V fluid.io + chain] |
+| Liquidity layer (internal; `user::operate` needs `UserCap`) | `0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3` [V fluid.io + chain] |
+| Oracle | `0x2caaa38d2c1c424d8ec79750c110d2211f2e06d66a9a261204f721175da15bcc` [V fluid.io + chain] |
+| Lending (fTokens) | `0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842` [V fluid.io + chain] |
+| `VaultMarket<hBTC, USDC>` object | `0x1aa798a27078d82ec208910c3aebd2c68f41e4412ebba30c941107b4d372a624` [V chain: only one] |
+| `VaultRegistry` / liquidity `Registry` / `OracleRegistry` / `LendingRegistry` | `0xe598cc74…c608` / `0xddeb96ae…9a0a` / `0x359f8188…b368` / `0x98307ab7…5647` [V fluid.io] |
+| `LendingState<USDC>` (fUSDC: 6 decimals, on-chain CoinMetadata) | `0x11bacb8b84491e096083f871496099d5522dfc115a0314199121e7d9f3ecb5de` [V chain: only one] |
+
+Real fluid.io PTBs (test vectors in `crypto-tests/tests/data/fluid/`): `oracle::view::get_exchange_rate_operate` → `option::some(PriceQuote)`; `option::some(cap)` or `option::none`; `balance::zero` / `coin::into_balance` / `balance::redeem_funds` for the two balances; `structs::{positive,negative,max,none}` twice; `user::operate`; `option::destroy_some` + `public_transfer` of the cap back to the sender (or `destroy_none`); `balance::send_funds` of both returned balances to the sender. Opening adds `init_position` + `position::share`; closing adds `close_position`. Lending: `deposit_with_min_amount_out`, `redeem_with_min_amount_out`, `withdraw` with fUSDC from/to the address balance.
 
 | Function (vault pkg, `user` module) | Display |
 |---|---|
@@ -784,6 +792,7 @@ Package IDs found **on chain only** (matching Fluid's vault/liquidity-layer desi
 | `init_position<C,D>(&mut VaultMarket, &VaultRegistry) -> (Position, PositionOwnerCap)` | "Open Fluid position" |
 | `close_position<C,D>(…, Position, PositionOwnerCap)` | "Close Fluid position" |
 | `liquidate<C,D>(…)` | Generic + `HIGH_RISK` flag (not a normal user action) |
+| Lending `user::{deposit, deposit_with_min_amount_out, mint, mint_with_min_amount_out, redeem, redeem_with_min_amount_out, withdraw, withdraw_with_max_shares_burn}<T>` | "Lend" / "Stop lending": amount in, fUSDC shares, min out (SDK argument names) |
 
 ### 5.3 Other Sui protocols
 
@@ -968,7 +977,7 @@ Constants: recipient `address(1)` = MSG_SENDER → "you"; `address(2)` = ADDRESS
 | D9 | Per-request pack entries (companion attaches them to `sign_transaction`): use once, or offer to store? | use once + offer to store |
 | D10 | Sui packs: entries for every still-callable version, or latest N (e.g. 3)? | latest 3 + `Name` entries for all others |
 | D11 | Universal Router `V4_SWAP` and 1inch bit-packed args: build custom decoders or leave Blind? | Blind at first; V4_SWAP next |
-| D12 | Fluid package IDs are inferred from chain data only; Hashi deposit-address verification | get written confirmation from Fluid/Mysten before shipping the Fluid pack; Hashi deposit check after phase 2 |
+| D12 | Fluid package IDs: now taken from the fluid.io app's own SDK config and cross-checked on chain (2026-12-02); Hashi deposit-address verification | Fluid pack built (`sources/fluid.json`); written confirmation from Fluid still welcome; Hashi deposit check after phase 2 |
 | D13 | Allow Sui Generic view with blind signing off? | yes (typed `yes`); §1.5.2 explains why |
 | D14 | Adopt ERC-8213 digest while still a Draft PR? | yes, label it "ERC-8213 draft"; also always show the signing hash |
 | D15 | EVM chains accepted by `sign_transaction` | 1 + Sepolia in phase 1; L2s (10, 8453, 42161, 137) once built-in tables have cited per-chain addresses |

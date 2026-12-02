@@ -115,6 +115,11 @@ pub enum RefKind {
     Imm,
     Mut,
     Value,
+    /// By value, and handed back unchanged as the call's return value of the
+    /// same type (Fluid `operate` takes the position key and returns it).
+    /// Not counted as leaving; a PTB that does not get it back aborts
+    /// (`destroy_some`) or must consume the return, which is analysed.
+    Returned,
 }
 
 /// One enum for both chains; the device rejects variants a binding cannot use.
@@ -184,6 +189,15 @@ pub enum Format {
     Tagged,
     /// Unix milliseconds (Sui Clock time).
     DateMs,
+    /// Integer amount in base units of a coin type (`$n` = the call's type
+    /// arguments): "12.5 USDC". Decimals and symbol come from the built-in
+    /// token list or a pack Token entry; otherwise shown as raw units.
+    CoinUnits { type_tag: String },
+    /// A value from a pack `Constructor` that carries a signed amount
+    /// (Fluid `structs::positive(u64)` / `negative` / `max` / `none`).
+    /// `words` maps the constructor's tag to what it means here
+    /// ("positive" -> "deposit"); the amount is shown in units of `type_tag`.
+    TaggedAmount { type_tag: String, words: Vec<(String, String)> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -481,6 +495,13 @@ fn check_format(f: &Format, t: &ParamType) -> Result<(), PackError> {
         Format::BtcTxid => *t == MoveAddress,
         Format::Tagged => matches!(t, MoveStruct { by: RefKind::Value, .. }),
         Format::DateMs => *t == MoveU64,
+        Format::CoinUnits { type_tag } => int && pack_type_ok(type_tag),
+        Format::TaggedAmount { type_tag, words } => {
+            matches!(t, MoveStruct { by: RefKind::Value, .. })
+                && pack_type_ok(type_tag)
+                && words.len() <= 8
+                && words.iter().all(|(k, v)| printable(k, 32) && printable(v, 24) && !v.is_empty())
+        }
     };
     if ok {
         Ok(())
@@ -512,6 +533,11 @@ fn check_fields(params: &[ParamType], fields: &[FieldFmt]) -> Result<(), PackErr
         }
     }
     Ok(())
+}
+
+/// A type string for `CoinUnits` / `TaggedAmount`: `$n` or `addr::mod::Name<…>`.
+fn pack_type_ok(t: &str) -> bool {
+    printable(t, 256) && !t.is_empty() && (t.contains("::") || (t.starts_with('$') && t[1..].parse::<u8>().is_ok()))
 }
 
 /// `0x2::coin::Coin<…>` or `0x2::balance::Balance<…>` in any address spelling.
@@ -554,6 +580,22 @@ pub fn validate_entry(e: &Entry) -> Result<(), PackError> {
                     check_fields(params, fields)?;
                     for r in returns {
                         check_move_type(r, 0)?;
+                        if matches!(r, ParamType::MoveStruct { by: RefKind::Returned, .. }) {
+                            return Err(bad("Returned is for params"));
+                        }
+                    }
+                    // A Returned param must come back as exactly one return of the
+                    // same type, and must not hold coins (their amounts change).
+                    for p in params {
+                        if let ParamType::MoveStruct { type_tag, by: RefKind::Returned } = p {
+                            let same = returns
+                                .iter()
+                                .filter(|r| matches!(r, ParamType::MoveStruct { type_tag: t, .. } if t == type_tag))
+                                .count();
+                            if same != 1 || type_tag.contains("::coin::") || type_tag.contains("::balance::") {
+                                return Err(bad("Returned param"));
+                            }
+                        }
                     }
                     if returns.len() > 8 {
                         return Err(bad("too many returns"));
@@ -563,6 +605,9 @@ pub fn validate_entry(e: &Entry) -> Result<(), PackError> {
                 EntryBody::Constructor { tag, params, fields } => {
                     if !printable(tag, 32) || tag.is_empty() {
                         return Err(bad("tag"));
+                    }
+                    if params.iter().any(|p| matches!(p, ParamType::MoveStruct { by: RefKind::Returned, .. })) {
+                        return Err(bad("Returned in a constructor"));
                     }
                     check_fields(params, fields)
                 }
@@ -577,6 +622,10 @@ pub fn validate_entry(e: &Entry) -> Result<(), PackError> {
         }
         (Binding::SuiCoin { coin_type }, EntryBody::Token { symbol, decimals, name }) => {
             if super::tokens::sui_token(coin_type).is_some() {
+                return Err(PackError::BuiltinCollision);
+            }
+            // A pack token may not borrow a built-in symbol ("SUI", "USDC"…).
+            if super::tokens::SUI_TOKENS.iter().any(|t| t.symbol.eq_ignore_ascii_case(symbol)) {
                 return Err(PackError::BuiltinCollision);
             }
             if super::tokens::expand_sui_type(coin_type).as_deref() != Some(coin_type.as_str()) {

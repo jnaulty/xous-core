@@ -43,6 +43,8 @@ pub enum P {
     VecSuiCoin,
     /// `$0` by value (any object)
     AnyObj,
+    /// `0x1::option::Option<$0>` by value
+    Opt,
 }
 
 impl P {
@@ -66,6 +68,7 @@ impl P {
             P::SuiCoin => "0x2::coin::Coin<0x2::sui::SUI>",
             P::VecSuiCoin => "vector<0x2::coin::Coin<0x2::sui::SUI>>",
             P::AnyObj => "$0",
+            P::Opt => "0x1::option::Option<$0>",
         }
     }
 }
@@ -102,6 +105,10 @@ pub enum Fw {
     WithdrawStakeNonEntry,
     ConvertToFungible,
     RedeemFungible,
+    OptionSome,
+    OptionNone,
+    OptionDestroySome,
+    OptionDestroyNone,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -149,6 +156,10 @@ pub const FRAMEWORK: &[FwEntry] = &[
     e!(2, "transfer", "public_transfer", 1, [AnyObj, Address], false, PublicTransfer, "Transfer object"),
     e!(2, "transfer", "public_share_object", 1, [AnyObj], false, PublicShare, "SHARE object"),
     e!(2, "transfer", "public_freeze_object", 1, [AnyObj], false, PublicFreeze, "FREEZE object"),
+    e!(1, "option", "some", 1, [AnyObj], false, OptionSome, "Wrap in option"),
+    e!(1, "option", "none", 1, [], false, OptionNone, "Empty option"),
+    e!(1, "option", "destroy_some", 1, [Opt], false, OptionDestroySome, "Unwrap option"),
+    e!(1, "option", "destroy_none", 1, [Opt], false, OptionDestroyNone, "Drop empty option"),
     e!(3, "sui_system", "request_add_stake", 0, [MutSystemState, SuiCoin, Address], true, AddStake, "Stake SUI"),
     e!(3, "sui_system", "request_add_stake_non_entry", 0, [MutSystemState, SuiCoin, Address], true, AddStakeNonEntry, "Stake SUI"),
     e!(3, "sui_system", "request_add_stake_mul_coin", 0, [MutSystemState, VecSuiCoin, OptU64, Address], true, AddStakeMulCoin, "Stake SUI"),
