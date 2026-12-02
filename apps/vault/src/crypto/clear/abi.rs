@@ -230,7 +230,15 @@ fn decode_one(t: &AbiType, data: &[u8], at: usize, depth: usize) -> Result<AbiVa
             }
             AbiValue::Uint(v)
         }
-        AbiType::Int(_) => AbiValue::Int(U256::from_be_slice(word(data, at)?).unwrap()),
+        AbiType::Int(bits) => {
+            // A canonical intN word is the sign extension of an N-bit value.
+            let v = U256::from_be_slice(word(data, at)?).unwrap();
+            let neg = v.bit(*bits as u32 - 1);
+            if (*bits as u32..256).any(|i| v.bit(i) != neg) {
+                return Err(AbiError::BadValue);
+            }
+            AbiValue::Int(v)
+        }
         AbiType::FixedBytes(n) => {
             let w = word(data, at)?;
             if w[*n as usize..].iter().any(|&b| b != 0) {
@@ -357,6 +365,17 @@ impl AbiValue {
         if let AbiValue::Uint(v) = self { Some(*v) } else { None }
     }
 
+    /// Signed value of an `intN` with N <= 64 (already range-checked).
+    pub fn as_i64(&self) -> Option<i64> {
+        if let AbiValue::Int(v) = self {
+            let mut b = [0u8; 8];
+            b.copy_from_slice(&v.0[24..]);
+            Some(i64::from_be_bytes(b))
+        } else {
+            None
+        }
+    }
+
     pub fn as_bool(&self) -> Option<bool> {
         if let AbiValue::Bool(b) = self { Some(*b) } else { None }
     }
@@ -414,6 +433,26 @@ mod tests {
         trailing.extend_from_slice(&[0u8; 32]);
         assert_eq!(decode(&types, &trailing), Err(AbiError::NonCanonical));
         assert_eq!(decode(&types, &good[..40]), Err(AbiError::OutOfBounds));
+    }
+
+    #[test]
+    fn test_int_must_be_sign_extended() {
+        let (_, types) = parse_signature("f(int24)").unwrap();
+        let mut neg = [0xffu8; 32];
+        neg[31] = 0xf6; // -10
+        let v = decode(&types, &neg).unwrap();
+        assert_eq!(v[0].as_i64(), Some(-10));
+        let mut pos = [0u8; 32];
+        pos[31] = 60;
+        assert_eq!(decode(&types, &pos).unwrap()[0].as_i64(), Some(60));
+        // -10 as a bare 24-bit value without sign extension: dirty
+        let mut dirty = [0u8; 32];
+        dirty[29..].copy_from_slice(&[0xff, 0xff, 0xf6]);
+        assert_eq!(decode(&types, &dirty), Err(AbiError::BadValue));
+        // positive value with bit 23 set does not fit int24
+        let mut big = [0u8; 32];
+        big[29] = 0x80;
+        assert_eq!(decode(&types, &big), Err(AbiError::BadValue));
     }
 
     #[test]

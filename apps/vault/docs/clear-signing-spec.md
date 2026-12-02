@@ -651,6 +651,15 @@ Fully decoded
 
 ERC-7730 cannot express `execute(bytes commands, bytes[] inputs)` [V research §3]. Phase 2b ships a **firmware** decoder (not a pack) enabled only for Universal Router addresses listed in §6.1, for the command subset in §6.4. Any other command byte, or the "allow revert" flag (`0x80`) on a value-moving command → Blind. Recipient constants `MSG_SENDER`/`ADDRESS_THIS` rendered as "you" / "router (intermediate)".
 
+> **As implemented (phase 2b, 2026-12-02; `src/crypto/clear/uniswap.rs`, tests `crypto-tests/tests/clear_uniswap.rs`).**
+> - **Ground truth:** Sourcify-verified sources of the deployed routers (identical on chains 1 and 8453). UR v2 = Uniswap/universal-router tag `2.0.0`, commit `3663f6db6e2fe121753cd2d899699c2dc75dca86` (v4-periphery submodule `444c526b77d804590f0d7bc5a481af5a3277c952`); UR v1.2 = commit `08ec7348b1299410025d3885899314e40ceb66a1` (no tag matches; `v1.2.2` differs).
+> - **Routers:** chain 1 `0x66a9…A8Af` (v2), `0x3fC9…7FAD` (v1.2); chain 8453 `0x6fF5693b99212Da76ad316178A184AB56D299b43` (v2), `0x3fC9…7FAD` (v1.2). Each router's WETH9 and Permit2 immutables were checked in its runtime code. Testnet routers are not listed (Blind there).
+> - **Decoded:** both `execute` overloads (deadline shown, or "none"); `commands.len() == inputs.len()`; ≤ 16 commands in total; every input and v4 action parameter must be the exact canonical ABI encoding (the router's assembly decoding is laxer: dirty bits, masked offsets, ignored trailing bytes). Command byte bit `0x40` (ignored by the router's `0x3f` mask) → Blind. `0x80` accepted only on `PERMIT2_PERMIT(_BATCH)` and `BALANCE_CHECK_ERC20` (shown "(may fail)"). `EXECUTE_SUB_PLAN` nests once. `V4_SWAP` only on v2 routers (it is `SEAPORT_V1_5` on v1.2). v4 actions: `SWAP_EXACT_IN(_SINGLE)`, `SWAP_EXACT_OUT(_SINGLE)`, `SETTLE`, `SETTLE_ALL`, `TAKE`, `TAKE_ALL`, `TAKE_PORTION` (all that `V4Router` accepts); ≤ 16 actions, ≤ 6 hops; pool keys must be sorted, fee ≤ 100% or the dynamic-fee flag, `int24` tick spacing sign-extended (the ABI decoder now enforces this for every `intN`).
+> - **Screen:** "Uniswap swap" (or "Uniswap router" without a swap): router name + address, **You send** (tx value + amounts pulled from the signer; "up to" when only a checked maximum is known), **You receive (at least)** (checked minimums reaching the signer, or "nothing guaranteed"), deadline, then one numbered block per command (`#2`, `#2.1` for v4 actions / sub-plans) with token, amounts, payer, route (v3 fee, v4 fee + tick spacing + hooks + hook-data size) and recipient. Badges: `RecipientNotSelf` / `ZeroAddress` for any third-party recipient (fee takers included), new `HookContract` for a v4 pool with hooks, new `ThirdPartySpender` for a Permit2 approval whose spender is not the router, `ValueToContract` if ETH is sent but no command spends router ETH, plus the phase-1 approval / deadline / token badges.
+> - **Summary bounds:** the decoder tracks lower bounds of the router's balances and of v4 credits, and upper bounds of v4 debts, so CONTRACT_BALANCE / OPEN_DELTA / portion steps contribute what the contracts guarantee. Amounts it cannot bound are left out of "receive" (it can only under-state) and make the call Blind on the "send" side: v3 exact-in of `CONTRACT_BALANCE` paid by the user, v4 `SETTLE` of `CONTRACT_BALANCE` by the user, v4 `SETTLE` of the open delta by the user when a hooked pool may have raised the debt.
+> - **Deviations:** `PERMIT2_TRANSFER_FROM_BATCH` recipients are *not* mapped by the deployed routers, so `address(1)` there is shown as that literal address (with a badge), not "you". Unknown tokens are listed by full address with raw amounts (phase-1 rule); fee-on-transfer tokens can deliver less than a v3 minimum (inherent, not detectable offline).
+> - **Real-world finding:** of 12 recorded mainnet/Base txs, 2 are Blind for extra bytes the router ignores: the Uniswap web app appends a 22-byte tag after the ABI data (`…756e6978…`), and a Base integrator passes a 6th argument (UR 2.1-style `uint256[]` per-hop slippage) to the 2.0 router. Accepting either needs an owner decision (e.g. whitelist the exact trailer format); the tests show both decode once the extra bytes are removed.
+
 ### 2.9 Phase 2 failure behaviour
 
 | Condition | Behaviour |
@@ -836,6 +845,7 @@ Ethereum mainnet. Addresses checked via Sourcify v2 (`/server/v2/contract/1/{add
 | WETH9 | `0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2` | no | 1 built-in |
 | Universal Router v2 (v4-era) | `0x66a9893cC07D91D95644AEDD05D03f95e1dBA8Af` | no | 2b decoder |
 | Universal Router v1.2 | `0x3fC91A3afd70395Cd496C647d5a6CC9D4B2b7FAD` | no | 2b decoder (different command table!) |
+| Universal Router v2 / v1.2 on **Base** (8453) | `0x6fF5693b99212Da76ad316178A184AB56D299b43` / `0x3fC91A3afd70395Cd496C647d5a6CC9D4B2b7FAD` | no | 2b decoder [V Sourcify 8453 2026-12-02: same sources as chain 1; WETH9 `0x4200…0006` in runtime code] |
 | Universal Router v1 | `0xEf1c6E67703c7BD7107eed8303Fbe6EC2554BF6B` | no | name only |
 | Uniswap V3 SwapRouter | `0xE592427A0AEce92De3Edee1F18E0157C05861564` | no | 2 pack |
 | Uniswap SwapRouter02 | `0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45` | no | 2 pack |
@@ -918,6 +928,13 @@ From the deployed v2 source (`0x66a9…`, Sourcify-verified): `FLAG_ALLOW_REVERT
 | other | – | NFT / APPROVE_ERC20 (0x22) | – | Blind |
 
 Constants: recipient `address(1)` = MSG_SENDER → "you"; `address(2)` = ADDRESS_THIS → "router (intermediate)"; amount `2^255` = CONTRACT_BALANCE → "router's entire balance"; token `address(0)` = ETH.
+
+> **As implemented (phase 2b, 2026-12-02).** Table re-checked against the verified sources (§2.8 note). Changes from the table above:
+> - `0x10` V4_SWAP on v2 is **decoded** (owner decision D11), v4 actions `0x06`–`0x09`, `0x0b`, `0x0c`, `0x0e`–`0x10`; every other action (liquidity, DONATE, SETTLE_PAIR, TAKE_PAIR, CLOSE_CURRENCY, CLEAR_OR_TAKE, SWEEP, WRAP, UNWRAP, 6909) reverts in `V4Router` and is Blind.
+> - Exact input shapes: `SWEEP` is `(address, address, uint160)` and `PERMIT2_TRANSFER_FROM` `(address, address, uint160)` (wider values → Blind); `PERMIT2_PERMIT` is `abi.encode(PermitSingle, bytes)` (static struct inline), `PERMIT2_PERMIT_BATCH` `abi.encode(PermitBatch, bytes)`, `PERMIT2_TRANSFER_FROM_BATCH` `abi.encode(AllowanceTransferDetails[])`, `BALANCE_CHECK_ERC20` `(address owner, address token, uint256 min)`; v4 swap params are `abi.encode(struct)` (leading offset), settle/take params are flat tuples.
+> - `PAY_PORTION`: `bips > 10000` → Blind (reverts on both); `bips == 0` → Blind on v1.2 only (v2 accepts it). Fee recipients get `RecipientNotSelf`.
+> - V2 `amountIn == 0` is ALREADY_PAID ("amount already sent to the pool"); V3 exact-output paths are reversed (output token first) and shown input-first; v3 paths must be exactly `20 + 23k` bytes (the router ignores a partial trailing hop).
+> - `0x11`–`0x14` (v2) and all NFT commands / `APPROVE_ERC20` (v1.2) stay Blind.
 
 ### 6.5 Digests and attestations
 

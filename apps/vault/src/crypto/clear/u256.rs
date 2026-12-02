@@ -44,6 +44,40 @@ impl U256 {
 
     pub fn is_zero(&self) -> bool { self.0.iter().all(|&b| b == 0) }
 
+    /// Bit `i` (0 = least significant).
+    pub fn bit(&self, i: u32) -> bool { i < 256 && self.0[31 - (i / 8) as usize] & (1 << (i % 8)) != 0 }
+
+    pub fn checked_add(&self, other: &U256) -> Option<U256> {
+        let mut out = [0u8; 32];
+        let mut carry = 0u16;
+        for i in (0..32).rev() {
+            let s = self.0[i] as u16 + other.0[i] as u16 + carry;
+            out[i] = s as u8;
+            carry = s >> 8;
+        }
+        if carry != 0 { None } else { Some(U256(out)) }
+    }
+
+    /// `self - other`, or zero if that would be negative.
+    pub fn saturating_sub(&self, other: &U256) -> U256 {
+        if other >= self {
+            return U256::ZERO;
+        }
+        let mut out = [0u8; 32];
+        let mut borrow = 0i16;
+        for i in (0..32).rev() {
+            let mut d = self.0[i] as i16 - other.0[i] as i16 - borrow;
+            borrow = if d < 0 {
+                d += 256;
+                1
+            } else {
+                0
+            };
+            out[i] = d as u8;
+        }
+        U256(out)
+    }
+
     /// Number of significant bits.
     pub fn bits(&self) -> u32 {
         match self.0.iter().position(|&b| b != 0) {
@@ -70,6 +104,24 @@ impl U256 {
             rem = cur % d as u64;
         }
         rem as u32
+    }
+
+    /// `floor(self * num / den)` for small factors, as Solidity computes a
+    /// bips share; None if `self * num` overflows (Solidity would revert).
+    pub fn mul_div_small(&self, num: u32, den: u32) -> Option<U256> {
+        let mut out = [0u8; 32];
+        let mut carry: u64 = 0;
+        for i in (0..32).rev() {
+            let p = self.0[i] as u64 * num as u64 + carry;
+            out[i] = p as u8;
+            carry = p >> 8;
+        }
+        if carry != 0 || den == 0 {
+            return None;
+        }
+        let mut v = U256(out);
+        v.divmod_small(den);
+        Some(v)
     }
 
     /// Exact decimal string.
@@ -147,5 +199,20 @@ mod tests {
         assert_eq!(U256::from_u128(u128::MAX).to_u128(), Some(u128::MAX));
         assert_eq!(U256::pow2(128).to_u128(), None);
         assert_eq!(U256::from_u128(0x1234).to_hex(), "0x1234");
+    }
+
+    #[test]
+    fn test_add_sub_bit_portion() {
+        let a = U256::from_u128(u128::MAX);
+        let b = a.checked_add(&U256::from_u128(1)).unwrap();
+        assert_eq!(b, U256::pow2(128));
+        assert_eq!(b.saturating_sub(&U256::from_u128(1)), a);
+        assert_eq!(U256::from_u128(5).saturating_sub(&U256::from_u128(7)), U256::ZERO);
+        assert!(U256::MAX.checked_add(&U256::from_u128(1)).is_none());
+        assert!(U256::pow2(255).bit(255) && !U256::pow2(255).bit(254));
+        assert!(!U256::MAX.bit(256));
+        assert_eq!(U256::from_u128(1_000_001).mul_div_small(25, 10_000), Some(U256::from_u128(2_500)));
+        assert_eq!(U256::from_u128(7).mul_div_small(10_000, 10_000), Some(U256::from_u128(7)));
+        assert_eq!(U256::MAX.mul_div_small(2, 10_000), None);
     }
 }

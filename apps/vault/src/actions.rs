@@ -3725,7 +3725,8 @@ impl<'a> ActionManager<'a> {
         const HASHI: &str = "Hashi withdrawal (Sui)";
         const MINE: &str = "Hashi withdrawal to my BTC";
         const PACKS: &str = "List display packs";
-        self.modals.add_list(vec![MAIL, APPROVE, TRANSFER, PERMIT2, BLIND, PACK, HASHI, MINE, PACKS]).ok();
+        const UNISWAP: &str = "Uniswap v4 swap (Universal Router)";
+        self.modals.add_list(vec![MAIL, APPROVE, TRANSFER, PERMIT2, BLIND, PACK, HASHI, MINE, PACKS, UNISWAP]).ok();
         let choice = match self.modals.get_radiobutton("Bridge self-test sample:") {
             Ok(c) => c,
             Err(_) => return,
@@ -3769,6 +3770,29 @@ impl<'a> ActionManager<'a> {
                 ),
             ),
             BLIND => tx(1, "0x111111125421cA6dc452d289314280a0f8842A65", vec![0x07, 0xed, 0x23, 0x79, 0, 0, 0, 1]),
+            // A real mainnet Universal Router v2 call (V4_SWAP: exact-out
+            // USDC -> USDT -> token, SETTLE_ALL, TAKE_ALL), signed here by
+            // this wallet. Its deadline has passed, so the review warns.
+            UNISWAP => {
+                let j: serde_json::Value =
+                    serde_json::from_str(include_str!("../crypto-tests/tests/data/uniswap/v4_exact_out.json")).unwrap();
+                let num = |k: &str| j[k].as_u64().unwrap();
+                let t = Eip1559Tx {
+                    chain_id: num("chain_id"),
+                    nonce: num("nonce"),
+                    max_priority_fee_per_gas: num("max_priority_fee_per_gas") as u128,
+                    max_fee_per_gas: num("max_fee_per_gas") as u128,
+                    gas_limit: num("gas"),
+                    to: parse_address(j["to"].as_str().unwrap()).unwrap(),
+                    value: j["value"].as_str().unwrap().parse().unwrap(),
+                    data: hex::decode(&j["input"].as_str().unwrap()[2..]).unwrap(),
+                    access_list: vec![],
+                };
+                format!(
+                    r#"{{"v":2,"method":"sign_transaction","origin":"https://selftest.local","params":{{"chain":"eth","tx_hex":"0x{}"}}}}"#,
+                    hex::encode(t.signing_payload())
+                )
+            }
             // Signed with the public test key, trusted only in hosted builds.
             PACK => {
                 use base64ct::{Base64, Encoding};

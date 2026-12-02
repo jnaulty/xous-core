@@ -16,7 +16,7 @@ pub struct EvmToken {
 }
 
 /// Parse a 0x-prefixed 20-byte hex address at compile-table build time.
-const fn h20(s: &str) -> [u8; 20] {
+pub(super) const fn h20(s: &str) -> [u8; 20] {
     let b = s.as_bytes();
     let mut out = [0u8; 20];
     let mut i = 0;
@@ -82,6 +82,9 @@ pub const EVM_CONTRACTS: &[(u64, [u8; 20], &str)] = &[
     (1, h20("0x66a9893cC07D91D95644AEDD05D03f95e1dBA8Af"), "Uniswap Universal Router v2"),
     (1, h20("0x3fC91A3afd70395Cd496C647d5a6CC9D4B2b7FAD"), "Uniswap Universal Router v1.2"),
     (1, h20("0xEf1c6E67703c7BD7107eed8303Fbe6EC2554BF6B"), "Uniswap Universal Router v1"),
+    // Base: Sourcify-verified 2026-12-02, sources identical to the chain-1 routers.
+    (8453, h20("0x6fF5693b99212Da76ad316178A184AB56D299b43"), "Uniswap Universal Router v2"),
+    (8453, h20("0x3fC91A3afd70395Cd496C647d5a6CC9D4B2b7FAD"), "Uniswap Universal Router v1.2"),
     (1, h20("0xE592427A0AEce92De3Edee1F18E0157C05861564"), "Uniswap V3 SwapRouter"),
     (1, h20("0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45"), "Uniswap SwapRouter02"),
     (1, h20("0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2"), "Aave v3 Pool"),
