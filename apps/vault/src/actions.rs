@@ -3723,8 +3723,9 @@ impl<'a> ActionManager<'a> {
         const BLIND: &str = "Unknown contract (blind)";
         const PACK: &str = "Install Hashi test pack";
         const HASHI: &str = "Hashi withdrawal (Sui)";
+        const MINE: &str = "Hashi withdrawal to my BTC";
         const PACKS: &str = "List display packs";
-        self.modals.add_list(vec![MAIL, APPROVE, TRANSFER, PERMIT2, BLIND, PACK, HASHI, PACKS]).ok();
+        self.modals.add_list(vec![MAIL, APPROVE, TRANSFER, PERMIT2, BLIND, PACK, HASHI, MINE, PACKS]).ok();
         let choice = match self.modals.get_radiobutton("Bridge self-test sample:") {
             Ok(c) => c,
             Err(_) => return,
@@ -3783,6 +3784,16 @@ impl<'a> ActionManager<'a> {
                 r#"{{"v":2,"method":"sign_transaction","origin":"https://selftest.local","params":{{"chain":"sui","tx_b64":"{}"}}}}"#,
                 include_str!("../crypto-tests/tests/data/hashi/withdraw_2.b64").trim()
             ),
+            MINE => match self.demo_hashi_withdrawal() {
+                Some(b64) => format!(
+                    r#"{{"v":2,"method":"sign_transaction","origin":"https://selftest.local","params":{{"chain":"sui","tx_b64":"{}"}}}}"#,
+                    b64
+                ),
+                None => {
+                    self.report_err("Open a wallet first (its addresses are cached then).", None::<std::io::Error>);
+                    return;
+                }
+            },
             PACKS => r#"{"v":2,"method":"pack_list","origin":"https://selftest.local"}"#.to_string(),
             PERMIT2 => r#"{"v":2,"method":"sign_typed_data","origin":"https://selftest.local","params":{"chain":"eth","typed_data":{
               "types":{"EIP712Domain":[{"name":"name","type":"string"},{"name":"chainId","type":"uint256"},{"name":"verifyingContract","type":"address"}],
@@ -3824,6 +3835,43 @@ impl<'a> ActionManager<'a> {
         let text = String::from_utf8_lossy(&polled).to_string();
         log::info!("bridge self-test poll result: {}", text);
         self.modals.show_notification(&format!("Bridge self-test result:\n\n{}", text), None).ok();
+    }
+
+    /// Hosted demo: the real mainnet Hashi withdrawal `withdraw_2`, rewritten
+    /// so this wallet is sender and gas owner and the BTC destination is this
+    /// wallet's own cached BIP-84 address. Base64 BCS, or None if no wallet's
+    /// addresses are cached yet.
+    #[cfg(all(feature = "crypto-wallet", feature = "hosted"))]
+    fn demo_hashi_withdrawal(&self) -> Option<String> {
+        use base64ct::{Base64, Encoding};
+        use sui_sdk_types::{Input, TransactionKind};
+        let b64 = include_str!("../crypto-tests/tests/data/hashi/withdraw_2.b64").trim();
+        let mut tx = crate::crypto::clear::sui_ptb::decode_tx(&Base64::decode_vec(b64).ok()?).ok()?;
+        let me = crate::crypto::sui::transaction::parse_address(self.cached_addresses("sui").first()?).ok()?;
+        let spk = crate::crypto::btc::address::parse_address(
+            self.cached_addresses(&self.btc_addr_chain()).first()?,
+            self.get_btc_network(),
+        )
+        .ok()?;
+        // P2WPKH scriptPubKey = OP_0 PUSH20 <program>; Hashi takes the program.
+        if spk.len() != 22 || spk[0] != 0 || spk[1] != 20 {
+            return None;
+        }
+        let mut program = vec![20u8];
+        program.extend_from_slice(&spk[2..]);
+        tx.sender = me;
+        tx.gas_payment.owner = me;
+        if let TransactionKind::ProgrammableTransaction(ptb) = &mut tx.kind {
+            for input in ptb.inputs.iter_mut() {
+                // The only 21-byte pure input is the BCS vector<u8> address.
+                if let Input::Pure(v) = input {
+                    if v.len() == 21 && v[0] == 20 {
+                        *v = program.clone();
+                    }
+                }
+            }
+        }
+        Some(Base64::encode_string(&bcs::to_bytes(&tx).ok()?))
     }
 
     /// Bitcoin message signature for the account's first BIP-84 receive address.
