@@ -36,6 +36,9 @@ mod packs;
 /// Pref-key prefix for cached public wallet addresses.
 #[cfg(feature = "crypto-wallet")]
 const ADDR_PREF_PREFIX: &str = "crypto.addr.";
+/// Pref-key prefix for the public keys behind those addresses.
+#[cfg(feature = "crypto-wallet")]
+const PUB_PREF_PREFIX: &str = "crypto.pub.";
 #[cfg(feature = "vaultperf")]
 const FILE_ID_APPS_VAULT_SRC_ACTIONS: u32 = 1;
 
@@ -3192,25 +3195,33 @@ impl<'a> ActionManager<'a> {
         let acct = record.default_account;
         let derive = |kind: KeyDerivationType, path: &str| ExtendedKey::from_seed(seed, kind).and_then(|m| m.derive_path(path));
         let btc_net = self.get_btc_network();
+        // (chain, address, public key hex)
         let mut entries = Vec::new();
         if let Ok(s) = derive(KeyDerivationType::Secp256k1, &Chain::Ethereum.standard_path(acct, 0, 0)).and_then(|k| EthSigner::new(&k)) {
-            entries.push(("eth".to_string(), s.address_checksum()));
+            entries.push(("eth".to_string(), s.address_checksum(), hex::encode(s.public_key_compressed())));
         }
         if let Ok(s) = derive(KeyDerivationType::Ed25519, &Chain::Sui.standard_path(acct, 0, 0)).and_then(|k| SuiEd25519Signer::new(&k)) {
-            entries.push(("sui".to_string(), s.address_string()));
+            entries.push(("sui".to_string(), s.address_string(), hex::encode(s.ed25519_public_key().inner())));
         }
-        if let Ok(a) = derive(KeyDerivationType::Secp256k1, &btc_net.bip84_path(acct, 0))
-            .and_then(|k| BtcSigner::new(&k))
-            .and_then(|s| s.address_for(btc_net))
-        {
-            entries.push((self.btc_addr_chain(), a));
-        }
-        for (chain, addr) in entries {
-            let key = Self::addr_pref_key(record, &chain);
-            if self.get_pref(&key).as_deref() != Some(addr.as_str()) {
-                self.set_pref(&key, &addr).ok();
+        if let Ok(s) = derive(KeyDerivationType::Secp256k1, &btc_net.bip84_path(acct, 0)).and_then(|k| BtcSigner::new(&k)) {
+            if let Ok(a) = s.address_for(btc_net) {
+                entries.push((self.btc_addr_chain(), a, hex::encode(s.public_key())));
             }
         }
+        for (chain, addr, pubkey) in entries {
+            for (key, value) in [(Self::addr_pref_key(record, &chain), addr), (Self::pub_pref_key(record, &chain), pubkey)] {
+                if self.get_pref(&key).as_deref() != Some(value.as_str()) {
+                    self.set_pref(&key, &value).ok();
+                }
+            }
+        }
+    }
+
+    /// Pref key for the public key behind a cached address (FB-3). A separate
+    /// prefix so `cached_addresses` never mistakes it for an address.
+    #[cfg(feature = "crypto-wallet")]
+    fn pub_pref_key(record: &storage::CryptoSeedRecord, chain: &str) -> String {
+        format!("{}{}.{}.{}", PUB_PREF_PREFIX, hex::encode(record.fingerprint), record.default_account, chain)
     }
 
     /// Every cached address for `chain` across all wallets.
@@ -3412,7 +3423,12 @@ impl<'a> ActionManager<'a> {
                 let s = EthSigner::new(&derive(KeyDerivationType::Secp256k1, &Chain::Ethereum.standard_path(acct, 0, 0))?)?;
                 let address = s.address_checksum();
                 Ok(match &req.method {
-                    Method::GetAccounts { .. } => json!({"chain": "eth", "accounts": [address]}),
+                    Method::GetAccounts { .. } => crate::crypto::bridge::accounts_result(
+                        BChain::Eth,
+                        None,
+                        &address,
+                        Some(&hex::encode(s.public_key_compressed())),
+                    ),
                     Method::SignMessage { message, .. } => {
                         json!({"address": address, "signature": format!("0x{}", hex::encode(s.sign_personal_message(message)?))})
                     }
@@ -3430,7 +3446,12 @@ impl<'a> ActionManager<'a> {
                         };
                         json!({"address": address, "signature": sig, "network": btc_net.name()})
                     }
-                    _ => json!({"chain": "btc", "network": btc_net.name(), "accounts": [address]}),
+                    _ => crate::crypto::bridge::accounts_result(
+                        BChain::Btc,
+                        Some(btc_net.name()),
+                        &address,
+                        Some(&hex::encode(s.public_key())),
+                    ),
                 })
             }
             Method::GetAccounts { chain: BChain::Sui } | Method::SignMessage { chain: BChain::Sui, .. } => {
@@ -3440,7 +3461,12 @@ impl<'a> ActionManager<'a> {
                     Method::SignMessage { message, .. } => {
                         json!({"address": address, "signature": s.sign_personal_message(message)?.to_base64()})
                     }
-                    _ => json!({"chain": "sui", "accounts": [address]}),
+                    _ => crate::crypto::bridge::accounts_result(
+                        BChain::Sui,
+                        None,
+                        &address,
+                        Some(&hex::encode(s.ed25519_public_key().inner())),
+                    ),
                 })
             }
             _ => Err(crate::crypto::CryptoError::Other("unexpected".into())),
@@ -3500,8 +3526,7 @@ impl<'a> ActionManager<'a> {
         chain: crate::crypto::bridge::Chain,
         header: &str,
     ) -> Option<crate::crypto::bridge::Outcome> {
-        use crate::crypto::bridge::{Chain as BChain, Outcome};
-        use serde_json::json;
+        use crate::crypto::bridge::{Chain as BChain, Outcome, accounts_result};
         let record = match self.choose_bridge_wallet(header) {
             Ok(r) => r,
             Err(o) => return Some(o),
@@ -3512,6 +3537,12 @@ impl<'a> ActionManager<'a> {
             BChain::Btc => self.btc_addr_chain(),
         };
         let addr = self.get_pref(&Self::addr_pref_key(&record, &key_chain))?;
+        // Caches written before FB-3 hold no public key; then the field is omitted
+        // (it appears after the wallet is next unlocked).
+        let expected_len = if chain == BChain::Sui { 32 } else { 33 };
+        let pubkey = self
+            .get_pref(&Self::pub_pref_key(&record, &key_chain))
+            .filter(|h| hex::decode(h).map(|b| b.len() == expected_len).unwrap_or(false));
         self.show_paged(
             "Share address",
             &format!("{}Share your {} address with the host?\n\n{}", header, chain.name(), addr),
@@ -3519,11 +3550,8 @@ impl<'a> ActionManager<'a> {
         if !self.yes_no_approval("Share this address?") {
             return Some(Outcome::Rejected);
         }
-        Some(Outcome::Ok(match chain {
-            BChain::Btc => json!({"chain": "btc", "network": self.get_btc_network().name(), "accounts": [addr]}),
-            BChain::Eth => json!({"chain": "eth", "accounts": [addr]}),
-            BChain::Sui => json!({"chain": "sui", "accounts": [addr]}),
-        }))
+        let net = self.get_btc_network();
+        Some(Outcome::Ok(accounts_result(chain, Some(net.name()), &addr, pubkey.as_deref())))
     }
 
     /// EIP-712 through the clear-signing recognisers.

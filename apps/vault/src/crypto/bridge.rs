@@ -384,6 +384,70 @@ pub fn split_objects_blob(mut b: &[u8]) -> Result<Vec<Vec<u8>>, String> {
     Ok(out)
 }
 
+/// `get_accounts` result. `public_key_hex` (Sui: 32-byte Ed25519; Eth/Btc:
+/// 33-byte compressed secp256k1) is added as `public_keys`, parallel to
+/// `accounts`, only when known; older clients ignore the extra field.
+pub fn accounts_result(chain: Chain, btc_network: Option<&str>, address: &str, public_key_hex: Option<&str>) -> Value {
+    let name = match chain {
+        Chain::Eth => "eth",
+        Chain::Btc => "btc",
+        Chain::Sui => "sui",
+    };
+    let mut v = json!({"chain": name, "accounts": [address]});
+    if let (Chain::Btc, Some(net)) = (chain, btc_network) {
+        v["network"] = json!(net);
+    }
+    if let Some(pk) = public_key_hex {
+        v["public_keys"] = json!([pk]);
+    }
+    v
+}
+
+/// Framing for the hosted emulator's Unix-socket transport (a stand-in for
+/// USB; see `VAULT_BRIDGE_SOCK` in main.rs). Pure std so it is host-testable;
+/// the listener itself only exists in `hosted` builds.
+///
+///   request:  cmd u8 (0x75 | 0x76) || len u32 LE || payload (UTF-8 JSON)
+///   response: len u32 LE || payload (the bytes the CTAPHID path returns)
+pub mod socket_frame {
+    use std::io::{self, Read, Write};
+
+    pub const CMD_WALLET_REQUEST: u8 = 0x75;
+    pub const CMD_WALLET_POLL: u8 = 0x76;
+    /// Larger frames are refused (connection closed) instead of buffered.
+    pub const MAX_FRAME: usize = 1 << 20;
+
+    /// Read one request frame. `Ok(None)` = clean EOF before a frame started.
+    pub fn read_request<R: Read>(r: &mut R) -> io::Result<Option<(u8, Vec<u8>)>> {
+        let mut cmd = [0u8; 1];
+        loop {
+            match r.read(&mut cmd) {
+                Ok(0) => return Ok(None),
+                Ok(_) => break,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        let mut len = [0u8; 4];
+        r.read_exact(&mut len)?;
+        let len = u32::from_le_bytes(len) as usize;
+        if len > MAX_FRAME {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "frame too large"));
+        }
+        let mut payload = vec![0u8; len];
+        r.read_exact(&mut payload)?;
+        Ok(Some((cmd[0], payload)))
+    }
+
+    pub fn write_response<W: Write>(w: &mut W, payload: &[u8]) -> io::Result<()> {
+        let mut out = Vec::with_capacity(4 + payload.len());
+        out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        out.extend_from_slice(payload);
+        w.write_all(&out)?;
+        w.flush()
+    }
+}
+
 /// Outcome of a request after the user acted on it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Outcome {
@@ -613,6 +677,40 @@ mod tests {
         st.take();
         st.complete(id2, Outcome::Rejected);
         assert!(String::from_utf8(st.poll(format!(r#"{{"request":{}}}"#, id2).as_bytes())).unwrap().contains("rejected"));
+    }
+
+    #[test]
+    fn test_accounts_result() {
+        let v = accounts_result(Chain::Sui, None, "0xabc", Some("11"));
+        assert_eq!(v, json!({"chain": "sui", "accounts": ["0xabc"], "public_keys": ["11"]}));
+        let v = accounts_result(Chain::Btc, Some("testnet"), "tb1q", None);
+        assert_eq!(v, json!({"chain": "btc", "network": "testnet", "accounts": ["tb1q"]}));
+        assert!(accounts_result(Chain::Eth, None, "0x1", None).get("public_keys").is_none());
+    }
+
+    #[test]
+    fn test_socket_frames() {
+        use socket_frame::*;
+        let body: &[u8] = br#"{"v":1}"#;
+        let mut wire = Vec::new();
+        for (cmd, p) in [(CMD_WALLET_REQUEST, body), (CMD_WALLET_POLL, &b""[..])] {
+            wire.push(cmd);
+            wire.extend_from_slice(&(p.len() as u32).to_le_bytes());
+            wire.extend_from_slice(p);
+        }
+        let mut r = &wire[..];
+        assert_eq!(read_request(&mut r).unwrap(), Some((0x75, body.to_vec())));
+        assert_eq!(read_request(&mut r).unwrap(), Some((0x76, vec![])));
+        assert_eq!(read_request(&mut r).unwrap(), None);
+        // A truncated payload is an error, not a silent EOF.
+        assert!(read_request(&mut &[0x75u8, 5, 0, 0, 0, b'{'][..]).is_err());
+        // An oversized length is refused before allocating.
+        let mut big = vec![0x75u8];
+        big.extend_from_slice(&((MAX_FRAME as u32) + 1).to_le_bytes());
+        assert!(read_request(&mut &big[..]).is_err());
+        let mut out = Vec::new();
+        write_response(&mut out, b"ok").unwrap();
+        assert_eq!(out, vec![2, 0, 0, 0, b'o', b'k']);
     }
 
     fn sha(b: &[u8]) -> String { hex::encode(Sha256::digest(b)) }

@@ -36,6 +36,15 @@ fn test_hardhat_account0_address() {
 }
 
 #[test]
+fn test_public_key_compressed() {
+    let signer = hardhat_signer();
+    let pk = signer.public_key_compressed();
+    assert_eq!(hex::encode(pk), "038318535b54105d4a7aae60c08fc45f9687181b4fdfc625bd1a753fa7397fed75");
+    let parsed = k256::PublicKey::from_sec1_bytes(&pk).unwrap();
+    assert_eq!(address::address_from_public_key(&parsed), signer.address());
+}
+
+#[test]
 fn test_personal_sign_recovers_to_signer() {
     let signer = hardhat_signer();
     let msg = b"Proof of keys: I control this address";

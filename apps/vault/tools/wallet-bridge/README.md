@@ -28,6 +28,27 @@ returned once and then forgotten.
 Browsers cannot use this directly: WebHID blocks the FIDO usage page. Use a
 native helper (python-fido2, Rust `ctaphid`, etc.).
 
+### Hosted emulator: Unix socket
+
+The hosted emulator has no USB. Hosted builds of the vault (`--feature
+crypto-wallet`, `hosted` only; device images do not contain this code) also
+listen on a Unix stream socket at `$VAULT_BRIDGE_SOCK`, default
+`/tmp/vault-bridge.sock` (a stale file there is removed at startup). The
+commands and JSON are exactly the CTAPHID ones, framed as:
+
+```
+request:  cmd u8 (0x75 | 0x76) ‖ len u32 LE ‖ payload (UTF-8 JSON)
+response: len u32 LE ‖ payload   (the bytes the CTAPHID path returns)
+```
+
+Any number of round trips per connection; each connection is served on its own
+thread, and all of them share the device's single request slot (`busy` applies
+across connections and USB). Requests go through the same queue and on-screen
+approval as USB. An unknown command byte gets `{"status":"error","error":"bad_command"}`;
+a frame longer than 1 MiB or a truncated frame closes the connection. Payloads
+over 7609 bytes are answered with `too_large` as on USB, so use `blob_put` for
+large transactions here too.
+
 ## Requests
 
 ```json
@@ -40,7 +61,7 @@ unverified* — the device cannot check it.
 | Method | Params | Result |
 |---|---|---|
 | `get_info` | – | `{device, app, protocol, methods, chains}` (immediate, no approval) |
-| `get_accounts` | `chain`: `eth` \| `btc` \| `sui` | `{chain, accounts:[address]}` (btc also `network`) |
+| `get_accounts` | `chain`: `eth` \| `btc` \| `sui` | `{chain, accounts:[address], public_keys?:[hex]}` (btc also `network`) |
 | `sign_message` | `chain`, `message_hex` (0x-hex, ≤ 2048 bytes), `format` (btc only: `bip322` default, or `legacy`) | `{address, signature}` |
 | `sign_typed_data` | `chain: "eth"`, `typed_data`: EIP-712 v4 JSON | `{address, signature}` |
 | `blob_put` (v2) | `blob` (SHA-256 hex of the whole payload), `offset`, `total`, `data_b64` | `{received}` (immediate, no approval) |
@@ -60,6 +81,13 @@ request is submitted.
 `get_accounts` answers from the device's address cache (filled the first time
 the wallet is unlocked), so it only needs an on-device "share?" approval, not the
 password.
+
+`public_keys` is parallel to `accounts` (same index, same account): Sui is the
+32-byte Ed25519 key, Ethereum and Bitcoin the 33-byte compressed secp256k1 key,
+all lowercase hex without `0x`. It is present whenever the device knows the key;
+an address cache written by firmware older than this field holds no keys, so the
+field is omitted until the wallet is next unlocked (any signature or password
+prompt refreshes the cache). Clients that need it should treat it as optional.
 
 Signature formats: Ethereum `0x` r‖s‖v hex (v = 27/28, EIP-191 for messages,
 EIP-712 digest for typed data); Bitcoin base64 (BIP-322 simple witness or legacy
@@ -125,6 +153,8 @@ pip install fido2
 ./precursor_wallet.py pack-install ../clear-signing-packs/out/hashi.bcs
 ./precursor_wallet.py pack-list
 ./precursor_wallet.py pack-remove --protocol Hashi
+./precursor_wallet.py --socket info                    # hosted emulator (no fido2 needed)
+./precursor_wallet.py --socket /tmp/other.sock accounts --chain sui
 python3 -m unittest            # offline tests against a fake device
 ```
 
@@ -133,4 +163,5 @@ Development without hardware: hosted builds of the vault have a
 unlimited USDC approval, USDC transfer on Base, Permit2 PermitSingle, an
 undecodable call, installing the Hashi test pack, a real mainnet Hashi
 withdrawal, or listing packs) through the same queue / approval / signing / poll path the
-USB thread uses.
+USB thread uses. For arbitrary requests from a host program, use the hosted
+Unix socket (see Transport) with `--socket`.

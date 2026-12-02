@@ -17,14 +17,18 @@ Usage:
   precursor_wallet.py sign-typed-data typed_data.json
 Common options: --origin https://example.org  (shown on the device, marked unverified)
                 --timeout 300
+                --socket [PATH]  hosted emulator over its Unix socket instead of USB
+                                 (default $VAULT_BRIDGE_SOCK or /tmp/vault-bridge.sock)
 
-Requires: pip install fido2   (python-fido2 0.9+ or 2.x)
+Requires: pip install fido2   (python-fido2 0.9+ or 2.x; not needed with --socket)
 """
 
 import argparse
 import base64
 import hashlib
 import json
+import os
+import struct
 import sys
 import time
 
@@ -56,6 +60,47 @@ def find_device():
         except Exception:
             continue
     raise BridgeError("found FIDO devices, but none answered the wallet bridge (vault app with crypto-wallet?)")
+
+
+DEFAULT_SOCKET = "/tmp/vault-bridge.sock"
+
+
+class SocketDevice:
+    """The hosted emulator's bridge socket (no USB there). Same commands and
+    payloads as CTAPHID, framed as:
+      request:  cmd u8 || len u32 LE || payload
+      response: len u32 LE || payload
+    """
+
+    def __init__(self, path=None, sock=None):
+        import socket
+
+        self.path = path or os.environ.get("VAULT_BRIDGE_SOCK") or DEFAULT_SOCKET
+        if sock is None:
+            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                sock.connect(self.path)
+            except OSError as e:
+                sock.close()
+                raise BridgeError("can't connect to %s (is the hosted vault running?): %s" % (self.path, e))
+        self.sock = sock
+
+    def _recv_exact(self, n):
+        buf = b""
+        while len(buf) < n:
+            chunk = self.sock.recv(n - len(buf))
+            if not chunk:
+                raise BridgeError("bridge socket closed by the emulator")
+            buf += chunk
+        return buf
+
+    def call(self, cmd, data):
+        self.sock.sendall(bytes([cmd]) + struct.pack("<I", len(data)) + data)
+        (n,) = struct.unpack("<I", self._recv_exact(4))
+        return self._recv_exact(n)
+
+    def close(self):
+        self.sock.close()
 
 
 def _encode(obj):
@@ -176,7 +221,15 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--origin", help="requester shown on the device (unverified)")
     p.add_argument("--timeout", type=float, default=300)
-    sub = p.add_subparsers(dest="cmd", required=True)
+    p.add_argument(
+        "--socket",
+        nargs="?",
+        const="",
+        metavar="PATH",
+        help="talk to the hosted emulator's Unix socket instead of USB "
+        "(default $VAULT_BRIDGE_SOCK or %s)" % DEFAULT_SOCKET,
+    )
+    sub =p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("info")
     a = sub.add_parser("accounts")
     a.add_argument("--chain", required=True, choices=["eth", "btc", "sui"])
@@ -203,10 +256,16 @@ def main(argv=None):
     sa.add_argument("pubkey_hex")
     sr = sub.add_parser("signer-remove")
     sr.add_argument("fingerprint")
+    # `--socket info`: argparse would take the command as the socket PATH.
+    argv = list(sys.argv[1:] if argv is None else argv)
+    for i, a in enumerate(argv[:-1]):
+        if a == "--socket" and argv[i + 1] in sub.choices:
+            argv[i] = "--socket="
     args = p.parse_args(argv)
 
     try:
-        bridge = WalletBridge(find_device())
+        dev = find_device() if args.socket is None else SocketDevice(args.socket or None)
+        bridge = WalletBridge(dev)
         kw = {"origin": args.origin, "timeout": args.timeout}
         if args.cmd == "info":
             out = bridge.get_info()

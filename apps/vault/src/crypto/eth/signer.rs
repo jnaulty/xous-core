@@ -50,6 +50,13 @@ impl EthSigner {
 
     pub fn address_checksum(&self) -> String { to_checksum(&self.address) }
 
+    /// 33-byte SEC1 compressed public key.
+    pub fn public_key_compressed(&self) -> [u8; 33] {
+        let mut out = [0u8; 33];
+        out.copy_from_slice(self.key.verifying_key().to_encoded_point(true).as_bytes());
+        out
+    }
+
     /// Sign a 32-byte digest, returning a low-S recoverable signature.
     pub fn sign_digest(&self, digest: &[u8; 32]) -> Result<RecoverableSig> {
         let (sig, recid): (Signature, RecoveryId) = self

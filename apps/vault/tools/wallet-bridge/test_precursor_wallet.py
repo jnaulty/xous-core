@@ -126,5 +126,97 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(dev.seen[0][1]["params"]["pubkey_hex"], "00" * 32)
 
 
+class SocketTransportTests(unittest.TestCase):
+    """--socket framing against a real Unix socket served by a thread that
+    forwards to FakeDevice (cmd u8 || len u32 LE || payload / len u32 LE || payload)."""
+
+    def serve(self, dev, path):
+        import socket
+        import struct
+        import threading
+
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(path)
+        srv.listen(1)
+        frames = []
+
+        def recv_exact(c, n):
+            buf = b""
+            while len(buf) < n:
+                chunk = c.recv(n - len(buf))
+                if not chunk:
+                    return None
+                buf += chunk
+            return buf
+
+        def run():
+            c, _ = srv.accept()
+            with c:
+                while True:
+                    hdr = recv_exact(c, 5)
+                    if hdr is None:
+                        break
+                    cmd, n = hdr[0], struct.unpack("<I", hdr[1:])[0]
+                    payload = recv_exact(c, n)
+                    frames.append((cmd, n))
+                    resp = dev.call(cmd, payload)
+                    c.sendall(struct.pack("<I", len(resp)) + resp)
+            srv.close()
+
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        return t, frames
+
+    def test_socket_round_trips(self):
+        import os
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "bridge.sock")
+            dev = FakeDevice({"status": "ok", "result": {"accounts": ["0xabc"], "public_keys": ["02" + "11" * 32]}})
+            t, frames = self.serve(dev, path)
+            sd = pw.SocketDevice(path)
+            b = pw.WalletBridge(sd, poll_interval=0)
+            self.assertEqual(b.get_info()["device"], "precursor")
+            out = b.get_accounts("sui")
+            self.assertEqual(out["accounts"], ["0xabc"])
+            sd.close()
+            t.join(5)
+            cmds = [c for c, _ in frames]
+            # info, request, then polls - all on one connection
+            self.assertEqual(cmds[:2], [pw.WALLET_REQUEST, pw.WALLET_REQUEST])
+            self.assertEqual(set(cmds[2:]), {pw.WALLET_POLL})
+            self.assertEqual(len(cmds), 2 + 3)
+
+    def test_socket_missing(self):
+        with self.assertRaisesRegex(pw.BridgeError, "can't connect"):
+            pw.SocketDevice("/nonexistent/vault-bridge.sock")
+
+    def test_cli_socket_flag(self):
+        import contextlib
+        import io
+        import os
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "s")
+            t, _ = self.serve(FakeDevice({}), path)
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = pw.main(["--socket", path, "info"])
+            t.join(5)
+            self.assertEqual(rc, 0)
+            self.assertIn("precursor", buf.getvalue())
+            # bare `--socket <command>` uses $VAULT_BRIDGE_SOCK / the default path
+            os.environ["VAULT_BRIDGE_SOCK"] = path = os.path.join(d, "s2")
+            try:
+                t, _ = self.serve(FakeDevice({}), path)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(pw.main(["--socket", "info"]), 0)
+                t.join(5)
+            finally:
+                del os.environ["VAULT_BRIDGE_SOCK"]
+
+
 if __name__ == "__main__":
     unittest.main()

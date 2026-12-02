@@ -56,33 +56,93 @@ fn handle_wallet_vendor(
     msg: &vault::ctap::hid::Message,
     actions_conn: xous::CID,
 ) -> Option<vault::ctap::hid::send::HidPacketIterator> {
-    use crypto::bridge::{self, Method};
     use vault::ctap::hid::{CtapHidCommand, Message, send::HidPacketIterator};
     let payload = match msg.cmd {
-        CtapHidCommand::WalletRequest => match bridge::parse_request(&msg.payload) {
-            Err(e) => bridge::error_response(&e),
-            Ok(req) => match req.method {
-                Method::GetInfo => bridge::info_response(),
-                Method::BlobPut { name, offset, total, data } => {
-                    wallet_bridge().lock().unwrap().blob_put(name, offset, total, &data)
-                }
-                _ => match wallet_bridge().lock().unwrap().submit(req) {
-                    Ok((_id, resp)) => {
-                        xous::send_message(
-                            actions_conn,
-                            xous::Message::new_scalar(ActionOp::WalletBridgeRequest.to_usize().unwrap(), 0, 0, 0, 0),
-                        )
-                        .ok();
-                        resp
-                    }
-                    Err(resp) => resp,
-                },
-            },
-        },
+        CtapHidCommand::WalletRequest => wallet_bridge_request(&msg.payload, actions_conn),
         CtapHidCommand::WalletPoll => wallet_bridge().lock().unwrap().poll(&msg.payload),
         _ => return None,
     };
     HidPacketIterator::new(Message { cid: msg.cid, cmd: msg.cmd, payload })
+}
+
+/// WALLET_REQUEST (0x75), transport-independent: shared by the USB vendor
+/// handler and the hosted socket transport.
+#[cfg(feature = "crypto-wallet")]
+fn wallet_bridge_request(payload: &[u8], actions_conn: xous::CID) -> Vec<u8> {
+    use crypto::bridge::{self, Method};
+    match bridge::parse_request(payload) {
+        Err(e) => bridge::error_response(&e),
+        Ok(req) => match req.method {
+            Method::GetInfo => bridge::info_response(),
+            Method::BlobPut { name, offset, total, data } => {
+                wallet_bridge().lock().unwrap().blob_put(name, offset, total, &data)
+            }
+            _ => match wallet_bridge().lock().unwrap().submit(req) {
+                Ok((_id, resp)) => {
+                    xous::send_message(
+                        actions_conn,
+                        xous::Message::new_scalar(ActionOp::WalletBridgeRequest.to_usize().unwrap(), 0, 0, 0, 0),
+                    )
+                    .ok();
+                    resp
+                }
+                Err(resp) => resp,
+            },
+        },
+    }
+}
+
+/// Hosted emulator only: the wallet bridge over a Unix stream socket, so a
+/// host program (native-messaging host, `precursor_wallet.py --socket`) can
+/// drive the real bridge code without USB. Same BridgeState and actions-thread
+/// approval UI as the USB path. Framing: `crypto::bridge::socket_frame`.
+/// Path: $VAULT_BRIDGE_SOCK, default /tmp/vault-bridge.sock (a stale file is
+/// removed). Each connection gets its own thread; any number of round trips.
+#[cfg(all(feature = "crypto-wallet", feature = "hosted"))]
+fn spawn_bridge_socket(actions_conn: xous::CID) {
+    use std::os::unix::net::{UnixListener, UnixStream};
+
+    use crypto::bridge::{error_response, socket_frame as sf};
+    let path = std::env::var("VAULT_BRIDGE_SOCK").unwrap_or_else(|_| "/tmp/vault-bridge.sock".to_string());
+    let _ = std::fs::remove_file(&path);
+    let listener = match UnixListener::bind(&path) {
+        Ok(l) => l,
+        Err(e) => {
+            log::error!("wallet bridge socket: can't bind {}: {:?}", path, e);
+            return;
+        }
+    };
+    log::info!("wallet bridge socket listening on {}", path);
+    fn serve(mut s: UnixStream, actions_conn: xous::CID) {
+        loop {
+            let (cmd, payload) = match sf::read_request(&mut s) {
+                Ok(Some(f)) => f,
+                Ok(None) => return,
+                Err(e) => {
+                    log::warn!("wallet bridge socket: dropping connection: {:?}", e);
+                    return;
+                }
+            };
+            let resp = match cmd {
+                sf::CMD_WALLET_REQUEST => wallet_bridge_request(&payload, actions_conn),
+                sf::CMD_WALLET_POLL => wallet_bridge().lock().unwrap().poll(&payload),
+                _ => error_response("bad_command"),
+            };
+            if sf::write_response(&mut s, &resp).is_err() {
+                return;
+            }
+        }
+    }
+    thread::spawn(move || {
+        for conn in listener.incoming() {
+            match conn {
+                Ok(s) => {
+                    thread::spawn(move || serve(s, actions_conn));
+                }
+                Err(e) => log::warn!("wallet bridge socket: accept failed: {:?}", e),
+            }
+        }
+    });
 }
 
 // CTAP2 testing notes:
@@ -364,6 +424,10 @@ fn main() -> ! {
     });
 
     let actions_conn = xous::connect(actions_sid).unwrap();
+
+    // Hosted emulator has no USB: expose the wallet bridge on a Unix socket.
+    #[cfg(all(feature = "crypto-wallet", feature = "hosted"))]
+    spawn_bridge_socket(actions_conn);
 
     // spawn the FIDO USB->UX update kicker thread. It is responsible for issuing a UX refresh command
     // a few moments after FIDO traffic ceases. The purpose is to get the UX to reflect credential
