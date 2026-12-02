@@ -42,6 +42,14 @@
 //!                         TransactionData BCS (+ the owned objects it uses,
 //!                         for amounts) -> {address, signature, digest}
 //!                    objects_blob = concatenation of (u32 LE length || object BCS).
+//!
+//! Display packs (protocol v2, clear-signing spec §2.6):
+//!   pack_install     {pack_b64 | blob}   BCS PackBundle -> {installed, replaced, removed, seq}
+//!                    install screen + yes/no (typed "yes" if anything is replaced)
+//!   pack_list        {}                  no approval (D5) -> {series:[..], signers:[..]}
+//!   pack_remove      {protocol} | {all:true}             -> {removed}
+//!   signer_add       {name, pubkey_hex}  typed "trust"   -> {fingerprint}
+//!   signer_remove    {fingerprint}                       -> {removed}
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -105,6 +113,12 @@ pub enum Method {
     /// Immediate: handled on the USB thread by `BridgeState::blob_put`.
     BlobPut { name: [u8; 32], offset: usize, total: usize, data: Vec<u8> },
     SignTransaction { chain: Chain, tx: Payload, objects: Vec<Vec<u8>>, objects_blob: Option<[u8; 32]> },
+    PackInstall { pack: Payload },
+    PackList,
+    /// None = remove everything.
+    PackRemove { protocol: Option<String> },
+    SignerAdd { name: String, key: [u8; 32] },
+    SignerRemove { fingerprint: String },
 }
 
 impl Method {
@@ -116,6 +130,11 @@ impl Method {
             Method::SignTypedData { .. } => "sign_typed_data",
             Method::BlobPut { .. } => "blob_put",
             Method::SignTransaction { .. } => "sign_transaction",
+            Method::PackInstall { .. } => "pack_install",
+            Method::PackList => "pack_list",
+            Method::PackRemove { .. } => "pack_remove",
+            Method::SignerAdd { .. } => "signer_add",
+            Method::SignerRemove { .. } => "signer_remove",
         }
     }
 }
@@ -140,10 +159,13 @@ pub fn info_response() -> Vec<u8> {
             "app": "vault",
             "protocol": PROTOCOL_VERSION,
             "protocols": [1, 2],
-            "methods": ["get_info", "get_accounts", "sign_message", "sign_typed_data", "blob_put", "sign_transaction"],
+            "methods": [
+                "get_info", "get_accounts", "sign_message", "sign_typed_data", "blob_put", "sign_transaction",
+                "pack_install", "pack_list", "pack_remove", "signer_add", "signer_remove"
+            ],
             "chains": ["eth", "btc", "sui"],
             "eth_chain_ids": super::clear::chains::CHAINS.iter().map(|c| c.id).collect::<Vec<_>>(),
-            "clear_signing": {"builtin": 1, "packs": 0}
+            "clear_signing": {"builtin": 1, "pack_format": super::clear::pack::FORMAT}
         }
     })
     .to_string()
@@ -214,7 +236,45 @@ pub fn parse_request(payload: &[u8]) -> Result<Request, String> {
             typed.signing_hash().map_err(|e| format!("bad_typed_data: {:?}", e))?;
             Method::SignTypedData { typed }
         }
-        "blob_put" | "sign_transaction" if version < 2 => return Err("unsupported_version".into()),
+        "blob_put" | "sign_transaction" | "pack_install" | "pack_list" | "pack_remove" | "signer_add"
+        | "signer_remove"
+            if version < 2 =>
+        {
+            return Err("unsupported_version".into());
+        }
+        "pack_install" => {
+            let pack = match (params.get("pack_b64").and_then(|t| t.as_str()), params.get("blob")) {
+                (Some(t), None) => Payload::Inline(base64_decode(t).ok_or("bad_pack")?),
+                (None, Some(b)) => Payload::Blob(blob_name(Some(b)).ok_or("bad_blob")?),
+                _ => return Err("bad_pack".into()),
+            };
+            Method::PackInstall { pack }
+        }
+        "pack_list" => Method::PackList,
+        "pack_remove" => match (params.get("protocol"), params.get("all")) {
+            (Some(Value::String(p)), None) if !p.is_empty() && p.len() <= 24 => {
+                Method::PackRemove { protocol: Some(p.clone()) }
+            }
+            (None, Some(Value::Bool(true))) => Method::PackRemove { protocol: None },
+            _ => return Err("bad_params".into()),
+        },
+        "signer_add" => {
+            let name = params.get("name").and_then(|n| n.as_str()).ok_or("bad_params")?;
+            if name.is_empty() || name.len() > 24 || !name.bytes().all(|c| (0x20..0x7f).contains(&c)) {
+                return Err("bad_name".into());
+            }
+            let key = params.get("pubkey_hex").and_then(|k| k.as_str()).and_then(decode_hex).ok_or("bad_key")?;
+            let key: [u8; 32] = std::convert::TryInto::try_into(key.as_slice()).map_err(|_| "bad_key".to_string())?;
+            ed25519_dalek::VerifyingKey::from_bytes(&key).map_err(|_| "bad_key".to_string())?;
+            Method::SignerAdd { name: name.to_string(), key }
+        }
+        "signer_remove" => {
+            let fp = params.get("fingerprint").and_then(|k| k.as_str()).ok_or("bad_params")?;
+            if fp.len() != 16 || !fp.bytes().all(|c| c.is_ascii_hexdigit()) {
+                return Err("bad_params".into());
+            }
+            Method::SignerRemove { fingerprint: fp.to_ascii_lowercase() }
+        }
         "blob_put" => {
             let name = blob_name(params.get("blob")).ok_or("bad_blob")?;
             let num = |k: &str| params.get(k).and_then(|x| x.as_u64()).map(|x| x as usize).ok_or_else(|| "bad_blob".to_string());
@@ -427,6 +487,12 @@ impl BridgeState {
                 *objects = split_objects_blob(&bytes).map_err(|e| error_response(&e))?;
             }
         }
+        if let Method::PackInstall { pack } = &mut request.method {
+            if let Payload::Blob(name) = pack {
+                let bytes = self.take_blob(&name.clone())?;
+                *pack = Payload::Inline(bytes);
+            }
+        }
         // Anything still staged belongs to an abandoned upload.
         self.blobs.clear();
         let id = self.next_id;
@@ -637,5 +703,43 @@ mod tests {
         }
         assert_eq!(split_objects_blob(&b).unwrap(), vec![b"ab".to_vec(), vec![], b"xyz".to_vec()]);
         assert!(split_objects_blob(&b[..b.len() - 1]).is_err());
+    }
+
+    #[test]
+    fn test_pack_methods() {
+        let req = |m: &str, p: Value| parse_request(json!({"v": 2, "method": m, "params": p}).to_string().as_bytes());
+        assert!(matches!(req("pack_list", json!({})).unwrap().method, Method::PackList));
+        assert!(parse_request(br#"{"v":1,"method":"pack_list"}"#).is_err(), "v2 only");
+        match req("pack_install", json!({"pack_b64": "AAEC"})).unwrap().method {
+            Method::PackInstall { pack: Payload::Inline(b) } => assert_eq!(b, vec![0, 1, 2]),
+            m => panic!("{:?}", m),
+        }
+        assert!(req("pack_install", json!({})).is_err());
+        assert!(matches!(
+            req("pack_remove", json!({"protocol": "Hashi"})).unwrap().method,
+            Method::PackRemove { protocol: Some(_) }
+        ));
+        assert!(matches!(req("pack_remove", json!({"all": true})).unwrap().method, Method::PackRemove { protocol: None }));
+        assert!(req("pack_remove", json!({})).is_err(), "must say what to remove");
+        let key = hex::encode(crate::crypto::clear::pack::test_signer_key());
+        assert!(matches!(req("signer_add", json!({"name": "me", "pubkey_hex": key})).unwrap().method, Method::SignerAdd { .. }));
+        assert!(req("signer_add", json!({"name": "me\n", "pubkey_hex": key})).is_err());
+        assert!(req("signer_add", json!({"name": "me", "pubkey_hex": "00"})).is_err());
+        assert!(req("signer_remove", json!({"fingerprint": "0123456789abcdef"})).is_ok());
+        assert!(req("signer_remove", json!({"fingerprint": "xyz"})).is_err());
+
+        // A pack staged as a blob is resolved at submit.
+        let data = vec![7u8; 9000];
+        let name: [u8; 32] = Sha256::digest(&data).into();
+        let mut st = BridgeState::new(1);
+        for (i, c) in data.chunks(4000).enumerate() {
+            st.blob_put(name, i * 4000, data.len(), c);
+        }
+        let r = req("pack_install", json!({"blob": hex::encode(name)})).unwrap();
+        st.submit(r).unwrap();
+        match st.take().unwrap().1.method {
+            Method::PackInstall { pack: Payload::Inline(b) } => assert_eq!(b, data),
+            m => panic!("{:?}", m),
+        }
     }
 }

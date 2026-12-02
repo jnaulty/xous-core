@@ -66,7 +66,7 @@ fn review(tx: &Transaction, objects: &[&Object]) -> Review {
     let bytes = bcs::to_bytes(tx).unwrap();
     let objs: Vec<Vec<u8>> = objects.iter().map(|o| bcs_of(o)).collect();
     let addrs = own();
-    let r = review_sui_tx(&bytes, &objs, &SuiContext { own_addresses: &addrs }).unwrap();
+    let r = review_sui_tx(&bytes, &objs, &SuiContext::new(&addrs)).unwrap();
     check_pages(&r);
     r
 }
@@ -423,7 +423,7 @@ fn non_canonical_and_trailing_bytes_rejected() {
     let tx = b.try_build().unwrap();
     let good = bcs::to_bytes(&tx).unwrap();
     let addrs = own();
-    let ctx = SuiContext { own_addresses: &addrs };
+    let ctx = SuiContext::new(&addrs);
     let objs = vec![bcs::to_bytes(&gas).unwrap()];
     assert!(review_sui_tx(&good, &objs, &ctx).is_ok());
 
@@ -450,7 +450,7 @@ fn object_digest_mismatch_rejected() {
     let tx = b.try_build().unwrap();
     let bytes = bcs::to_bytes(&tx).unwrap();
     let addrs = own();
-    let ctx = SuiContext { own_addresses: &addrs };
+    let ctx = SuiContext::new(&addrs);
     // Host claims the coin holds 1000 USDC: different bytes, different digest.
     let (fake, _) = coin(id(0xc1), usdc(), 1_000_000_000, ME);
     let e = review_sui_tx(&bytes, &[bcs_of(&gas), bcs_of(&fake)], &ctx).unwrap_err();
@@ -480,7 +480,7 @@ fn too_many_commands() {
     }
     let tx = b.try_build().unwrap();
     let addrs = own();
-    let e = review_sui_tx(&bcs::to_bytes(&tx).unwrap(), &[bcs_of(&gas)], &SuiContext { own_addresses: &addrs })
+    let e = review_sui_tx(&bcs::to_bytes(&tx).unwrap(), &[bcs_of(&gas)], &SuiContext::new(&addrs))
         .unwrap_err();
     assert_eq!(e, SuiClearError::TooComplex);
 }
@@ -494,7 +494,7 @@ fn non_programmable_refused() {
         expiration: TransactionExpiration::None,
     };
     let addrs = own();
-    let e = review_sui_tx(&bcs::to_bytes(&tx).unwrap(), &[], &SuiContext { own_addresses: &addrs }).unwrap_err();
+    let e = review_sui_tx(&bcs::to_bytes(&tx).unwrap(), &[], &SuiContext::new(&addrs)).unwrap_err();
     assert_eq!(e, SuiClearError::NotProgrammable);
     assert_eq!(e.code(), "unsupported_tx_kind");
 }

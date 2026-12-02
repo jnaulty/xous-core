@@ -427,6 +427,18 @@ Companion (desktop helper / extension) downloads packs from a static site, lets 
 
 ### 2.2 Wire / storage format
 
+> **As implemented (phase 2a, 2026-12-01; `src/crypto/clear/pack.rs`).** Differences from the sketch below:
+> - `SignedHeader.sigs` is `Vec<Signature { key: [u8;32], sig: Vec<u8> /* 64 */ }>`; one signature from any trusted signer suffices (D2 replaced the 2-of-3 vendor keys). Trusted = `PINNED_SIGNERS` (empty until the attested service key is specified) + user-added signers + the public test key in `hosted` builds only.
+> - `Binding::Name` is split into `SuiName { address }` and `EvmName { chain_id, address }`.
+> - `EntryBody::Call` is `{ intent, type_args: u8, params, returns, fields, note }` (Sui needs the type-argument count and return types for coin flow; `note` is a fixed line such as "Miner fee is taken from the amount"). `EntryBody::Constructor { tag, params, fields }` is a real variant.
+> - `FieldFmt` is `{ param: u16, label, format, role }` (no nested path or alt label yet).
+> - `Format` = `Raw, Bool, Enum, Units{decimals,symbol}, Address, ObjectId, CoinAmount, BtcWitnessProgram{network}, BtcTxid, Tagged, DateMs`.
+> - `ParamType::MoveObject` is `MoveStruct { type_tag, by }` (`$0`, `$1`… substitute type arguments); `TypeParam` and `TxContext` are dropped (TxContext is never a PTB argument).
+> - Expiry follows D3: fresh 60 days, "OLD PACK" + typed confirm up to 180 days, then ignored; clock unset = old. Install is refused only past 180 days or if `issued_at` is more than 2 days in the future.
+> - `signer_add` asks for a typed `trust` (no password; same reason as the blind-signing setting).
+> - Only Sui entries are accepted so far; EVM bindings are refused with `pack_unsupported`.
+> - Pipeline: `tools/clear-signing-packs/build_pack.py` (independent Python BCS encoder; Rust tests verify its output byte for byte).
+
 Encoding: **BCS** (deterministic; already in firmware via `bcs`; TS via `@mysten/bcs`, Python via a 100-line encoder). Hashes: **Blake2b-256** (already in firmware). Signatures: **Ed25519** (`ed25519-dalek`, already a dependency).
 
 ```rust

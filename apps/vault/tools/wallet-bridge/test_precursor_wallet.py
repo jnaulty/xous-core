@@ -102,6 +102,29 @@ class BridgeTests(unittest.TestCase):
         packed = dev.blobs[final["params"]["objects_blob"]]
         self.assertEqual(packed[:4], (3000).to_bytes(4, "little"))
 
+    def test_pack_install_small_inline_large_blob(self):
+        b, dev = self.bridge({"status": "ok", "result": {"installed": 7}})
+        b.pack_install(b"\x01" * 100)
+        req = dev.seen[0][1]
+        self.assertEqual(req["method"], "pack_install")
+        self.assertIn("pack_b64", req["params"])
+        b, dev = self.bridge({"status": "ok", "result": {"installed": 70}})
+        big = bytes(range(256)) * 40
+        b.pack_install(big)
+        final = [r for c, r in dev.seen if c == pw.WALLET_REQUEST and r["method"] == "pack_install"][0]
+        self.assertEqual(dev.blobs[final["params"]["blob"]], big)
+
+    def test_pack_remove_and_signer_params(self):
+        b, dev = self.bridge({"status": "ok", "result": {"removed": 1}})
+        b.pack_remove("Hashi")
+        self.assertEqual(dev.seen[0][1]["params"], {"protocol": "Hashi"})
+        b, dev = self.bridge({"status": "ok", "result": {"removed": 3}})
+        b.pack_remove()
+        self.assertEqual(dev.seen[0][1]["params"], {"all": True})
+        b, dev = self.bridge({"status": "ok", "result": {"fingerprint": "ab"}})
+        b.signer_add("mine", bytes(32))
+        self.assertEqual(dev.seen[0][1]["params"]["pubkey_hex"], "00" * 32)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -18,6 +18,7 @@ pub mod digest;
 pub mod eth_712;
 pub mod eth_calls;
 pub mod eth_tx;
+pub mod pack;
 pub mod policy;
 pub mod sui_framework;
 pub mod sui_objects;
@@ -71,6 +72,14 @@ pub enum Badge {
     NotYourAccount,
     Irreversible,
     WholeGasCoin,
+    /// A pack entry used here is past its validity (D3); None = clock unset.
+    OldPack { days: Option<u64> },
+    /// The tx calls an older version of a protocol (D10).
+    NewerVersion(String),
+    /// A pack marks this call high-risk.
+    HighRisk,
+    /// A pack entry exists but did not match the call; shown generically.
+    PackMismatch,
 }
 
 impl Badge {
@@ -92,6 +101,13 @@ impl Badge {
             Badge::NotYourAccount => "Owner is NOT your account".into(),
             Badge::Irreversible => "Irreversible".into(),
             Badge::WholeGasCoin => "Uses your ENTIRE gas coin".into(),
+            Badge::OldPack { days: Some(d) } => {
+                format!("OLD PACK: expired {} days ago, labels may be out of date", d)
+            }
+            Badge::OldPack { days: None } => "OLD PACK: device clock not set, labels may be out of date".into(),
+            Badge::NewerVersion(p) => format!("Newer version of {} exists", p),
+            Badge::HighRisk => "HIGH RISK (per pack)".into(),
+            Badge::PackMismatch => "Pack entry does not match call".into(),
         }
     }
 
@@ -101,9 +117,19 @@ impl Badge {
     /// Display order: most dangerous first.
     fn severity(&self) -> u8 {
         match self {
-            Badge::UnlimitedApproval | Badge::NotYourAccount | Badge::WholeGasCoin | Badge::ZeroAddress => 0,
+            Badge::UnlimitedApproval
+            | Badge::NotYourAccount
+            | Badge::WholeGasCoin
+            | Badge::ZeroAddress
+            | Badge::HighRisk
+            | Badge::OldPack { .. } => 0,
             Badge::UnknownContract | Badge::RecipientNotSelf | Badge::SelfIsContract | Badge::ValueToContract => 1,
-            Badge::LongLived { .. } | Badge::ExpiredDeadline | Badge::Irreversible | Badge::UnknownChain(_) => 2,
+            Badge::LongLived { .. }
+            | Badge::ExpiredDeadline
+            | Badge::Irreversible
+            | Badge::UnknownChain(_)
+            | Badge::NewerVersion(_)
+            | Badge::PackMismatch => 2,
             Badge::PartialDecode | Badge::UnknownToken | Badge::SponsoredGas => 3,
             Badge::Upgradeable => 4,
         }

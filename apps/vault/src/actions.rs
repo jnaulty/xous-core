@@ -29,6 +29,10 @@ use crate::totp::TotpAlgorithm;
 use crate::{ItemLists, SelectedEntry, VaultMode};
 use crate::{ListItem, ListKey, storage::TotpRecord};
 
+#[cfg(feature = "crypto-wallet")]
+#[path = "actions_packs.rs"]
+mod packs;
+
 /// Pref-key prefix for cached public wallet addresses.
 #[cfg(feature = "crypto-wallet")]
 const ADDR_PREF_PREFIX: &str = "crypto.addr.";
@@ -3348,6 +3352,11 @@ impl<'a> ActionManager<'a> {
             }
             Method::BlobPut { .. } | Method::GetInfo => return Outcome::Error("unexpected".into()),
             Method::SignMessage { .. } => {}
+            m => {
+                if let Some(o) = self.bridge_pack_method(m, &header) {
+                    return o;
+                }
+            }
         }
 
         // Review + approval (before unlocking anything).
@@ -3619,7 +3628,10 @@ impl<'a> ActionManager<'a> {
             .iter()
             .filter_map(|a| crate::crypto::sui::transaction::parse_address(a).ok())
             .collect();
-        let review = match review_sui_tx(tx_bcs, objects, &SuiContext { own_addresses: &own }) {
+        let own_btc = self.cached_addresses(&self.btc_addr_chain());
+        let packs = packs::PddbPacks(self);
+        let ctx = SuiContext { own_addresses: &own, own_btc: &own_btc, packs: &packs, now: self.wallet_now() };
+        let review = match review_sui_tx(tx_bcs, objects, &ctx) {
             Ok(r) => r,
             Err(e) => return Outcome::Error(e.code().into()),
         };
@@ -3709,7 +3721,10 @@ impl<'a> ActionManager<'a> {
         const TRANSFER: &str = "USDC transfer on Base";
         const PERMIT2: &str = "Permit2 PermitSingle";
         const BLIND: &str = "Unknown contract (blind)";
-        self.modals.add_list(vec![MAIL, APPROVE, TRANSFER, PERMIT2, BLIND]).ok();
+        const PACK: &str = "Install Hashi test pack";
+        const HASHI: &str = "Hashi withdrawal (Sui)";
+        const PACKS: &str = "List display packs";
+        self.modals.add_list(vec![MAIL, APPROVE, TRANSFER, PERMIT2, BLIND, PACK, HASHI, PACKS]).ok();
         let choice = match self.modals.get_radiobutton("Bridge self-test sample:") {
             Ok(c) => c,
             Err(_) => return,
@@ -3753,6 +3768,22 @@ impl<'a> ActionManager<'a> {
                 ),
             ),
             BLIND => tx(1, "0x111111125421cA6dc452d289314280a0f8842A65", vec![0x07, 0xed, 0x23, 0x79, 0, 0, 0, 1]),
+            // Signed with the public test key, trusted only in hosted builds.
+            PACK => {
+                use base64ct::{Base64, Encoding};
+                let bytes = include_bytes!("../crypto-tests/tests/data/packs/hashi-test.bcs");
+                format!(
+                    r#"{{"v":2,"method":"pack_install","origin":"https://selftest.local","params":{{"pack_b64":"{}"}}}}"#,
+                    Base64::encode_string(bytes)
+                )
+            }
+            // A real mainnet Hashi withdrawal (its sender is not this wallet,
+            // so signing stops at sender_mismatch after the review).
+            HASHI => format!(
+                r#"{{"v":2,"method":"sign_transaction","origin":"https://selftest.local","params":{{"chain":"sui","tx_b64":"{}"}}}}"#,
+                include_str!("../crypto-tests/tests/data/hashi/withdraw_2.b64").trim()
+            ),
+            PACKS => r#"{"v":2,"method":"pack_list","origin":"https://selftest.local"}"#.to_string(),
             PERMIT2 => r#"{"v":2,"method":"sign_typed_data","origin":"https://selftest.local","params":{"chain":"eth","typed_data":{
               "types":{"EIP712Domain":[{"name":"name","type":"string"},{"name":"chainId","type":"uint256"},{"name":"verifyingContract","type":"address"}],
                 "PermitSingle":[{"name":"details","type":"PermitDetails"},{"name":"spender","type":"address"},{"name":"sigDeadline","type":"uint256"}],

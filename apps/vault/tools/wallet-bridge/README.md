@@ -79,7 +79,20 @@ Errors: `bad_json`, `unsupported_version`, `unknown_method`, `bad_chain`,
 signed), `unsupported_contract_creation`, `unsupported_chain`, `non_canonical`,
 `fee_too_high` (max fee above 500 gwei), `bad_fees`, `too_complex`,
 `chain_mismatch`, `object_mismatch`, `sender_mismatch`, `unsupported_tx_kind`,
-`malformed`, `blind_sign_disabled`.
+`malformed`, `blind_sign_disabled`; packs: `bad_pack`, `pack_malformed`,
+`pack_bad_sig`, `pack_unknown_signer`, `pack_rollback`, `pack_expired`,
+`pack_clock`, `pack_bad_proof`, `pack_builtin_collision`, `pack_unsupported`,
+`pack_full`, `bad_name`, `bad_key`, `bad_params`.
+
+Display packs (v2; see `../clear-signing-packs/README.md`):
+
+| Method | Params | On the device | Result |
+|---|---|---|---|
+| `pack_install` | `pack_b64` or `blob` (BCS bundle) | install screen; yes/no, typed `yes` if it replaces entries or comes from a user key | `{installed, replaced, removed, seq}` |
+| `pack_list` | `{}` | nothing (D5) | `{series:[{signer, signer_fingerprint, series, seq, title, issued_at, expires_at, protocols:[{name, entries}]}], signers:[{name, fingerprint, user}]}` |
+| `pack_remove` | `{protocol}` or `{all:true}` | yes/no | `{removed}` |
+| `signer_add` | `{name, pubkey_hex}` (Ed25519) | full key shown, typed `trust` | `{fingerprint}` |
+| `signer_remove` | `{fingerprint}` (16 hex) | yes/no; its entries are removed too | `{removed, entries_removed}` |
 
 ## On-device review
 
@@ -108,11 +121,16 @@ pip install fido2
 ./precursor_wallet.py --origin https://app.example.org sign-typed-data permit.json
 ./precursor_wallet.py sign-transaction --chain eth 0x02f8...      # unsigned EIP-1559 payload
 ./precursor_wallet.py sign-transaction --chain sui <tx_b64> --object <obj_b64>
+./precursor_wallet.py signer-add --name "My packs" <ed25519 pubkey hex>
+./precursor_wallet.py pack-install ../clear-signing-packs/out/hashi.bcs
+./precursor_wallet.py pack-list
+./precursor_wallet.py pack-remove --protocol Hashi
 python3 -m unittest            # offline tests against a fake device
 ```
 
 Development without hardware: hosted builds of the vault have a
 "Bridge self-test" menu item that pushes a sample request (EIP-712 mail,
-unlimited USDC approval, USDC transfer on Base, Permit2 PermitSingle, or an
-undecodable call) through the same queue / approval / signing / poll path the
+unlimited USDC approval, USDC transfer on Base, Permit2 PermitSingle, an
+undecodable call, installing the Hashi test pack, a real mainnet Hashi
+withdrawal, or listing packs) through the same queue / approval / signing / poll path the
 USB thread uses.

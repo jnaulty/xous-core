@@ -149,6 +149,28 @@ class WalletBridge:
                 params["objects_blob"] = self.put_blob(packed)
         return self.request("sign_transaction", params, **kw)
 
+    # --- display packs (clear-signing spec §2.6) ---------------------------
+
+    def pack_install(self, pack: bytes, **kw):
+        """Install a signed display pack (BCS bundle from build_pack.py)."""
+        params = {"pack_b64": base64.b64encode(pack).decode()}
+        if len(_encode({"v": PROTOCOL_VERSION, "method": "pack_install", "params": params, "origin": kw.get("origin") or ""})) > MAX_MESSAGE:
+            params = {"blob": self.put_blob(pack)}
+        return self.request("pack_install", params, **kw)
+
+    def pack_list(self, **kw):
+        return self.request("pack_list", {}, **kw)
+
+    def pack_remove(self, protocol=None, **kw):
+        """Remove one protocol's entries, or all with protocol=None."""
+        return self.request("pack_remove", {"protocol": protocol} if protocol else {"all": True}, **kw)
+
+    def signer_add(self, name: str, pubkey: bytes, **kw):
+        return self.request("signer_add", {"name": name, "pubkey_hex": pubkey.hex()}, **kw)
+
+    def signer_remove(self, fingerprint: str, **kw):
+        return self.request("signer_remove", {"fingerprint": fingerprint}, **kw)
+
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -169,6 +191,18 @@ def main(argv=None):
     x.add_argument("--chain", required=True, choices=["eth", "sui"])
     x.add_argument("tx", help="eth: 0x-hex unsigned EIP-1559 payload; sui: base64 TransactionData")
     x.add_argument("--object", action="append", default=[], help="sui: base64 object BCS (repeatable)")
+    pi = sub.add_parser("pack-install", help="install a display pack (.bcs from build_pack.py)")
+    pi.add_argument("file")
+    sub.add_parser("pack-list")
+    pr = sub.add_parser("pack-remove")
+    g = pr.add_mutually_exclusive_group(required=True)
+    g.add_argument("--protocol")
+    g.add_argument("--all", action="store_true")
+    sa = sub.add_parser("signer-add", help="trust a pack-signing key (confirmed on the device)")
+    sa.add_argument("--name", required=True)
+    sa.add_argument("pubkey_hex")
+    sr = sub.add_parser("signer-remove")
+    sr.add_argument("fingerprint")
     args = p.parse_args(argv)
 
     try:
@@ -185,6 +219,16 @@ def main(argv=None):
             tx = bytes.fromhex(args.tx.removeprefix("0x")) if args.chain == "eth" else base64.b64decode(args.tx)
             objs = [base64.b64decode(o) for o in args.object]
             out = bridge.sign_transaction(args.chain, tx, objs, **kw)
+        elif args.cmd == "pack-install":
+            out = bridge.pack_install(open(args.file, "rb").read(), **kw)
+        elif args.cmd == "pack-list":
+            out = bridge.pack_list(**kw)
+        elif args.cmd == "pack-remove":
+            out = bridge.pack_remove(None if args.all else args.protocol, **kw)
+        elif args.cmd == "signer-add":
+            out = bridge.signer_add(args.name, bytes.fromhex(args.pubkey_hex.removeprefix("0x")), **kw)
+        elif args.cmd == "signer-remove":
+            out = bridge.signer_remove(args.fingerprint, **kw)
         else:
             f = sys.stdin if args.file == "-" else open(args.file)
             out = bridge.sign_typed_data(json.load(f), **kw)

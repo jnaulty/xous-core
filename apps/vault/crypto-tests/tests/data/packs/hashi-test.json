@@ -1,0 +1,54 @@
+{
+ "title": "Hashi (test)",
+ "series": 1,
+ "seq": 1,
+ "issued_at": 1796083200,
+ "expires_at": 1801267200,
+ "signer": "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12",
+ "merkle_root": "bb5e500582c687b71136bbedda68f4150550de74a086701abfdf6fde9714526a",
+ "sha256": "daeec11f332f289cfc8d3e7cd2b3d0cd77ec3e5311b9d21b0ea6ac81e495e80f",
+ "entries": [
+  {
+   "protocol": "Hashi",
+   "kind": "name",
+   "what": "Hashi",
+   "binding_id": "c4b3d30a6d938742ebe7a89fda5660d5"
+  },
+  {
+   "protocol": "Hashi",
+   "kind": "name",
+   "what": "Hashi bridge",
+   "binding_id": "6bff6cdad41d325f9b81e6a3f1bba6be"
+  },
+  {
+   "protocol": "Hashi",
+   "kind": "call",
+   "what": "withdraw::request_withdrawal",
+   "binding_id": "d336358d466812a757f4601ebda488f2"
+  },
+  {
+   "protocol": "Hashi",
+   "kind": "call",
+   "what": "withdraw::cancel_withdrawal",
+   "binding_id": "44536375d3ad49854ba60d37143ed2f4"
+  },
+  {
+   "protocol": "Hashi",
+   "kind": "call",
+   "what": "deposit::deposit",
+   "binding_id": "756be52d905c729c1f84a5d697129bb1"
+  },
+  {
+   "protocol": "Hashi",
+   "kind": "constructor",
+   "what": "utxo::utxo_id",
+   "binding_id": "1203e43c6a782766429375aae61f1f41"
+  },
+  {
+   "protocol": "Hashi",
+   "kind": "constructor",
+   "what": "utxo::utxo",
+   "binding_id": "4f758cb948db51d195555cb0e0302eb2"
+  }
+ ]
+}

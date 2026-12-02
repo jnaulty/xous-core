@@ -2,7 +2,7 @@
 //!
 //! API:
 //! ```ignore
-//! let review = review_sui_tx(&tx_bcs, &objects_bcs, &SuiContext { own_addresses: &cached })?;
+//! let review = review_sui_tx(&tx_bcs, &objects_bcs, &SuiContext::new(&cached))?;
 //! let pages = clear::pages(&review);
 //! ```
 //! - `tx_bcs`: the exact `TransactionData` BCS that will be signed. It must
@@ -33,6 +33,7 @@ use sui_sdk_types::{
     StructTag, Transaction, TransactionExpiration, TransactionKind, TypeTag, WithdrawFrom,
 };
 
+use super::pack::{self, Binding, EntryBody, Format, Freshness, MoveValue, PackLookup, ParamType, RefKind, Role, StoredEntry};
 use super::sui_framework::{self as fw, Fw, P};
 use super::sui_objects::{self, VerifiedObject};
 use super::{tokens, Badge, Coverage, Field, Review, U256};
@@ -59,6 +60,21 @@ pub const TESTNET_CHAIN_ID: [u8; 32] = [
 pub struct SuiContext<'a> {
     /// Cached public Sui addresses of this wallet; index = account number.
     pub own_addresses: &'a [Address],
+    /// Cached BTC addresses of this wallet (Hashi withdrawals to "you").
+    pub own_btc: &'a [String],
+    /// Installed display packs (spec §2).
+    pub packs: &'a dyn PackLookup,
+    /// Device clock (unix seconds), None if unset; pack age (D3).
+    pub now: Option<u64>,
+}
+
+static NO_PACKS: pack::NoPacks = pack::NoPacks;
+
+impl<'a> SuiContext<'a> {
+    /// No packs, no BTC addresses, clock unknown.
+    pub fn new(own_addresses: &'a [Address]) -> Self {
+        SuiContext { own_addresses, own_btc: &[], packs: &NO_PACKS, now: None }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -267,6 +283,8 @@ enum Kind {
     Shared { id: Address, mutable: bool },
     Receiving(Address),
     Vector(Vec<Val>),
+    /// Built by a pack `Constructor` call: tag + formatted fields.
+    Tagged { tag: String, lines: Vec<String> },
     /// Result of a call the device does not understand.
     Unknown,
 }
@@ -292,7 +310,7 @@ impl Val {
 
     fn holds_value(&self) -> bool {
         match &self.kind {
-            Kind::Pure(_) | Kind::Shared { .. } | Kind::Receiving(_) => false,
+            Kind::Pure(_) | Kind::Shared { .. } | Kind::Receiving(_) | Kind::Tagged { .. } => false,
             Kind::Vector(v) => v.iter().any(|x| x.holds_value()),
             _ => true,
         }
@@ -337,6 +355,9 @@ struct Analyzer<'a> {
     gas_total: Option<u64>,
     coverage: Coverage,
     tokens_seen: Vec<&'static tokens::SuiToken>,
+    own_btc: &'a [String],
+    packs: &'a dyn PackLookup,
+    now: Option<u64>,
 }
 
 impl<'a> Analyzer<'a> {
@@ -362,6 +383,9 @@ impl<'a> Analyzer<'a> {
             gas_total: None,
             coverage: Coverage::Full,
             tokens_seen: Vec::new(),
+            own_btc: ctx.own_btc,
+            packs: ctx.packs,
+            now: ctx.now,
         }
     }
 
@@ -449,10 +473,16 @@ impl<'a> Analyzer<'a> {
             Kind::Pure(b) => vec![format!("pure ({} bytes): {}", b.len(), hex::encode(b))],
             Kind::Shared { id, mutable } => {
                 let m = if *mutable { "MUTABLE" } else { "read-only" };
-                match fw::system_object_name(id) {
-                    Some(n) => vec![format!("Shared {} {} ({})", fmt_pkg_short(id), n, m)],
-                    None => vec![format!("Shared, {}", m), id.to_string()],
+                match (fw::system_object_name(id), self.pack_name(id)) {
+                    (Some(n), _) => vec![format!("Shared {} {} ({})", fmt_pkg_short(id), n, m)],
+                    (None, Some(n)) => vec![format!("Shared {} [pack] ({})", n, m), id.to_string()],
+                    (None, None) => vec![format!("Shared, {}", m), id.to_string()],
                 }
+            }
+            Kind::Tagged { tag, lines } => {
+                let mut l = vec![format!("{} ({})", tag, v.name)];
+                l.extend(lines.iter().cloned());
+                l
             }
             Kind::Receiving(id) => vec!["Receiving".into(), id.to_string()],
             Kind::Vector(items) => {
@@ -636,7 +666,7 @@ impl<'a> Analyzer<'a> {
                     self.leave(&it);
                 }
             }
-            Kind::Pure(_) | Kind::Shared { .. } | Kind::Receiving(_) => {}
+            Kind::Pure(_) | Kind::Shared { .. } | Kind::Receiving(_) | Kind::Tagged { .. } => {}
             Kind::Coin { ty, amt } | Kind::Balance { ty, amt } => {
                 let what = match v.id {
                     Some(id) if v.gas => format!("gas coin {}", id),
@@ -983,6 +1013,17 @@ impl<'a> Analyzer<'a> {
                 return self.framework_call(k, e, m);
             }
         }
+        let b = Binding::SuiCall {
+            package: m.package.into_inner(),
+            module: m.module.as_str().to_string(),
+            function: m.function.as_str().to_string(),
+        };
+        if let Some(se) = self.pack_entry(&b) {
+            if let Some(out) = self.pack_call(k, m, &se) {
+                return out;
+            }
+            self.review.badge(Badge::PackMismatch);
+        }
         self.generic_call(k, m)
     }
 
@@ -1280,6 +1321,315 @@ impl<'a> Analyzer<'a> {
         (heading, lines)
     }
 
+    // --- display packs (spec §2.7) ------------------------------------------
+
+    /// A usable (not stale) pack entry for `b`. Notes the pack source in the
+    /// header and adds the entry's age / flag badges.
+    fn pack_entry(&mut self, b: &Binding) -> Option<StoredEntry> {
+        let se = self.packs.get(&pack::binding_id(b))?;
+        if se.entry.binding != *b {
+            return None;
+        }
+        match se.freshness(self.now) {
+            Freshness::Stale => return None,
+            Freshness::Fresh => {}
+            Freshness::Old { days } => self.review.badge(Badge::OldPack { days: Some(days) }),
+            Freshness::ClockUnknown => self.review.badge(Badge::OldPack { days: None }),
+        }
+        let src = se.source_line();
+        if !self.header.contains(&src) {
+            self.header.push(src);
+        }
+        let f = se.entry.flags;
+        if f & pack::FLAG_DEPRECATED != 0 {
+            self.review.badge(Badge::NewerVersion(se.entry.protocol.clone()));
+        }
+        if f & (pack::FLAG_UPGRADEABLE | pack::FLAG_PROXY) != 0 {
+            self.review.badge(Badge::Upgradeable);
+        }
+        if f & pack::FLAG_HIGH_RISK != 0 {
+            self.review.badge(Badge::HighRisk);
+        }
+        Some(se)
+    }
+
+    /// Pack name for a package or shared object.
+    fn pack_name(&mut self, a: &Address) -> Option<String> {
+        if fw::framework_pkg(a).is_some() {
+            return None;
+        }
+        match self.pack_entry(&Binding::SuiName { address: a.into_inner() })?.entry.body {
+            EntryBody::Name { name } => Some(name),
+            _ => None,
+        }
+    }
+
+    /// Substitute `$n` type parameters and parse a pack struct type.
+    fn pack_type(type_tag: &str, targs: &[TypeTag]) -> Option<StructTag> {
+        let mut s = type_tag.to_string();
+        for (i, t) in targs.iter().enumerate().rev() {
+            s = s.replace(&format!("${}", i), &t.to_string());
+        }
+        if s.contains('$') {
+            return None;
+        }
+        s.parse().ok()
+    }
+
+    /// Coin type inside `0x2::coin::Coin<T>` / `0x2::balance::Balance<T>`.
+    fn pack_coin_type(type_tag: &str, targs: &[TypeTag]) -> Option<TypeTag> {
+        if !pack::is_coin_like(type_tag) {
+            return None;
+        }
+        Self::pack_type(type_tag, targs)?.type_params().get(0).cloned()
+    }
+
+    /// Render a decoded pure value. Returns the value lines and, for
+    /// recipient-like formats, whether it is NOT one of the user's addresses.
+    fn fmt_move(&mut self, f: &Format, v: &MoveValue) -> (Vec<String>, bool) {
+        let one = |s: String| (vec![s], false);
+        match (f, v) {
+            (Format::Bool, MoveValue::Bool(b)) => one(if *b { "yes".into() } else { "no".into() }),
+            (Format::Enum(t), MoveValue::Int(n)) => {
+                let name = n.to_u64().and_then(|x| t.iter().find(|(k, _)| *k == x)).map(|(_, s)| s.clone());
+                one(name.unwrap_or_else(|| format!("unknown ({})", n.to_decimal())))
+            }
+            (Format::Units { decimals, symbol }, MoveValue::Int(n)) => {
+                one(format!("{} {}", n.format_units(*decimals), symbol))
+            }
+            (Format::Address, MoveValue::Address(a)) | (Format::ObjectId, MoveValue::Address(a)) => {
+                let a = Address::new(*a);
+                let mine = self.is_own(&a);
+                (vec![self.who(&a)], *f == Format::Address && !mine)
+            }
+            (Format::Address, MoveValue::Option(o)) | (Format::ObjectId, MoveValue::Option(o)) => match o {
+                None => (vec!["none".into()], false),
+                Some(inner) => self.fmt_move(f, inner),
+            },
+            (Format::BtcWitnessProgram { network }, MoveValue::Bytes(p)) => {
+                let net = match network {
+                    0 => crate::crypto::btc::address::BtcNetwork::Mainnet,
+                    1 => crate::crypto::btc::address::BtcNetwork::Testnet4,
+                    _ => crate::crypto::btc::address::BtcNetwork::Signet,
+                };
+                let version = match p.len() {
+                    20 => 0,
+                    32 => 1,
+                    n => return (vec![format!("INVALID ({} bytes):", n), hex::encode(p)], true),
+                };
+                match crate::crypto::btc::address::encode_segwit(net, version, p) {
+                    Ok(addr) => {
+                        let mine = self.own_btc.iter().any(|x| x == &addr);
+                        let mut l = vec![addr];
+                        if mine {
+                            l.push("(your BTC address)".into());
+                        }
+                        (l, !mine)
+                    }
+                    Err(_) => (vec!["INVALID:".into(), hex::encode(p)], true),
+                }
+            }
+            (Format::BtcTxid, MoveValue::Address(a)) => {
+                let mut r = *a;
+                r.reverse();
+                one(hex::encode(r))
+            }
+            (Format::DateMs, MoveValue::Int(n)) => match n.to_u64() {
+                Some(ms) => one(super::format_utc(ms / 1000)),
+                None => one(n.to_decimal()),
+            },
+            (_, v) => one(raw_move(v)),
+        }
+    }
+
+    /// The value lines for one pack field.
+    fn pack_field(
+        &mut self,
+        f: &pack::FieldFmt,
+        p: &ParamType,
+        decoded: Option<&MoveValue>,
+        a: Argument,
+        m: &MoveCall,
+    ) -> (Vec<String>, bool) {
+        match (&f.format, decoded) {
+            (Format::CoinAmount, _) => {
+                let v = self.get(a);
+                let (ty, amt) = Self::coin_of(&v);
+                let declared = match p {
+                    ParamType::MoveStruct { type_tag, .. } => Self::pack_coin_type(type_tag, &m.type_arguments),
+                    _ => None,
+                };
+                // The chain type-checks the argument, so the declared type is the real one.
+                let ty = declared.or(ty);
+                let mut l = vec![self.amount(&ty, amt)];
+                if v.gas {
+                    self.review.badge(Badge::WholeGasCoin);
+                    l.push("(from the gas coin)".into());
+                }
+                (l, false)
+            }
+            (Format::Tagged, _) => match self.get(a).kind {
+                Kind::Tagged { lines, .. } => (lines, false),
+                _ => (vec!["?".into()], false),
+            },
+            (fmt, Some(mv)) => self.fmt_move(fmt, mv),
+            (_, None) => {
+                let v = self.get(a);
+                (self.describe(&v), false)
+            }
+        }
+    }
+
+    /// Render a MoveCall described by a pack entry; None if the call does not
+    /// match the entry (then the generic view is used).
+    fn pack_call(&mut self, k: usize, m: &MoveCall, se: &StoredEntry) -> Option<(String, Vec<String>)> {
+        let e = &se.entry;
+        let (title, type_args, params, returns, fields, note, ctor) = match &e.body {
+            EntryBody::Call { intent, type_args, params, returns, fields, note } => {
+                (intent.clone(), *type_args as usize, params.clone(), returns.clone(), fields.clone(), note.clone(), false)
+            }
+            EntryBody::Constructor { tag, params, fields } => {
+                (tag.clone(), 0, params.clone(), Vec::new(), fields.clone(), String::new(), true)
+            }
+            _ => return None,
+        };
+        if m.type_arguments.len() != type_args || m.arguments.len() != params.len() {
+            return None;
+        }
+        // Check every argument before changing any state.
+        let mut decoded: Vec<Option<MoveValue>> = Vec::with_capacity(params.len());
+        for (p, a) in params.iter().zip(&m.arguments) {
+            let v = self.get(*a);
+            if pack::is_pure_type(p) {
+                match &v.kind {
+                    Kind::Pure(b) => decoded.push(Some(pack::decode_move(b, p)?)),
+                    _ => return None,
+                }
+            } else {
+                if matches!(v.kind, Kind::Pure(_)) {
+                    return None;
+                }
+                // A coin whose type the device already knows must match the
+                // type the pack declares, or the entry is wrong.
+                if let ParamType::MoveStruct { type_tag, .. } = p {
+                    if let (Some(declared), (Some(actual), _)) =
+                        (Self::pack_coin_type(type_tag, &m.type_arguments), Self::coin_of(&v))
+                    {
+                        if declared != actual {
+                            return None;
+                        }
+                    }
+                }
+                decoded.push(None);
+            }
+        }
+        for f in &fields {
+            if f.format == Format::Tagged && !matches!(self.get(m.arguments[f.param as usize]).kind, Kind::Tagged { .. }) {
+                return None;
+            }
+        }
+
+        let mut lines = vec![format!("{}::{}", m.module, m.function)];
+        for t in &m.type_arguments {
+            lines.push(format!("<{}>", fmt_type(t)));
+        }
+        for f in &fields {
+            let i = f.param as usize;
+            let (vals, other) = self.pack_field(f, &params[i], decoded[i].as_ref(), m.arguments[i], m);
+            if f.role == Role::Recipient && other {
+                self.review.badge(Badge::RecipientNotSelf);
+            }
+            let fl = if vals.len() == 1 && f.label.len() + 2 + vals[0].chars().count() <= crate::crypto::display::WRAP_CHARS {
+                vec![format!("{}: {}", f.label, vals[0])]
+            } else {
+                let mut l = vec![format!("{}:", f.label)];
+                l.extend(vals);
+                l
+            };
+            lines.extend(fl);
+        }
+        if !note.is_empty() {
+            lines.push(note);
+        }
+        let others: Vec<usize> = (0..params.len()).filter(|i| !fields.iter().any(|f| f.param as usize == *i)).collect();
+        if !others.is_empty() {
+            lines.push("Other arguments:".into());
+            for i in others {
+                let d = match &decoded[i] {
+                    Some(mv) => vec![raw_move(mv)],
+                    None => {
+                        let v = self.get(m.arguments[i]);
+                        self.describe(&v)
+                    }
+                };
+                for (n, l) in d.into_iter().enumerate() {
+                    lines.push(if n == 0 { format!("{} {}", i, l) } else { l });
+                }
+            }
+        }
+
+        // Coin flow: by-value objects go into the protocol; &mut may be changed.
+        for (p, a) in params.iter().zip(&m.arguments) {
+            if let ParamType::MoveStruct { by, .. } = p {
+                match by {
+                    RefKind::Value => {
+                        let v = self.take(*a);
+                        if v.holds_value() {
+                            self.leave(&v);
+                        }
+                    }
+                    RefKind::Mut => {
+                        let v = self.get(*a);
+                        if v.holds_value() {
+                            if v.gas {
+                                self.review.badge(Badge::WholeGasCoin);
+                            }
+                            let mut up = v.clone();
+                            if let Kind::Coin { ty, amt } = &v.kind {
+                                let a2 = match amt {
+                                    Amt::Exact(x) | Amt::UpTo(x) => Amt::UpTo(*x),
+                                    Amt::Unknown => Amt::Unknown,
+                                };
+                                up.kind = Kind::Coin { ty: ty.clone(), amt: a2 };
+                                self.set(*a, up.clone());
+                            }
+                            self.leave(&up);
+                            lines.push(format!("{} may be changed by {}", v.name, e.protocol));
+                        }
+                    }
+                    RefKind::Imm => {}
+                }
+            }
+        }
+
+        if ctor {
+            // The built value is shown in full wherever it is used.
+            let tagged = lines.split_off(1);
+            lines.push("(shown where it is used)".into());
+            let v = Val::new(Kind::Tagged { tag: title.clone(), lines: tagged }, format!("#{}.0", k + 1));
+            self.set_res(k, vec![v]);
+        } else {
+            let mut vals = Vec::new();
+            for (j, r) in returns.iter().enumerate() {
+                let name = format!("#{}.{} from {}", k + 1, j, e.protocol);
+                let kind = match r {
+                    ParamType::MoveStruct { type_tag, .. } => match Self::pack_coin_type(type_tag, &m.type_arguments) {
+                        Some(t) if type_tag.contains("::balance::") => Kind::Balance { ty: Some(t), amt: Amt::Unknown },
+                        Some(t) => Kind::Coin { ty: Some(t), amt: Amt::Unknown },
+                        None => Kind::Object { ty: Self::pack_type(type_tag, &m.type_arguments) },
+                    },
+                    _ => Kind::Unknown,
+                };
+                let v = Val::new(kind, name);
+                let d = self.describe(&v);
+                lines.push(format!("Returns {}", d.join(" ")));
+                vals.push(v);
+            }
+            self.set_res(k, vals);
+        }
+        Some((format!("#{} {}: {} [pack]", k + 1, e.protocol, title), lines))
+    }
+
     fn generic_call(&mut self, k: usize, m: &MoveCall) -> (String, Vec<String>) {
         let framework = fw::framework_pkg(&m.package).is_some();
         if self.coverage == Coverage::Full {
@@ -1294,6 +1644,9 @@ impl<'a> Analyzer<'a> {
         if framework {
             lines.push(format!("{} [framework]", fmt_pkg(&m.package)));
         } else {
+            if let Some(n) = self.pack_name(&m.package) {
+                lines[0] = format!("Package: {} [pack]", n);
+            }
             lines.push(m.package.to_string());
         }
         lines.push(fname.clone());
@@ -1549,6 +1902,20 @@ impl<'a> Analyzer<'a> {
     }
 }
 
+/// Pure value in plain form (numbers decimal, bytes hex, addresses full).
+fn raw_move(v: &MoveValue) -> String {
+    match v {
+        MoveValue::Bool(b) => b.to_string(),
+        MoveValue::Int(n) => n.to_decimal(),
+        MoveValue::Address(a) => Address::new(*a).to_string(),
+        MoveValue::Bytes(b) => format!("0x{}", hex::encode(b)),
+        MoveValue::Vector(items) => format!("[{}]", items.iter().map(raw_move).collect::<Vec<_>>().join(", ")),
+        MoveValue::Option(None) => "none".into(),
+        MoveValue::Option(Some(x)) => raw_move(x),
+        MoveValue::Str(s) => format!("{:?}", s),
+    }
+}
+
 fn raw_amt(a: Amt) -> String {
     match a {
         Amt::Exact(v) => v.to_string(),
@@ -1614,7 +1981,7 @@ mod tests {
 
     #[test]
     fn test_garbage_rejected() {
-        let ctx = SuiContext { own_addresses: &[] };
+        let ctx = SuiContext::new(&[]);
         assert!(matches!(review_sui_tx(&[], &[], &ctx), Err(SuiClearError::Malformed(_))));
         assert!(matches!(review_sui_tx(&[0, 0, 0xff], &[], &ctx), Err(SuiClearError::Malformed(_))));
         assert_eq!(SuiClearError::Malformed("non_canonical".into()).code(), "non_canonical");

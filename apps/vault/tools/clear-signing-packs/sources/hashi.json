@@ -1,0 +1,93 @@
+{
+  "protocol": "Hashi",
+  "source": "MystenLabs/hashi@723a4ca",
+  "notes": [
+    "Signatures checked against Sui mainnet GraphQL (package version 1) on 2026-12-01.",
+    "request_withdrawal: Hashi asserts the address is 20 bytes (P2WPKH) or 32 bytes (P2TR) and deducts the miner fee from the amount (design/docs/fees.mdx).",
+    "UtxoId.txid holds bitcoin::Txid::to_byte_array() (internal order); Bitcoin shows it reversed (hashi-types bitcoin_txid.rs).",
+    "Utxo.derivation_path is the Sui address the deposit mints to (utxo.move doc comment)."
+  ],
+  "entries": [
+    {"kind": "name", "address": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06", "name": "Hashi"},
+    {"kind": "name", "address": "0x8d110642d9b5133bd661cda4873edf135ab6b91ff6918601015880874b950e5d", "name": "Hashi bridge"},
+    {
+      "kind": "call",
+      "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+      "module": "withdraw", "function": "request_withdrawal",
+      "intent": "Withdraw to Bitcoin",
+      "params": [
+        {"struct": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06::hashi::Hashi", "by": "mut"},
+        {"struct": "0x0000000000000000000000000000000000000000000000000000000000000002::clock::Clock", "by": "imm"},
+        {"struct": "0x0000000000000000000000000000000000000000000000000000000000000002::balance::Balance<0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06::btc::BTC>", "by": "value"},
+        {"vector": "u8"}
+      ],
+      "returns": [],
+      "fields": [
+        {"param": 2, "label": "Amount", "format": "coin_amount", "role": "amount"},
+        {"param": 3, "label": "To BTC address", "format": {"btc_witness_program": 0}, "role": "recipient"}
+      ],
+      "note": "Miner fee is taken from the amount"
+    },
+    {
+      "kind": "call",
+      "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+      "module": "withdraw", "function": "cancel_withdrawal",
+      "intent": "Cancel BTC withdrawal",
+      "params": [
+        {"struct": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06::hashi::Hashi", "by": "mut"},
+        "address",
+        {"struct": "0x0000000000000000000000000000000000000000000000000000000000000002::clock::Clock", "by": "imm"}
+      ],
+      "returns": [
+        {"struct": "0x0000000000000000000000000000000000000000000000000000000000000002::balance::Balance<0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06::btc::BTC>", "by": "value"}
+      ],
+      "fields": [
+        {"param": 1, "label": "Request", "format": "object_id", "role": "info"}
+      ],
+      "note": "Refund amount is set on chain"
+    },
+    {
+      "kind": "call",
+      "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+      "module": "deposit", "function": "deposit",
+      "intent": "Register BTC deposit",
+      "params": [
+        {"struct": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06::hashi::Hashi", "by": "mut"},
+        {"struct": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06::utxo::Utxo", "by": "value"},
+        {"struct": "0x0000000000000000000000000000000000000000000000000000000000000002::clock::Clock", "by": "imm"}
+      ],
+      "returns": [],
+      "fields": [
+        {"param": 1, "label": "Deposit", "format": "tagged", "role": "info"}
+      ],
+      "note": "hBTC is minted once BTC confirms"
+    },
+    {
+      "kind": "constructor",
+      "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+      "module": "utxo", "function": "utxo_id",
+      "tag": "Bitcoin outpoint",
+      "params": ["address", "u32"],
+      "fields": [
+        {"param": 0, "label": "BTC tx", "format": "btc_txid", "role": "info"},
+        {"param": 1, "label": "Output", "format": "raw", "role": "info"}
+      ]
+    },
+    {
+      "kind": "constructor",
+      "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+      "module": "utxo", "function": "utxo",
+      "tag": "Bitcoin UTXO",
+      "params": [
+        {"struct": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06::utxo::UtxoId", "by": "value"},
+        "u64",
+        {"option": "address"}
+      ],
+      "fields": [
+        {"param": 0, "label": "Outpoint", "format": "tagged", "role": "info"},
+        {"param": 1, "label": "Amount", "format": {"units": [8, "BTC"]}, "role": "amount"},
+        {"param": 2, "label": "Mint hBTC to", "format": "address", "role": "recipient"}
+      ]
+    }
+  ]
+}
