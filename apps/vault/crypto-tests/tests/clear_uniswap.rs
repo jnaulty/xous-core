@@ -1008,3 +1008,114 @@ fn real_frontend_tagged_trades() {
     assert!(r.text.contains("Fee to:\n0xFb79eBa7fbE8Df42E5e4551BEc542C53Fa817804"), "{}", r.text);
     assert!(!r.review.badges.contains(&Badge::RecipientNotSelf), "{}", r.text);
 }
+
+/// No real trade leaves funds behind in the router.
+#[test]
+fn real_transactions_leave_nothing_in_router() {
+    let dir = format!("{}/tests/data/uniswap", env!("CARGO_MANIFEST_DIR"));
+    let mut n = 0;
+    for e in std::fs::read_dir(dir).unwrap() {
+        let name = e.unwrap().path().file_stem().unwrap().to_string_lossy().to_string();
+        let r = review_real(&name);
+        assert!(!r.review.badges.contains(&Badge::FundsLeftInRouter), "{}\n{}", name, r.text);
+        assert!(!r.text.contains("Left in router"), "{}\n{}", name, r.text);
+        n += 1;
+    }
+    assert!(n >= 10);
+}
+
+/// Funds that reach the router and are never swept or refunded can be taken
+/// by anyone's next call: always a typed "yes", even when every step decodes.
+#[test]
+fn funds_left_in_router_force_typed_yes() {
+    let typed = |r: &Run| {
+        assert!(r.review.badges.contains(&Badge::FundsLeftInRouter), "{}", r.text);
+        assert!(r.text.contains("Left in router"), "{}", r.text);
+        assert_eq!(policy::confirmation(&r.review, policy::BlindSign::Off), policy::Confirm::Typed("yes"), "{}", r.text);
+    };
+    // Wrap all the ETH sent, to the router, and stop.
+    let r = review(1, UR2, 10 * ETH, execute(&[C::WRAP_ETH], vec![(this(), contract_balance()).abi_encode_params()], Some(NOW + 60)));
+    typed(&r);
+    assert!(r.text.contains("Left in router: 10 WETH"), "{}", r.text);
+    // A 1% "fee" on the ETH sent; the other 99% stays behind.
+    let r = review(1, UR2, 10 * ETH, execute(&[C::PAY_PORTION], vec![(ad(ZERO), ad(OTHER), u(100)).abi_encode_params()], Some(NOW + 60)));
+    typed(&r);
+    assert!(r.text.contains("Left in router: 9.9 ETH"), "{}", r.text);
+    // Permit2 pull into the router, never spent.
+    let r = review(1, UR2, 0, execute(&[C::PERMIT2_TRANSFER_FROM], vec![(ad(USDC), this(), U160::from(1_000_000_000u64)).abi_encode_params()], Some(NOW + 60)));
+    typed(&r);
+    // Exact-out from router's WETH without the refund: the unspent rest stays.
+    let r = review(
+        1,
+        UR2,
+        ETH,
+        execute(
+            &[C::WRAP_ETH, C::V3_SWAP_EXACT_OUT],
+            vec![
+                (this(), u(ETH)).abi_encode_params(),
+                (msg_sender(), u(1_000_000), u(ETH), v3_path(&[USDC, WETH], &[500]), false).abi_encode_params(),
+            ],
+            Some(NOW + 60),
+        ),
+    );
+    typed(&r);
+    assert!(r.text.contains("unknown amount of WETH"), "{}", r.text);
+}
+
+/// Each portion is at most 1%, but together they take ~13%.
+#[test]
+fn many_small_fees_are_summed() {
+    let mut cmds = vec![C::WRAP_ETH];
+    let mut ins = vec![(this(), contract_balance()).abi_encode_params()];
+    for _ in 0..14 {
+        cmds.push(C::PAY_PORTION);
+        ins.push((ad(WETH), ad(OTHER), u(100)).abi_encode_params());
+    }
+    cmds.push(C::SWEEP);
+    ins.push((ad(WETH), msg_sender(), U160::from(0u64)).abi_encode_params());
+    let r = review(1, UR2, 10 * ETH, execute(&cmds, ins, Some(NOW + 60)));
+    assert!(r.review.badges.contains(&Badge::FeesTotal("14%".into())), "{}", r.text);
+    assert!(r.text.contains("Fees total: up to 14% of the trade"), "{}", r.text);
+    assert!(!r.review.badges.contains(&Badge::FundsLeftInRouter), "{}", r.text);
+    assert_eq!(policy::confirmation(&r.review, policy::BlindSign::Off), policy::Confirm::Typed("yes"));
+}
+
+#[test]
+fn fees_split_across_eth_and_weth_are_summed() {
+    // 1% of the ETH, wrap the rest, 1% of the WETH: about 2% in total.
+    let data = execute(
+        &[C::PAY_PORTION, C::WRAP_ETH, C::PAY_PORTION, C::SWEEP],
+        vec![
+            (ad(ZERO), ad(OTHER), u(100)).abi_encode_params(),
+            (this(), contract_balance()).abi_encode_params(),
+            (ad(WETH), ad(OTHER), u(100)).abi_encode_params(),
+            (ad(WETH), msg_sender(), U160::from(0u64)).abi_encode_params(),
+        ],
+        Some(NOW + 60),
+    );
+    let r = review(1, UR2, 10 * ETH, data);
+    assert!(r.review.badges.contains(&Badge::FeesTotal("2%".into())), "{}", r.text);
+    assert!(r.text.contains("up to 2% of the trade"), "{}", r.text);
+    assert_eq!(policy::confirmation(&r.review, policy::BlindSign::Off), policy::Confirm::Typed("yes"));
+}
+
+#[test]
+fn v4_native_exact_in_without_sweep_leaves_nothing() {
+    // msg.value == amountIn: SETTLE_ALL pays exactly the swap's input.
+    let swap = ExactInputSingleParams {
+        poolKey: pool(ZERO, USDC, 500, 10, ZERO),
+        zeroForOne: true,
+        amountIn: ETH,
+        amountOutMinimum: 3_000_000_000,
+        hookData: Bytes::new(),
+    };
+    let actions = [A::SWAP_EXACT_IN_SINGLE, A::SETTLE_ALL, A::TAKE_ALL];
+    let params = |max: u128| {
+        vec![swap.abi_encode(), (Address::ZERO, u(max)).abi_encode_params(), (ad(USDC), u(3_000_000_000)).abi_encode_params()]
+    };
+    let r = review(1, UR2, ETH, execute(&[C::V4_SWAP], vec![v4_input(&actions, params(ETH))], Some(NOW + 600)));
+    assert!(!r.review.badges.contains(&Badge::FundsLeftInRouter), "{}", r.text);
+    // Sending more ETH than the swap uses, with no sweep, is still flagged.
+    let r = review(1, UR2, 2 * ETH, execute(&[C::V4_SWAP], vec![v4_input(&actions, params(2 * ETH))], Some(NOW + 600)));
+    assert!(r.review.badges.contains(&Badge::FundsLeftInRouter), "{}", r.text);
+}

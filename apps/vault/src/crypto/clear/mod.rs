@@ -89,6 +89,12 @@ pub enum Badge {
     /// A router call pays a small share (at most 1%) to a third party,
     /// e.g. an interface fee. Informational: it does not force typed "yes".
     Fee(String),
+    /// A router call leaves funds in the router (no sweep or refund after
+    /// them): anyone's next call can take them.
+    FundsLeftInRouter,
+    /// Third-party fees in one router call add up to more than 1% of an
+    /// asset (each one alone may look small).
+    FeesTotal(String),
 }
 
 impl Badge {
@@ -120,6 +126,8 @@ impl Badge {
             Badge::HookContract => "Pool runs a hook contract".into(),
             Badge::ThirdPartySpender => "Approves a spender other than the router".into(),
             Badge::Fee(pct) => format!("Pays a {} fee to a third party", pct),
+            Badge::FundsLeftInRouter => "LEAVES FUNDS IN THE ROUTER: anyone can take them".into(),
+            Badge::FeesTotal(pct) => format!("Fees to third parties total up to {}", pct),
         }
     }
 
@@ -135,12 +143,14 @@ impl Badge {
             | Badge::ZeroAddress
             | Badge::HighRisk
             | Badge::OldPack { .. }
-            | Badge::ThirdPartySpender => 0,
+            | Badge::ThirdPartySpender
+            | Badge::FundsLeftInRouter => 0,
             Badge::UnknownContract
             | Badge::RecipientNotSelf
             | Badge::SelfIsContract
             | Badge::ValueToContract
-            | Badge::HookContract => 1,
+            | Badge::HookContract
+            | Badge::FeesTotal(_) => 1,
             Badge::LongLived { .. }
             | Badge::ExpiredDeadline
             | Badge::Irreversible

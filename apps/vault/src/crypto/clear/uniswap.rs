@@ -237,24 +237,49 @@ impl Book {
 #[derive(Default)]
 struct V4State {
     credit: Book,
-    debt: Vec<(Asset, Option<U256>)>,
+    /// What the router owes the pool: (asset, amount or unknown, the amount
+    /// is exact rather than an upper bound).
+    debt: Vec<(Asset, Option<U256>, bool)>,
 }
 
 impl V4State {
     fn debt(&self, a: Asset) -> Option<U256> {
-        self.debt.iter().find(|(x, _)| *x == a).map(|(_, v)| *v).unwrap_or(Some(U256::ZERO))
+        self.debt.iter().find(|(x, _, _)| *x == a).map(|(_, v, _)| *v).unwrap_or(Some(U256::ZERO))
     }
 
-    fn set_debt(&mut self, a: Asset, v: Option<U256>) {
-        match self.debt.iter_mut().find(|(x, _)| *x == a) {
-            Some(e) => e.1 = v,
-            None => self.debt.push((a, v)),
+    /// The debt, if it is known exactly (exact-in swaps without hooks).
+    fn exact_debt(&self, a: Asset) -> Option<U256> {
+        match self.debt.iter().find(|(x, _, _)| *x == a) {
+            Some((_, v, true)) => *v,
+            Some(_) => None,
+            None => Some(U256::ZERO),
         }
     }
 
-    fn add_debt(&mut self, a: Asset, v: &U256) {
+    fn set_debt(&mut self, a: Asset, v: Option<U256>) {
+        // A known zero (settled) is exact; anything else set here is a bound.
+        let exact = v.map_or(false, |x| x.is_zero());
+        match self.debt.iter_mut().find(|(x, _, _)| *x == a) {
+            Some(e) => {
+                e.1 = v;
+                e.2 = exact;
+            }
+            None => self.debt.push((a, v, exact)),
+        }
+    }
+
+    /// `exact`: the swap charges exactly `v` (otherwise at most `v`).
+    fn add_debt(&mut self, a: Asset, v: &U256, exact: bool) {
+        let was_exact = self.exact_debt(a).is_some();
         let d = self.debt(a).and_then(|d| d.checked_add(v));
-        self.set_debt(a, d);
+        let exact = exact && was_exact && d.is_some();
+        match self.debt.iter_mut().find(|(x, _, _)| *x == a) {
+            Some(e) => {
+                e.1 = d;
+                e.2 = exact;
+            }
+            None => self.debt.push((a, d, exact)),
+        }
     }
 }
 
@@ -272,6 +297,12 @@ struct Dec<'a, 'b> {
     held: Book,
     /// Some command spends ETH held by the router (i.e. the tx value).
     uses_router_eth: bool,
+    /// Assets whose router balance may exceed `held` (it got a lower-bound
+    /// amount, or paid an upper-bound one) and that no later command
+    /// empties. Exact balances are tracked in `held` alone.
+    loose: Vec<Asset>,
+    /// Third-party portions (bips) per asset, summed.
+    fees: Vec<(Asset, u64)>,
     swaps: usize,
     commands: usize,
 }
@@ -364,6 +395,12 @@ impl<'a, 'b> Dec<'a, 'b> {
     /// PAY_PORTION / TAKE_PORTION: a share of at most 1% to someone else is
     /// shown as a fee (informational badge); anything else as a payment.
     fn portion(&mut self, label: &str, heading: &str, of: &str, asset: Asset, to: Who, bips: u32) {
+        if let Who::Other(_) = to {
+            match self.fees.iter_mut().find(|(x, _)| *x == asset) {
+                Some(e) => e.1 += bips as u64,
+                None => self.fees.push((asset, bips as u64)),
+            }
+        }
         match to {
             Who::Other(a) if bips as u64 <= MAX_FEE_BIPS && a != [0u8; 20] => {
                 self.heading(label, &format!("Fee: {} of {}", bips_pct(bips), of));
@@ -391,12 +428,38 @@ impl<'a, 'b> Dec<'a, 'b> {
     }
 
     /// Funds (at least `v`) leave the router or the pool for `to`.
-    fn deliver(&mut self, to: Who, a: Asset, v: &U256) -> Option<()> {
+    fn deliver(&mut self, to: Who, a: Asset, v: &U256) -> Option<()> { self.deliver_x(to, a, v, false) }
+
+    /// `exact`: exactly `v` arrives (not just at least).
+    fn deliver_x(&mut self, to: Who, a: Asset, v: &U256, exact: bool) -> Option<()> {
         match to {
             Who::You => self.recv.add(a, v),
-            Who::Router => self.held.add(a, v),
+            Who::Router => {
+                if !exact {
+                    self.mark_loose(a);
+                }
+                self.held.add(a, v)
+            }
             Who::Other(_) => Some(()),
         }
+    }
+
+    fn mark_loose(&mut self, a: Asset) {
+        if !self.loose.contains(&a) {
+            self.loose.push(a);
+        }
+    }
+
+    /// A command moves the router's whole balance of `a` (returns the bound).
+    fn take_all(&mut self, a: Asset) -> U256 {
+        self.loose.retain(|x| *x != a);
+        self.held.take(a)
+    }
+
+    /// The router spends at most `v` of `a`: what is left is unknown.
+    fn spend_up_to(&mut self, a: Asset, v: &U256) {
+        self.mark_loose(a);
+        self.held.sub(a, v);
     }
 
     // ------------------------------------------------------------- plan
@@ -452,7 +515,7 @@ impl<'a, 'b> Dec<'a, 'b> {
                 self.who_field("To", to);
                 if to != Who::You {
                     self.add_send(token, &amount, false)?;
-                    self.deliver(to, token, &amount)?;
+                    self.deliver_x(to, token, &amount, true)?;
                 }
                 Some(())
             }
@@ -479,7 +542,7 @@ impl<'a, 'b> Dec<'a, 'b> {
                     self.who_field("To", to);
                     if to != Who::You {
                         self.add_send(token, &amount, false)?;
-                        self.deliver(to, token, &amount)?;
+                        self.deliver_x(to, token, &amount, true)?;
                     }
                 }
                 Some(())
@@ -513,7 +576,7 @@ impl<'a, 'b> Dec<'a, 'b> {
                 self.amount_field("At least", &asset, &min);
                 self.who_field("To", to);
                 // Sends the whole balance and reverts below `min`.
-                let all = max(min, self.held.take(asset));
+                let all = max(min, self.take_all(asset));
                 self.deliver(to, asset, &all)
             }
             TRANSFER => {
@@ -530,12 +593,12 @@ impl<'a, 'b> Dec<'a, 'b> {
                         return None;
                     }
                     self.field("Amount", "router's entire balance".into());
-                    let all = self.held.take(asset);
+                    let all = self.take_all(asset);
                     self.deliver(to, asset, &all)?;
                 } else {
                     self.amount_field("Amount", &asset, &value);
                     self.held.sub(asset, &value);
-                    self.deliver(to, asset, &value)?;
+                    self.deliver_x(to, asset, &value, true)?;
                 }
                 self.who_field("To", to);
                 Some(())
@@ -567,16 +630,17 @@ impl<'a, 'b> Dec<'a, 'b> {
                 let weth = Asset::Token(self.ur.weth);
                 self.uses_router_eth = true;
                 self.heading(label, "Wrap router's ETH to WETH");
-                let wrapped = if amount == contract_balance() {
+                let (wrapped, exact) = if amount == contract_balance() {
                     self.field("Amount", "router's entire ETH balance".into());
-                    self.held.take(Asset::Native)
+                    let exact = !self.loose.contains(&Asset::Native);
+                    (self.take_all(Asset::Native), exact)
                 } else {
                     self.amount_field("Amount", &Asset::Native, &amount);
                     self.held.sub(Asset::Native, &amount);
-                    amount
+                    (amount, true)
                 };
                 self.who_field("To", to);
-                self.deliver(to, weth, &wrapped)
+                self.deliver_x(to, weth, &wrapped, exact)
             }
             UNWRAP_WETH => {
                 let v = dec(&[T::Address, T::Uint(256)], input)?;
@@ -585,7 +649,7 @@ impl<'a, 'b> Dec<'a, 'b> {
                 self.heading(label, "Unwrap all router's WETH to ETH");
                 self.amount_field("At least", &Asset::Native, &min);
                 self.who_field("To", to);
-                let all = max(min, self.held.take(Asset::Token(self.ur.weth)));
+                let all = max(min, self.take_all(Asset::Token(self.ur.weth)));
                 self.deliver(to, Asset::Native, &all)
             }
             BALANCE_CHECK_ERC20 => {
@@ -696,7 +760,7 @@ impl<'a, 'b> Dec<'a, 'b> {
                 }
                 let s = format!("router's entire {} balance", self.name(&tin));
                 self.field("Sell", s);
-                self.held.take(tin);
+                self.take_all(tin);
             } else if a1.is_zero() && !v3 {
                 // v2 ALREADY_PAID: input was sent to the pair earlier.
                 self.field("Sell", "amount already sent to the pool".into());
@@ -721,7 +785,7 @@ impl<'a, 'b> Dec<'a, 'b> {
             if payer_is_user {
                 self.add_send(tin, &a2, true)?;
             } else {
-                self.held.sub(tin, &a2);
+                self.spend_up_to(tin, &a2);
             }
             a1
         };
@@ -765,10 +829,14 @@ impl<'a, 'b> Dec<'a, 'b> {
     }
 
     /// The router pays the PoolManager `amount` of `c` from its own balance.
-    fn router_pays(&mut self, c: Asset, amount: Option<U256>) {
+    /// `upper`: `amount` is only an upper bound (None = unknown amount).
+    fn router_pays(&mut self, c: Asset, amount: Option<U256>, upper: bool) {
         match amount {
+            Some(a) if upper => self.spend_up_to(c, &a),
             Some(a) => self.held.sub(c, &a),
             None => {
+                // Unknown share of the balance: nothing lower-bounded is left.
+                self.mark_loose(c);
                 self.held.take(c);
             }
         }
@@ -862,7 +930,12 @@ impl<'a, 'b> Dec<'a, 'b> {
                     // router's ETH, whoever the payer is.
                     self.uses_router_eth = true;
                     self.heading(label, "Pay pool, from router's ETH");
-                    self.router_pays(c, Some(max_amount));
+                    // An exact debt (exact-in swap, no hooks) is what is
+                    // paid; the router then holds an exact remainder.
+                    match st.exact_debt(c) {
+                        Some(d) if d <= max_amount => self.router_pays(c, Some(d), false),
+                        _ => self.router_pays(c, Some(max_amount), true),
+                    }
                 } else {
                     self.heading(label, "Pay pool, from you");
                     self.add_send(c, &max_amount, true)?;
@@ -891,7 +964,7 @@ impl<'a, 'b> Dec<'a, 'b> {
                         return None;
                     }
                     self.field("Amount", "router's entire balance".into());
-                    self.router_pays(c, None);
+                    self.take_all(c);
                 } else if amount.is_zero() {
                     // OPEN_DELTA: whatever the router owes at this point.
                     self.field("Amount", "all that is owed".into());
@@ -900,8 +973,10 @@ impl<'a, 'b> Dec<'a, 'b> {
                         let bound = bound?;
                         self.amount_field("At most", &c, &bound);
                         self.add_send(c, &bound, true)?;
+                    } else if let Some(d) = st.exact_debt(c) {
+                        self.router_pays(c, Some(d), false);
                     } else {
-                        self.router_pays(c, bound);
+                        self.router_pays(c, bound, true);
                     }
                     st.set_debt(c, Some(U256::ZERO));
                 } else {
@@ -909,7 +984,7 @@ impl<'a, 'b> Dec<'a, 'b> {
                     if payer_is_user {
                         self.add_send(c, &amount, false)?;
                     } else {
-                        self.router_pays(c, Some(amount));
+                        self.router_pays(c, Some(amount), false);
                     }
                     let d = st.debt(c).map(|d| d.saturating_sub(&amount));
                     st.set_debt(c, d);
@@ -941,7 +1016,7 @@ impl<'a, 'b> Dec<'a, 'b> {
                     self.amount_field("Amount", &c, &amount);
                     st.credit.sub(c, &amount);
                     // Taking more than the credit leaves a debt to settle.
-                    st.add_debt(c, &amount);
+                    st.add_debt(c, &amount, false);
                     amount
                 };
                 self.who_field("To", to);
@@ -997,7 +1072,7 @@ impl<'a, 'b> Dec<'a, 'b> {
                 if hooked {
                     st.set_debt(cin, None);
                 } else {
-                    st.add_debt(cin, amount);
+                    st.add_debt(cin, amount, true);
                 }
             }
             self.amount_field("Min out", &cout, limit);
@@ -1020,7 +1095,7 @@ impl<'a, 'b> Dec<'a, 'b> {
             self.amount_field("Max in", &cin, limit);
             // The router checks the input against amountInMaximum.
             st.credit.sub(cin, limit);
-            st.add_debt(cin, limit);
+            st.add_debt(cin, limit, false);
         }
         // Intermediate currencies of hooked multi-hop routes can end up owed.
         if hooked {
@@ -1062,6 +1137,8 @@ pub fn decode(ur: &'static UniversalRouter, value: u128, data: &[u8], ctx: &EthC
         recv: Book::default(),
         held: Book::default(),
         uses_router_eth: false,
+        loose: Vec::new(),
+        fees: Vec::new(),
         swaps: 0,
         commands: 0,
     };
@@ -1105,6 +1182,41 @@ pub fn decode(ur: &'static UniversalRouter, value: u128, data: &[u8], ctx: &EthC
     // anyone can sweep it.
     if value != 0 && !d.uses_router_eth {
         out.badge(Badge::ValueToContract);
+    }
+    // Anything the router still holds when the call ends is free for the
+    // next caller to take (the router keeps no per-user balances).
+    let mut left = Vec::new();
+    for (a, v) in d.held.0.clone() {
+        if !v.is_zero() {
+            let s = d.amount(&a, &v);
+            left.push(if d.loose.contains(&a) { format!("at least {}", s) } else { s });
+        } else if d.loose.contains(&a) {
+            left.push(format!("unknown amount of {}", d.name(&a)));
+        }
+    }
+    for a in d.loose.clone() {
+        if !d.held.0.iter().any(|(x, _)| *x == a) {
+            left.push(format!("unknown amount of {}", d.name(&a)));
+        }
+    }
+    if !left.is_empty() {
+        out.field("Left in router", left.join("\n"));
+        out.badge(Badge::FundsLeftInRouter);
+    }
+    // Several portions of at most 1% each can add up to much more, also when
+    // they are split across assets (1% in ETH + 1% in WETH is 2% of the
+    // trade). Sum every third-party share, whatever the asset.
+    let total: u64 = d.fees.iter().map(|(_, b)| *b).sum();
+    if total > MAX_FEE_BIPS {
+        let pct = |b: u64| if b > BIPS { "100%".to_string() } else { bips_pct(b as u32) };
+        let mut lines = vec![format!("up to {} of the trade", pct(total))];
+        if d.fees.len() > 1 {
+            for (a, b) in d.fees.clone() {
+                lines.push(format!("{} of {}", pct(b), d.name(&a)));
+            }
+        }
+        out.field("Fees total", lines.join("\n"));
+        out.badge(Badge::FeesTotal(pct(total)));
     }
     out.fields.extend(d.out.fields);
     for b in d.out.badges {
