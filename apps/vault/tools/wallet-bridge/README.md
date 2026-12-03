@@ -71,6 +71,7 @@ unverified* — the device cannot check it.
 |---|---|---|
 | `get_info` | – | `{device, app, protocol, methods, chains}` (immediate, no approval) |
 | `get_accounts` | `chain`: `eth` \| `btc` \| `sui` | `{chain, accounts:[address], public_keys?:[hex]}` (btc also `network`) |
+| `show_address` | `chain`, `address` (required) | no password. The device shows that address (grouped in fours, and as a QR code), its wallet, path and public key, then asks "Does it match the address on your computer screen?". Yes: `{chain, address, public_key, path, wallet, matches: true}`; No: `rejected`. An address that no wallet on the device has: `wrong_account`, and the device warns that it is NOT its own |
 | `sign_message` | `chain`, `message_hex` (0x-hex, ≤ 2048 bytes), `format` (btc only: `bip322` default, or `legacy`), `address`? | `{address, signature}` |
 | `sign_typed_data` | `chain: "eth"`, `typed_data`: EIP-712 v4 JSON, `address`? | `{address, signature}` |
 | `blob_put` (v2) | `blob` (SHA-256 hex of the whole payload), `offset`, `total`, `data_b64` | `{received}` (immediate, no approval) |

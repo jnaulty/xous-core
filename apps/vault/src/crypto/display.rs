@@ -71,6 +71,19 @@ pub fn paginate(title: &str, text: &str) -> Vec<String> {
         .collect()
 }
 
+/// An address or key in groups of four, for comparing by eye: "0x" stays
+/// on its own ("0x f39F d6e5 ..."), anything else is grouped from the start
+/// ("bc1q 4qw4 ..."). The extension uses the same rule.
+pub fn group4(s: &str) -> String {
+    let (head, rest) = match s.strip_prefix("0x") {
+        Some(r) => ("0x ", r),
+        None => ("", s),
+    };
+    let groups: Vec<String> =
+        rest.as_bytes().chunks(4).map(|c| String::from_utf8_lossy(c).into_owned()).collect();
+    format!("{}{}", head, groups.join(" "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,5 +127,13 @@ mod tests {
         let mut out = Vec::new();
         wrap_line("the quick brown fox jumps over the lazy dog again and again", 34, &mut out);
         assert!(out.iter().all(|l| l.len() <= 34 && !l.starts_with(' ')));
+    }
+
+    #[test]
+    fn group4_rule() {
+        assert_eq!(super::group4("0xf39Fd6e5"), "0x f39F d6e5");
+        assert_eq!(super::group4("bc1q4qw42s"), "bc1q 4qw4 2s");
+        assert_eq!(super::group4("abc"), "abc");
+        assert_eq!(super::group4("0x"), "0x ");
     }
 }

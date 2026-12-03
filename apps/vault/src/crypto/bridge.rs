@@ -31,6 +31,11 @@
 //! answers error "wrong_account" without signing. The review always names the
 //! wallet that will sign.
 //!
+//! `show_address {chain, address}` (no password) shows one of the device's
+//! own addresses with its QR code, path and public key and asks whether it
+//! matches the computer's; yes -> `{.., "matches": true}`, no -> "rejected",
+//! an address no wallet here has -> "wrong_account" with an on-screen warning.
+//!
 //! Errors from the approval UI: "rejected" status (the user said no or
 //! cancelled), "wrong_password" (three wrong passwords), "cancelled",
 //! "expired", "wrong_account", "no_wallet", "no_wallet_for_chain" (wallets
@@ -150,6 +155,9 @@ pub enum Payload {
 pub enum Method {
     GetInfo,
     GetAccounts { chain: Chain },
+    /// Show one of the device's own addresses (params.address, required) with
+    /// its public key and path, so the user can compare it with the computer.
+    ShowAddress { chain: Chain },
     SignMessage { chain: Chain, message: Vec<u8>, btc_format: BtcFormat },
     SignTypedData { typed: TypedData },
     /// Immediate: handled on the USB thread by `BridgeState::blob_put`.
@@ -168,6 +176,7 @@ impl Method {
         match self {
             Method::GetInfo => "get_info",
             Method::GetAccounts { .. } => "get_accounts",
+            Method::ShowAddress { .. } => "show_address",
             Method::SignMessage { .. } => "sign_message",
             Method::SignTypedData { .. } => "sign_typed_data",
             Method::BlobPut { .. } => "blob_put",
@@ -206,7 +215,7 @@ pub fn info_response() -> Vec<u8> {
             "protocol": PROTOCOL_VERSION,
             "protocols": [1, 2],
             "methods": [
-                "get_info", "get_accounts", "sign_message", "sign_typed_data", "blob_put", "sign_transaction",
+                "get_info", "get_accounts", "show_address", "sign_message", "sign_typed_data", "blob_put", "sign_transaction",
                 "pack_install", "pack_list", "pack_remove", "signer_add", "signer_remove"
             ],
             "chains": ["eth", "btc", "sui"],
@@ -262,6 +271,12 @@ pub fn parse_request(payload: &[u8]) -> Result<Request, String> {
     let method = match method {
         "get_info" => Method::GetInfo,
         "get_accounts" => Method::GetAccounts { chain: chain()? },
+        "show_address" => {
+            if account.is_none() {
+                return Err("bad_address".into());
+            }
+            Method::ShowAddress { chain: chain()? }
+        }
         "sign_message" => {
             let chain = chain()?;
             let message = params
@@ -979,6 +994,21 @@ mod tests {
         }
         assert_eq!(split_objects_blob(&b).unwrap(), vec![b"ab".to_vec(), vec![], b"xyz".to_vec()]);
         assert!(split_objects_blob(&b[..b.len() - 1]).is_err());
+    }
+
+    #[test]
+    fn test_show_address() {
+        let r = req(r#"{"v":1,"method":"show_address","params":{"chain":"eth","address":"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}}"#)
+            .unwrap();
+        assert!(matches!(r.method, Method::ShowAddress { chain: Chain::Eth }));
+        assert_eq!(r.account.as_deref(), Some("0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"));
+        // The address is required, and must look like one.
+        assert_eq!(req(r#"{"v":1,"method":"show_address","params":{"chain":"sui"}}"#).unwrap_err(), "bad_address");
+        assert_eq!(
+            req(r#"{"v":1,"method":"show_address","params":{"chain":"btc","address":"bc1q x"}}"#).unwrap_err(),
+            "bad_address"
+        );
+        assert!(String::from_utf8(info_response()).unwrap().contains("show_address"));
     }
 
     #[test]

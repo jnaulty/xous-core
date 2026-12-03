@@ -74,7 +74,7 @@ pub fn create_submenu(vault_conn: xous::CID, actions_conn: xous::CID, menu_mgr: 
     });
     #[cfg(feature = "crypto-wallet")]
     menu_items.push(MenuItem {
-        name: String::from("View Addresses"),
+        name: String::from("Receive"),
         action_conn: Some(vault_conn),
         action_opcode: VaultOp::MenuViewAddressStage1.to_u32().unwrap(),
         action_payload: MenuPayload::Scalar([0, 0, 0, 0]),

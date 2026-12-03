@@ -153,6 +153,10 @@ class WalletBridge:
     def get_accounts(self, chain, **kw):
         return self.request("get_accounts", {"chain": chain}, **kw)
 
+    def show_address(self, chain, address, **kw):
+        """Ask the device to show one of its own addresses for comparison."""
+        return self.request("show_address", {"chain": chain, "address": address}, **kw)
+
     def sign_message(self, chain, message: bytes, fmt=None, **kw):
         params = {"chain": chain, "message_hex": "0x" + message.hex()}
         if fmt:
@@ -234,6 +238,9 @@ def main(argv=None):
     sub.add_parser("info")
     a = sub.add_parser("accounts")
     a.add_argument("--chain", required=True, choices=["eth", "btc", "sui"])
+    sa_ = sub.add_parser("show-address", help="show one of the device's addresses on its screen to compare")
+    sa_.add_argument("--chain", required=True, choices=["eth", "btc", "sui"])
+    sa_.add_argument("address")
     m = sub.add_parser("sign-message")
     m.add_argument("--chain", required=True, choices=["eth", "btc", "sui"])
     m.add_argument("--format", choices=["bip322", "legacy"])
@@ -252,7 +259,7 @@ def main(argv=None):
     g = pr.add_mutually_exclusive_group(required=True)
     g.add_argument("--protocol")
     g.add_argument("--all", action="store_true")
-    sa = sub.add_parser("signer-add", help="(refused by current firmware: add signers on the device, Crypto menu > Pack signers)")
+    sa = sub.add_parser("signer-add", help="(refused by current firmware: add signers on the device, Crypto menu > Wallet settings > Pack signers)")
     sa.add_argument("--name", required=True)
     sa.add_argument("pubkey_hex")
     sr = sub.add_parser("signer-remove")
@@ -272,6 +279,8 @@ def main(argv=None):
             out = bridge.get_info()
         elif args.cmd == "accounts":
             out = bridge.get_accounts(args.chain, **kw)
+        elif args.cmd == "show-address":
+            out = bridge.show_address(args.chain, args.address, **kw)
         elif args.cmd == "sign-message":
             msg = bytes.fromhex(args.message.removeprefix("0x")) if args.hex else args.message.encode()
             out = bridge.sign_message(args.chain, msg, args.format, **kw)

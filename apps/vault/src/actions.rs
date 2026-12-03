@@ -2205,169 +2205,199 @@ impl<'a> ActionManager<'a> {
     }
 
     #[cfg(feature = "crypto-wallet")]
+    /// Item menu > Receive: the wallet's first address for one coin, grouped
+    /// for reading and as a QR code, then its path and public key. Uses the
+    /// cached addresses (D6); asks for the password only when the cache is
+    /// empty. Only the first address (index 0) is offered: it is the one the
+    /// device signs with, so funds sent elsewhere couldn't be spent yet.
     pub(crate) fn menu_view_address_stage2(&mut self, entry: SelectedEntry) {
-        use crate::crypto::{
-            Chain, EncryptedSeed, ExtendedKey, KeyDerivationType, SeedEncryption, SuiEd25519Signer,
-        };
-        use bip39::Mnemonic;
-
-        log::debug!("***CRYPTO*** View Address Stage 2 - processing entry: {}", entry.description);
-
-        // Verify this is a crypto entry
         if entry.mode != VaultMode::Crypto {
-            log::debug!("***CRYPTO*** Invalid entry mode: {:?}", entry.mode);
             self.report_err("Invalid entry type", None::<std::io::Error>);
             return;
         }
-
-        log::debug!("***CRYPTO*** Loading seed record...");
-
-        // Get the crypto seed record
-        let guid = entry.key_guid.as_str();
-        let storage = self.storage.borrow_mut();
         let record: storage::CryptoSeedRecord =
-            match storage.get_record(&storage::ContentKind::CryptoSeed, guid) {
-                Ok(record) => {
-                    log::debug!("***CRYPTO*** Record loaded successfully");
-                    record
-                }
-                Err(error) => {
-                    log::debug!("***CRYPTO*** Failed to load record: {:?}", error);
-                    self.report_err("Failed to load wallet", Some(error));
+            match self.storage.borrow_mut().get_record(&storage::ContentKind::CryptoSeed, entry.key_guid.as_str()) {
+                Ok(r) => r,
+                Err(e) => {
+                    self.report_err("Failed to load wallet", Some(e));
                     return;
                 }
             };
-        drop(storage);
-
-        log::debug!("***CRYPTO*** Prompting for password...");
-
-        // Prompt for password to decrypt the seed
-        // Masked entry; held in Zeroizing so it is wiped on drop. Empty = cancel.
-        let password = match self.prompt_seed_password(&format!("Enter password to decrypt wallet:\n{}", entry.description)) {
-            Some(pw) => pw,
-            None => return,
-        };
-        log::debug!("***CRYPTO*** Password received");
-
-        // Decrypt the mnemonic
-        log::debug!("***CRYPTO*** Parsing encrypted seed...");
-        let encrypted_seed = match EncryptedSeed::from_bytes(&record.mnemonic_encrypted) {
-            Ok(seed) => {
-                log::debug!("***CRYPTO*** Encrypted seed parsed successfully");
-                seed
-            }
-            Err(e) => {
-                log::debug!("***CRYPTO*** Failed to parse encrypted seed: {:?}", e);
-                self.report_err("Invalid encrypted seed format", Some(e));
+        let options: Vec<(String, String)> = self
+            .receive_chains()
+            .into_iter()
+            .filter(|(_, key)| Self::wallet_has_chain(&record, key))
+            .collect();
+        let (label, key) = match options.len() {
+            0 => {
+                self.modals
+                    .show_notification("This wallet has no Sui, Ethereum\nor Bitcoin network.", None)
+                    .ok();
                 return;
             }
-        };
-
-        log::debug!("***CRYPTO*** Decrypting seed...");
-        let decrypted_bytes = match SeedEncryption::decrypt(&encrypted_seed, &password) {
-            Ok(bytes) => {
-                log::debug!("***CRYPTO*** Seed decrypted successfully, length: {}", bytes.len());
-                bytes
+            1 => options[0].clone(),
+            _ => {
+                const BACK: &str = "Back";
+                let mut items: Vec<&str> = options.iter().map(|(l, _)| l.as_str()).collect();
+                items.push(BACK);
+                self.modals.add_list(items).expect("couldn't build list");
+                let choice = match self.modals.get_radiobutton("Receive which coin?") {
+                    Ok(c) if c != BACK => c,
+                    _ => return,
+                };
+                match options.iter().find(|(l, _)| *l == choice) {
+                    Some(o) => o.clone(),
+                    None => return,
+                }
             }
-            Err(e) => {
-                log::debug!("***CRYPTO*** Failed to decrypt seed: {:?}", e);
-                self.report_err("Failed to decrypt seed (wrong password?)", Some(e));
+        };
+        if self.get_pref(&Self::addr_pref_key(&record, &key)).is_none() {
+            // Not cached yet: unlocking derives and caches every address.
+            if self.unlock_bip39_seed(&record, &entry.description).is_none() {
                 return;
-            }
-        };
-
-        log::debug!("***CRYPTO*** Converting to UTF-8 string...");
-        let mnemonic_str = match utf8_to_zeroizing(decrypted_bytes.as_slice()) {
-            Ok(s) => {
-                log::debug!("***CRYPTO*** UTF-8 conversion successful");
-                s
-            }
-            Err(e) => {
-                log::debug!("***CRYPTO*** UTF-8 conversion failed: {:?}", e);
-                self.report_err("Invalid mnemonic format", Some(e));
-                return;
-            }
-        };
-
-        log::debug!("***CRYPTO*** Parsing mnemonic...");
-        let mnemonic = match Mnemonic::parse(mnemonic_str.as_str()) {
-            Ok(m) => {
-                log::debug!("***CRYPTO*** Mnemonic parsed successfully");
-                m
-            }
-            Err(e) => {
-                log::debug!("***CRYPTO*** Mnemonic parsing failed: {:?}", e);
-                self.report_err("Invalid mnemonic", Some(e));
-                return;
-            }
-        };
-
-        // Derive Sui key (m/44'/784'/0'/0'/0')
-        log::debug!("***CRYPTO*** Deriving master key from seed...");
-        let seed = zeroize::Zeroizing::new(mnemonic.to_seed(""));
-        let master_key = match ExtendedKey::from_seed(&seed[..], KeyDerivationType::Ed25519) {
-            Ok(key) => {
-                log::debug!("***CRYPTO*** Master key derived successfully");
-                key
-            }
-            Err(e) => {
-                log::debug!("***CRYPTO*** Master key derivation failed: {:?}", e);
-                self.report_err("Key derivation failed", Some(e));
-                return;
-            }
-        };
-
-        let sui_path = Chain::Sui.standard_path(record.default_account, 0, 0);
-        log::debug!("***CRYPTO*** Deriving Sui key at path: {}", sui_path);
-
-        let sui_key = match master_key.derive_path(&sui_path) {
-            Ok(key) => {
-                log::debug!("***CRYPTO*** Sui key derived successfully");
-                key
-            }
-            Err(e) => {
-                log::debug!("***CRYPTO*** Sui key derivation failed: {:?}", e);
-                self.report_err("Failed to derive Sui key", Some(e));
-                return;
-            }
-        };
-
-        // Create Sui signer and get address
-        log::debug!("***CRYPTO*** Creating Sui signer...");
-        let signer = match SuiEd25519Signer::new(&sui_key) {
-            Ok(s) => {
-                log::debug!("***CRYPTO*** Sui signer created successfully");
-                s
-            }
-            Err(e) => {
-                log::debug!("***CRYPTO*** Sui signer creation failed: {:?}", e);
-                self.report_err("Failed to create Sui signer", Some(e));
-                return;
-            }
-        };
-
-        let address_str = signer.address_string();
-        log::debug!("***CRYPTO*** Address generated: {}", address_str);
-
-        // A Sui address is identical on all networks (mainnet/testnet/devnet), so
-        // we don't label it with one. Render the address as a scannable QR via the
-        // notification's native qrtext support.
-        log::debug!("***CRYPTO*** Displaying address...");
-        let message = format!(
-            "Sui Address (Account {}):\n\n{}\n\nDerivation Path:\n{}\n\nScan the QR code to receive funds.",
-            record.default_account, address_str, sui_path
-        );
-
-        match self.modals.show_notification(&message, Some(&address_str)) {
-            Ok(_) => log::debug!("***CRYPTO*** Notification displayed successfully"),
-            Err(e) => {
-                log::debug!("***CRYPTO*** Notification failed: {:?}", e);
-                // Try a shorter version if it fails
-                let short_message = format!("Sui Address:\n\n{}\n\nPath: {}", address_str, sui_path);
-                self.modals.show_notification(&short_message, None).ok();
             }
         }
-        log::debug!("***CRYPTO*** View Address completed!");
+        let address = match self.get_pref(&Self::addr_pref_key(&record, &key)) {
+            Some(a) => a,
+            None => {
+                self.report_err("Could not derive the address", None::<std::io::Error>);
+                return;
+            }
+        };
+        // Text and QR on separate screens: together they don't fit.
+        self.modals
+            .show_notification(
+                &format!(
+                    "Receive {} (account {})\n\n{}\n\nCompare it group by group.\nNext: the same address as a\nQR code.",
+                    label,
+                    record.default_account,
+                    crate::crypto::display::group4(&address)
+                ),
+                None,
+            )
+            .ok();
+        self.modals.show_notification(&format!("{} address", label), Some(&address)).ok();
+        const DETAILS: &str = "Show path and public key";
+        const DONE: &str = "Done";
+        self.modals.add_list(vec![DETAILS, DONE]).expect("couldn't build list");
+        if self.modals.get_radiobutton(&format!("Receive {}", label)).as_deref() == Ok(DETAILS) {
+            self.show_paged("Address details", &self.address_details(&record, &key, &label, &address));
+        }
+    }
+
+    /// Coins the Receive screen and `show_address` handle: (label, chain key).
+    #[cfg(feature = "crypto-wallet")]
+    fn receive_chains(&self) -> Vec<(String, String)> {
+        let net = self.get_btc_network();
+        let btc = if net == crate::crypto::btc::BtcNetwork::Mainnet {
+            "Bitcoin".to_string()
+        } else {
+            format!("Bitcoin ({})", net.name())
+        };
+        vec![("Sui".into(), "sui".into()), ("Ethereum".into(), "eth".into()), (btc, self.btc_addr_chain())]
+    }
+
+    /// Derivation path of a wallet's first address for a chain key.
+    #[cfg(feature = "crypto-wallet")]
+    fn first_address_path(&self, record: &storage::CryptoSeedRecord, key: &str) -> String {
+        use crate::crypto::Chain;
+        let a = record.default_account;
+        match key {
+            "eth" => Chain::Ethereum.standard_path(a, 0, 0),
+            "sui" => Chain::Sui.standard_path(a, 0, 0),
+            _ => self.get_btc_network().bip84_path(a, 0),
+        }
+    }
+
+    /// Wallet, path, address and public key, grouped for comparing by eye.
+    #[cfg(feature = "crypto-wallet")]
+    fn address_details(&self, record: &storage::CryptoSeedRecord, key: &str, label: &str, address: &str) -> String {
+        use crate::crypto::display::group4;
+        let pubkey = match self.get_pref(&Self::pub_pref_key(record, key)) {
+            Some(p) => group4(&p),
+            None => "(shown after the wallet is\nnext unlocked)".to_string(),
+        };
+        format!(
+            "Wallet: {}\n{}, account {}, first address\nPath: {}\n\nAddress:\n{}\n\nPublic key:\n{}",
+            record.name,
+            label,
+            record.default_account,
+            self.first_address_path(record, key),
+            group4(address),
+            pubkey
+        )
+    }
+
+    /// Bridge `show_address`: show one of this device's addresses (QR, path,
+    /// public key) so the user can compare it with what the computer shows.
+    /// No password: only cached public data is used. An address that no
+    /// wallet here has is "wrong_account", with a warning on the screen.
+    #[cfg(feature = "crypto-wallet")]
+    fn bridge_show_address(
+        &self,
+        chain: crate::crypto::bridge::Chain,
+        header: &str,
+        address: &str,
+    ) -> crate::crypto::bridge::Outcome {
+        use crate::crypto::bridge::{Chain as BChain, Outcome};
+        use crate::crypto::display::group4;
+        let key = if chain == BChain::Btc { self.btc_addr_chain() } else { chain.key().to_string() };
+        let label = self.receive_chains().into_iter().find(|(_, k)| *k == key).map(|(l, _)| l).unwrap_or_default();
+        let records = match self.bridge_wallets_for(&key) {
+            Ok(r) if r.is_empty() => return Outcome::Error("no_wallet".into()),
+            Ok(r) => r,
+            Err(o) => return o,
+        };
+        let record = match self.wallet_for_address(&records, &key, address) {
+            Some(i) => &records[i],
+            None => {
+                let unchecked: Vec<&str> = records
+                    .iter()
+                    .filter(|r| self.get_pref(&Self::addr_pref_key(r, &key)).is_none())
+                    .map(|r| r.name.as_str())
+                    .collect();
+                self.bridge_note(&format!(
+                    "WARNING\n\nThe computer shows this\n{} address:\n{}\n\nIt is NOT an address of this\nPrecursor. Don't use it.{}",
+                    label,
+                    group4(address.trim()),
+                    if unchecked.is_empty() {
+                        String::new()
+                    } else {
+                        format!(
+                            "\n\nNot checked (not unlocked since\nthe last update): {}.\nIf it could be from there, open\nReceive on it once and retry.",
+                            unchecked.join(", ")
+                        )
+                    }
+                ));
+                return Outcome::Error("wrong_account".into());
+            }
+        };
+        let shown = self.get_pref(&Self::addr_pref_key(record, &key)).unwrap_or_else(|| address.to_string());
+        self.modals.show_notification(&format!("Verify: {} address", label), Some(&shown)).ok();
+        self.show_paged(
+            "Verify address",
+            &format!("{}{}", header, self.address_details(record, &key, &label, &shown)),
+        );
+        if let Err(o) = self.bridge_live() {
+            return o;
+        }
+        const YES: &str = "Yes, it matches";
+        const NO: &str = "No, it's different";
+        self.modals.add_list(vec![YES, NO]).expect("couldn't build list");
+        match self.modals.get_radiobutton("Does it match the address\non your computer screen?").as_deref() {
+            Ok(YES) => Outcome::Ok(serde_json::json!({
+                "chain": chain.key(),
+                "address": shown,
+                "public_key": self.get_pref(&Self::pub_pref_key(record, &key)),
+                "path": self.first_address_path(record, &key),
+                "wallet": record.name,
+                "matches": true,
+            })),
+            _ => {
+                self.bridge_note("You said the addresses differ.\nDon't use the address the\ncomputer shows: it may be\ncompromised.");
+                Outcome::Rejected
+            }
+        }
     }
 
     #[cfg(feature = "crypto-wallet")]
@@ -3579,6 +3609,9 @@ networks.", name));
             }
             Method::SignTypedData { typed } => {
                 return self.bridge_sign_typed_data(typed, &header, req.account.as_deref());
+            }
+            Method::ShowAddress { chain } => {
+                return self.bridge_show_address(*chain, &header, req.account.as_deref().unwrap_or(""));
             }
             Method::GetAccounts { chain } => match self.bridge_cached_accounts(*chain, &header) {
                 Ok(o) => return o,
