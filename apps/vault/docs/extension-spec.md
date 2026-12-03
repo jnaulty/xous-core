@@ -552,7 +552,7 @@ Trusted: device. Untrusted: everything here. Goal: the extension adds no path to
 | # | Threat | Mitigation | Residual |
 |---|---|---|---|
 | X-T1 | Page spoofs origin in a message | SW uses `port.sender.origin` / `sender.tab.url`; messages carry no identity fields | none |
-| X-T2 | Malicious dapp spams requests (fatigue, DoS) | per-origin 1 pending, queue cap 8, rate limit 3 signing requests/min/origin → auto-reject with notice | user can still approve junk |
+| X-T2 | Malicious dapp spams requests (fatigue, DoS) | per-origin 1 pending, queue cap 8, rate limit 6 signing requests/min/origin → auto-reject with notice (was 3: approve + Permit2 + swap already used it up); connect prompts: 1 per site, 8 total, withdrawn when the requesting tab closes (built 2026-12-03) | user can still approve junk |
 | X-T3 | Phishing site that looks like a real dapp | origin shown in punycode (`xn--…`) on UI and device; first-visit badge; optional blocklist (X8); device shows decoded truth | user approves a real-but-malicious tx |
 | X-T4 | Compromised extension / host shows benign preview but sends a different tx | device decodes the bytes it signs; UI tells users the device screen is authoritative; digest comparison line | user reading only the computer screen |
 | X-T5 | Other local process or extension talks to the native host | `allowed_origins`/`allowed_extensions` pinned to store id(s); host also checks argv[1] | any local malware can open the HID device itself → device approval is the only gate (by design) |
@@ -776,6 +776,9 @@ Preset bundles, e.g. **Sui DeFi** = DeepBook v3, Cetus (CLMM, integrate, aggrega
 | Approval timeout | 10 min default, 30 max | password + paged review + typed yes |
 | Busy retry | every 2 s, 60 s max | |
 | Queue | 8 global, 1/origin | |
+| Signing rate | 6 / min / origin | X-T2 |
+| Connect prompts | 1 per site, 8 total; withdrawn when the tab closes | X-T2 |
+| Device fee warning | max fee > 0.05 ETH (Ethereum, Sepolia) / > 0.005 ETH (Base, Base Sepolia) → `HIGH NETWORK FEE` + typed yes; > 10 % of value → info note | device (2026-12-03) |
 | Native port idle close | 60 s | |
 | Max ETH fee | 500 gwei | device cap |
 | Pack entry validity | 60 d valid · 60–180 d "OLD PACK" · > 180 d ignored | owner D3 (device enforces) |
@@ -881,7 +884,7 @@ Gaps or conflicts found while integrating with `clear-signing-spec.md` and bridg
 | FB-15 | Origin is the only requester info | users can't tell injected vs WalletConnect vs CLI | optional `client` field (≤ 32 chars, e.g. "{{Ext}} 0.3 · WalletConnect"), also labelled unverified |
 | FB-16 | `get_accounts` always prompts for the password (v1 code) | refreshing addresses is heavy | **resolved by owner D6** (address cache outside the password); remaining ask: return the cached addresses for all chains and accounts in one yes/no |
 | FB-17 | No PSBT method; owner D8 adopts PSBT signing | BTC dapp phase blocked | add `sign_psbt` (shape in §3.5), with `blob` support, input/output/fee review, change detection from BIP-32 derivations, SIGHASH_ALL only; `get_accounts {chain:"btc"}` returns `public_key` and derivation path |
-| FB-18 | D2 replaces firmware pack keys with "enclave-attested service key + user keys", but Nautilus enclave keys are ephemeral (new key per boot [V]) and enrolment on the device is unspecified | extension can't know which keys the device accepts | options: (a) device pins AWS Nitro root + allowed PCR sets and verifies the attestation document carried in the `pack_install` blob (P-384 ECDSA + CBOR/COSE on device; new parser surface); (b) an offline Dendritic root key certifies each enclave key after checking its attestation (simple device check, but the root key is a trust root again); (c) treat the service key like a user signer (`signer_add` on each rotation). Extension supports all three (attestation is verified and displayed either way). Recommend (a) with PCR sets updatable only via `signer_add`-style typed `trust` |
+| FB-18 | (See [`pack-program.md`](pack-program.md) §5: staged plan, recommends an offline-root certificate first.) D2 replaces firmware pack keys with "enclave-attested service key + user keys", but Nautilus enclave keys are ephemeral (new key per boot [V]) and enrolment on the device is unspecified | extension can't know which keys the device accepts | options: (a) device pins AWS Nitro root + allowed PCR sets and verifies the attestation document carried in the `pack_install` blob (P-384 ECDSA + CBOR/COSE on device; new parser surface); (b) an offline Dendritic root key certifies each enclave key after checking its attestation (simple device check, but the root key is a trust root again); (c) treat the service key like a user signer (`signer_add` on each rotation). Extension supports all three (attestation is verified and displayed either way). Recommend (a) with PCR sets updatable only via `signer_add`-style typed `trust` |
 | FB-19 | D10 older-version warnings need the pack to carry older package IDs per protocol | extension must recognise them too | ensure `Name`/older-ID entries carry the protocol name and "superseded by <latest id>" so both device and extension derive the nudge from signed data |
 | FB-20 | D3 age rules use `issued_at`-derived validity; the device spec §2.4 still describes `expires_at` + `clock_floor` | which timestamp drives the 60/180-day thresholds is ambiguous | define: age = `now − header.issued_at` (entry may shorten), thresholds 60 / 180 days; `clock_floor` still prevents RTC rollback |
 
