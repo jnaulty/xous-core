@@ -138,6 +138,14 @@ pub fn create_submenu(vault_conn: xous::CID, actions_conn: xous::CID, menu_mgr: 
     });
     #[cfg(feature = "crypto-wallet")]
     menu_items.push(MenuItem {
+        name: String::from("Pack signers"),
+        action_conn: Some(actions_conn),
+        action_opcode: ActionOp::MenuPackSigners.to_u32().unwrap(),
+        action_payload: MenuPayload::Scalar([0, 0, 0, 0]),
+        close_on_select: true,
+    });
+    #[cfg(feature = "crypto-wallet")]
+    menu_items.push(MenuItem {
         name: String::from("Blind signing"),
         action_conn: Some(actions_conn),
         action_opcode: ActionOp::MenuBlindSigning.to_u32().unwrap(),

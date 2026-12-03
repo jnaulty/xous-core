@@ -1,13 +1,14 @@
-//! Wallet bridge protocol v1: host <-> device signing requests over USB.
+//! Wallet bridge protocol (v1 and v2): host <-> device signing requests over USB.
 //!
 //! Transport: CTAPHID vendor commands on the vault's FIDO interface (no USB
 //! mode switch; coexists with FIDO2/U2F). One CTAPHID message carries one JSON
-//! document (max 7609 bytes, the CTAPHID message limit).
+//! document (max 7609 bytes, the CTAPHID message limit). Hosted builds also
+//! listen on a Unix socket ($XDG_RUNTIME_DIR/vault-bridge.sock, mode 0600).
 //!
 //!   0x75 WALLET_REQUEST  host -> {"v":1,"method":..,"params":{..},"origin":".."}
 //!                        device -> immediate result (get_info) or
 //!                                  {"v":1,"status":"pending","request":<id>}
-//!   0x76 WALLET_POLL     host -> {"v":1,"request":<id>}
+//!   0x76 WALLET_POLL     host -> {"v":1,"request":<id>[,"cancel":true]}
 //!                        device -> {"v":1,"status":"pending"} |
 //!                                  {"v":1,"status":"ok","result":{..}} |
 //!                                  {"v":1,"status":"rejected"} |
@@ -17,6 +18,22 @@
 //! request, the UI thread asks for approval (and the wallet password), and the
 //! host polls. One request is in flight at a time; a new one while busy gets
 //! `{"status":"error","error":"busy"}`.
+//!
+//! A finished result stays readable (repeat polls return it again) until the
+//! next request replaces it. `"cancel":true` drops a request: at once if it is
+//! not on screen yet, otherwise the device stops before asking for the
+//! password and nothing is signed; polls then answer error "cancelled".
+//! A request expires the same way after REQUEST_TTL (error "expired").
+//!
+//! Optional `params.address` on signing requests names the account the host
+//! expects. With several wallets it picks the one whose remembered address
+//! matches; if none matches (or the signing key's address differs) the device
+//! answers error "wrong_account" without signing. The review always names the
+//! wallet that will sign.
+//!
+//! Errors from the approval UI: "rejected" status (the user said no or
+//! cancelled), "wrong_password" (three wrong passwords), "cancelled",
+//! "expired", "wrong_account", "no_wallet", "sender_mismatch".
 //!
 //! Trust model: the host is untrusted. The device re-parses and displays
 //! everything it signs; `origin` is shown but labelled "reported by host"
@@ -48,8 +65,11 @@
 //!                    install screen + yes/no (typed "yes" if anything is replaced)
 //!   pack_list        {}                  no approval (D5) -> {series:[..], signers:[..]}
 //!   pack_remove      {protocol} | {all:true}             -> {removed}
-//!   signer_add       {name, pubkey_hex}  typed "trust"   -> {fingerprint}
+//!   signer_add       refused over USB ("signer_add_on_device"): trust anchors
+//!                    are added on the device (Crypto menu > Pack signers).
 //!   signer_remove    {fingerprint}                       -> {removed}
+
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -79,6 +99,15 @@ impl Chain {
             "btc" | "bitcoin" => Some(Chain::Btc),
             "sui" => Some(Chain::Sui),
             _ => None,
+        }
+    }
+
+    /// Address-cache key ("eth", "sui"; BTC keys also carry the network).
+    pub fn key(&self) -> &'static str {
+        match self {
+            Chain::Eth => "eth",
+            Chain::Btc => "btc",
+            Chain::Sui => "sui",
         }
     }
 
@@ -144,6 +173,10 @@ pub struct Request {
     pub method: Method,
     /// Host-reported requester (e.g. "https://app.example.org"); unverified.
     pub origin: Option<String>,
+    /// Optional `params.address`: the account the host expects to sign.
+    /// Only picks which wallet answers (among those whose remembered address
+    /// matches); it never changes what is signed or shown.
+    pub account: Option<String>,
 }
 
 pub fn error_response(msg: &str) -> Vec<u8> {
@@ -203,6 +236,13 @@ pub fn parse_request(payload: &[u8]) -> Result<Request, String> {
     };
     let method = v.get("method").and_then(|m| m.as_str()).ok_or("missing_method")?;
     let params = v.get("params").cloned().unwrap_or(json!({}));
+    let account = match params.get("address") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(a)) if !a.is_empty() && a.len() <= 100 && a.bytes().all(|c| c.is_ascii_alphanumeric()) => {
+            Some(a.clone())
+        }
+        _ => return Err("bad_address".into()),
+    };
     let chain = || -> Result<Chain, String> {
         params.get("chain").and_then(|c| c.as_str()).and_then(Chain::parse).ok_or_else(|| "bad_chain".to_string())
     };
@@ -329,7 +369,7 @@ pub fn parse_request(payload: &[u8]) -> Result<Request, String> {
         }
         _ => return Err("unknown_method".into()),
     };
-    Ok(Request { method, origin })
+    Ok(Request { method, origin, account })
 }
 
 /// Reject ETH payloads the review would refuse anyway (type, encoding, chain).
@@ -467,9 +507,20 @@ struct Blob {
 #[derive(Debug, Clone)]
 enum Slot {
     Idle,
-    Pending { id: u32, request: Request, taken: bool },
+    Pending {
+        id: u32,
+        request: Request,
+        taken: bool,
+        /// The host cancelled it, or it expired: never deliver a result.
+        dead: Option<&'static str>,
+        since: Instant,
+    },
     Done { id: u32, outcome: Outcome },
 }
+
+/// How long a request stays answerable (matches the host's default approval
+/// timeout). After that the device drops it, even if the user approves.
+pub const REQUEST_TTL: Duration = Duration::from_secs(10 * 60);
 
 /// Single-request state shared between the USB thread and the UI thread.
 #[derive(Debug)]
@@ -478,11 +529,38 @@ pub struct BridgeState {
     next_id: u32,
     /// Finished blobs (by name) plus at most one in progress.
     blobs: Vec<Blob>,
+    ttl: Duration,
 }
 
 impl BridgeState {
     /// `seed` should be random so request ids aren't predictable across boots.
-    pub fn new(seed: u32) -> Self { BridgeState { slot: Slot::Idle, next_id: seed | 1, blobs: Vec::new() } }
+    pub fn new(seed: u32) -> Self { Self::with_ttl(seed, REQUEST_TTL) }
+
+    pub fn with_ttl(seed: u32, ttl: Duration) -> Self {
+        BridgeState { slot: Slot::Idle, next_id: seed | 1, blobs: Vec::new(), ttl }
+    }
+
+    /// Mark an expired pending request dead.
+    fn expire(&mut self) {
+        let ttl = self.ttl;
+        if let Slot::Pending { dead, since, .. } = &mut self.slot {
+            if dead.is_none() && since.elapsed() >= ttl {
+                *dead = Some("expired");
+            }
+        }
+    }
+
+    /// UI thread: may the user still act on request `id`? (`Err` = why not:
+    /// "cancelled" by the host, or "expired".) Check before asking for the
+    /// password and before signing.
+    pub fn live(&mut self, id: u32) -> Result<(), &'static str> {
+        self.expire();
+        match &self.slot {
+            Slot::Pending { id: pid, dead: None, .. } if *pid == id => Ok(()),
+            Slot::Pending { id: pid, dead: Some(why), .. } if *pid == id => Err(why),
+            _ => Err("cancelled"),
+        }
+    }
 
     fn staged_bytes(&self) -> usize { self.blobs.iter().map(|b| b.data.len()).sum() }
 
@@ -532,9 +610,13 @@ impl BridgeState {
 
     /// Queue a request; returns the pending response bytes and its id.
     pub fn submit(&mut self, mut request: Request) -> Result<(u32, Vec<u8>), Vec<u8>> {
+        self.expire();
         match self.slot {
+            // A dead request the UI never picked up can be replaced; one on
+            // screen keeps the slot until the user dismisses it.
+            Slot::Pending { taken: false, dead: Some(_), .. } => {}
             Slot::Pending { .. } => return Err(error_response("busy")),
-            // An unread result is dropped by a new request (the host gave up on it).
+            // A result is kept (polls repeat it) until the next request.
             Slot::Done { .. } | Slot::Idle => {}
         }
         // Resolve staged payloads now, so the UI thread only sees bytes.
@@ -561,13 +643,14 @@ impl BridgeState {
         self.blobs.clear();
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(2);
-        self.slot = Slot::Pending { id, request, taken: false };
+        self.slot = Slot::Pending { id, request, taken: false, dead: None, since: Instant::now() };
         Ok((id, json!({"v": PROTOCOL_VERSION, "status": "pending", "request": id}).to_string().into_bytes()))
     }
 
     /// UI thread: take the pending request to work on (once).
     pub fn take(&mut self) -> Option<(u32, Request)> {
-        if let Slot::Pending { id, request, taken } = &mut self.slot {
+        self.expire();
+        if let Slot::Pending { id, request, taken, dead: None, .. } = &mut self.slot {
             if !*taken {
                 *taken = true;
                 return Some((*id, request.clone()));
@@ -576,32 +659,60 @@ impl BridgeState {
         None
     }
 
-    /// UI thread: record the outcome for request `id`.
-    pub fn complete(&mut self, id: u32, outcome: Outcome) {
-        if let Slot::Pending { id: pid, .. } = self.slot {
-            if pid == id {
+    /// UI thread: record the outcome for request `id`. Returns false when
+    /// the request was cancelled or expired: the outcome is dropped.
+    pub fn complete(&mut self, id: u32, outcome: Outcome) -> bool {
+        self.expire();
+        match &self.slot {
+            Slot::Pending { id: pid, dead: None, .. } if *pid == id => {
                 self.slot = Slot::Done { id, outcome };
+                true
             }
+            Slot::Pending { id: pid, dead: Some(why), .. } if *pid == id => {
+                self.slot = Slot::Done { id, outcome: Outcome::Error((*why).into()) };
+                false
+            }
+            _ => false,
         }
     }
 
-    /// USB thread: answer a WALLET_POLL payload. A delivered result is cleared.
+    /// USB thread: answer a WALLET_POLL payload `{"request":R}`, or cancel
+    /// with `{"request":R,"cancel":true}`. A result stays readable (repeat
+    /// polls return it again) until the next request replaces it, so a reply
+    /// lost on the wire can be fetched again.
     pub fn poll(&mut self, payload: &[u8]) -> Vec<u8> {
-        let id = match serde_json::from_slice::<Value>(payload).ok().and_then(|v| v.get("request")?.as_u64()) {
-            Some(id) => id as u32,
-            None => return error_response("bad_poll"),
+        let v = serde_json::from_slice::<Value>(payload).ok();
+        let id = match v.as_ref().and_then(|v| v.get("request")?.as_u64()) {
+            Some(id) if id <= u32::MAX as u64 => id as u32,
+            _ => return error_response("bad_poll"),
         };
+        let cancel = v.as_ref().and_then(|v| v.get("cancel")?.as_bool()).unwrap_or(false);
+        self.expire();
+        if cancel {
+            if let Slot::Pending { id: pid, dead, taken, .. } = &mut self.slot {
+                if *pid == id {
+                    if dead.is_none() {
+                        *dead = Some("cancelled");
+                    }
+                    let reason = dead.unwrap();
+                    if !*taken {
+                        // Nobody has seen it: drop it now.
+                        self.slot = Slot::Done { id, outcome: Outcome::Error(reason.into()) };
+                    }
+                }
+            }
+        }
         match &self.slot {
-            Slot::Pending { id: pid, .. } if *pid == id => {
+            Slot::Pending { id: pid, dead: None, .. } if *pid == id => {
                 json!({"v": PROTOCOL_VERSION, "status": "pending"}).to_string().into_bytes()
             }
+            Slot::Pending { id: pid, dead: Some(why), .. } if *pid == id => error_response(why),
             Slot::Done { id: did, outcome } if *did == id => {
                 let resp = match outcome {
                     Outcome::Ok(result) => json!({"v": PROTOCOL_VERSION, "status": "ok", "result": result}),
                     Outcome::Rejected => json!({"v": PROTOCOL_VERSION, "status": "rejected"}),
                     Outcome::Error(e) => json!({"v": PROTOCOL_VERSION, "status": "error", "error": e}),
                 };
-                self.slot = Slot::Idle;
                 resp.to_string().into_bytes()
             }
             _ => error_response("unknown_request"),
@@ -614,6 +725,17 @@ mod tests {
     use super::*;
 
     fn req(s: &str) -> Result<Request, String> { parse_request(s.as_bytes()) }
+
+    #[test]
+    fn test_parse_account_hint() {
+        let r = req(r#"{"v":1,"method":"sign_message","params":{"chain":"eth","message_hex":"0x00","address":"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}}"#).unwrap();
+        assert_eq!(r.account.as_deref(), Some("0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"));
+        assert_eq!(req(r#"{"v":1,"method":"get_info"}"#).unwrap().account, None);
+        for bad in [r#""""#, r#""0x12 34""#, "42", r#""a\nb""#] {
+            let body = format!(r#"{{"v":1,"method":"sign_message","params":{{"chain":"eth","message_hex":"0x00","address":{}}}}}"#, bad);
+            assert_eq!(req(&body).unwrap_err(), "bad_address", "{}", bad);
+        }
+    }
 
     #[test]
     fn test_parse() {
@@ -669,14 +791,57 @@ mod tests {
         st.complete(id, Outcome::Ok(json!({"accounts": ["0xabc"]})));
         let out = String::from_utf8(st.poll(format!(r#"{{"request":{}}}"#, id).as_bytes())).unwrap();
         assert!(out.contains("\"ok\"") && out.contains("0xabc"), "{}", out);
-        // result is delivered once
-        assert!(String::from_utf8(st.poll(format!(r#"{{"request":{}}}"#, id).as_bytes())).unwrap().contains("unknown_request"));
+        // the result stays readable until the next request
+        let again = String::from_utf8(st.poll(format!(r#"{{"request":{}}}"#, id).as_bytes())).unwrap();
+        assert_eq!(again, out);
         // next request gets a new id
         let (id2, _) = st.submit(r()).unwrap();
         assert_ne!(id, id2);
         st.take();
         st.complete(id2, Outcome::Rejected);
         assert!(String::from_utf8(st.poll(format!(r#"{{"request":{}}}"#, id2).as_bytes())).unwrap().contains("rejected"));
+        // the old result is gone once a new request replaced it
+        assert!(String::from_utf8(st.poll(format!(r#"{{"request":{}}}"#, id).as_bytes())).unwrap().contains("unknown_request"));
+    }
+
+    fn poll_str(st: &mut BridgeState, id: u32, cancel: bool) -> String {
+        String::from_utf8(st.poll(format!(r#"{{"request":{},"cancel":{}}}"#, id, cancel).as_bytes())).unwrap()
+    }
+
+    #[test]
+    fn test_cancel() {
+        let r = || req(r#"{"v":1,"method":"get_accounts","params":{"chain":"eth"}}"#).unwrap();
+        // Not yet on screen: dropped at once, the slot is free.
+        let mut st = BridgeState::new(1);
+        let (id, _) = st.submit(r()).unwrap();
+        assert!(poll_str(&mut st, id, true).contains("cancelled"));
+        assert!(st.take().is_none());
+        assert!(st.submit(r()).is_ok());
+        // On screen: the UI learns it before unlocking; the result is dropped.
+        let mut st = BridgeState::new(1);
+        let (id, _) = st.submit(r()).unwrap();
+        st.take().unwrap();
+        assert_eq!(st.live(id), Ok(()));
+        assert!(poll_str(&mut st, id, true).contains("cancelled"));
+        assert_eq!(st.live(id), Err("cancelled"));
+        assert!(String::from_utf8(st.submit(r()).unwrap_err()).unwrap().contains("busy"));
+        assert!(!st.complete(id, Outcome::Ok(json!({"signature": "0x1"}))));
+        let out = poll_str(&mut st, id, false);
+        assert!(out.contains("cancelled") && !out.contains("signature"), "{}", out);
+        assert!(st.submit(r()).is_ok());
+    }
+
+    #[test]
+    fn test_expiry() {
+        let r = || req(r#"{"v":1,"method":"get_accounts","params":{"chain":"eth"}}"#).unwrap();
+        let mut st = BridgeState::with_ttl(1, Duration::ZERO);
+        let (id, _) = st.submit(r()).unwrap();
+        assert!(poll_str(&mut st, id, false).contains("expired"));
+        // Never shown: a new request may replace it.
+        assert!(st.take().is_none());
+        let (id, _) = st.submit(r()).unwrap();
+        assert_ne!(st.live(id), Ok(()));
+        assert!(!st.complete(id, Outcome::Rejected));
     }
 
     #[test]

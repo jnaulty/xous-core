@@ -103,8 +103,23 @@ fn spawn_bridge_socket(actions_conn: xous::CID) {
     use std::os::unix::net::{UnixListener, UnixStream};
 
     use crypto::bridge::{error_response, socket_frame as sf};
-    let path = std::env::var("VAULT_BRIDGE_SOCK").unwrap_or_else(|_| "/tmp/vault-bridge.sock".to_string());
-    let _ = std::fs::remove_file(&path);
+    use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
+    // Default under the per-user runtime dir (0700): in a shared /tmp another
+    // local user could connect, or squat the name before we bind it.
+    let path = std::env::var("VAULT_BRIDGE_SOCK").unwrap_or_else(|_| match std::env::var("XDG_RUNTIME_DIR") {
+        Ok(d) if !d.is_empty() => format!("{}/vault-bridge.sock", d),
+        _ => "/tmp/vault-bridge.sock".to_string(),
+    });
+    let me = std::fs::metadata("/proc/self").map(|m| m.uid()).ok();
+    // Replace only our own stale socket, never someone else's file.
+    if let Ok(m) = std::fs::symlink_metadata(&path) {
+        if m.file_type().is_socket() && Some(m.uid()) == me {
+            let _ = std::fs::remove_file(&path);
+        } else {
+            log::error!("wallet bridge socket: {} exists and is not our socket; not starting", path);
+            return;
+        }
+    }
     let listener = match UnixListener::bind(&path) {
         Ok(l) => l,
         Err(e) => {
@@ -112,6 +127,10 @@ fn spawn_bridge_socket(actions_conn: xous::CID) {
             return;
         }
     };
+    if let Err(e) = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)) {
+        log::error!("wallet bridge socket: can't restrict {}: {:?}", path, e);
+        return;
+    }
     log::info!("wallet bridge socket listening on {}", path);
     fn serve(mut s: UnixStream, actions_conn: xous::CID) {
         loop {
@@ -370,6 +389,12 @@ fn main() -> ! {
                     Some(ActionOp::MenuConfigureRpc) => {
                         manager.activate();
                         manager.menu_configure_rpc();
+                        manager.deactivate();
+                    }
+                    #[cfg(feature = "crypto-wallet")]
+                    Some(ActionOp::MenuPackSigners) => {
+                        manager.activate();
+                        manager.menu_pack_signers();
                         manager.deactivate();
                     }
                     #[cfg(feature = "crypto-wallet")]

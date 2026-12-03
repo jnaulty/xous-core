@@ -106,7 +106,10 @@ impl<'a> ActionManager<'a> {
                 Outcome::Ok(r)
             }
             Method::PackRemove { protocol } => self.pack_remove(protocol.as_deref(), header),
-            Method::SignerAdd { name, key } => self.signer_add(name, key, header),
+            // A trust anchor proposed by the (untrusted) host is refused: the
+            // user adds signers on the device, typing a key they got from a
+            // source they trust (Crypto menu > Pack signers).
+            Method::SignerAdd { .. } => Outcome::Error("signer_add_on_device".into()),
             Method::SignerRemove { fingerprint } => self.signer_remove(fingerprint, header),
             _ => return None,
         })
@@ -158,7 +161,7 @@ impl<'a> ActionManager<'a> {
         }
         self.cs_sync();
         set.apply(changes);
-        self.modals.show_notification("Display pack installed.", None).ok();
+        self.bridge_note("Display pack installed.");
         Outcome::Ok(json!({
             "installed": installed,
             "replaced": plan.replaced,
@@ -185,6 +188,78 @@ impl<'a> ActionManager<'a> {
         }
         self.cs_sync();
         Outcome::Ok(json!({"removed": ids.len()}))
+    }
+
+    /// Crypto menu > Pack signers: list, add (key typed on the device) or
+    /// remove trusted display-pack signers.
+    pub(crate) fn menu_pack_signers(&self) {
+        const ADD: &str = "Add a signer";
+        const REMOVE: &str = "Remove a signer";
+        const DONE: &str = "Done";
+        let signers = self.trusted_signers();
+        let mut text = String::from("Display packs are accepted\nfrom these signers:\n");
+        for s in &signers {
+            text.push_str(&format!(
+                "\n{}{}\n  {}",
+                s.name,
+                if s.user { " (added by you)" } else { " (built in)" },
+                pack::key_fingerprint(&s.key)
+            ));
+        }
+        self.show_paged("Pack signers", &text);
+        self.modals.add_list(vec![ADD, REMOVE, DONE]).expect("couldn't build list");
+        match self.modals.get_radiobutton("Pack signers").as_deref() {
+            Ok(ADD) => {
+                let fields = match self
+                    .modals
+                    .alert_builder("Signer name, then its public key\n(64 hex characters, from a\nsource you trust):")
+                    .field(Some("name".to_string()), Some(super::password_validator))
+                    .field(Some("public key hex".to_string()), Some(super::password_validator))
+                    .build()
+                {
+                    Ok(f) => f,
+                    Err(_) => return,
+                };
+                let name = fields.content()[0].content.trim().to_string();
+                let hexkey: String = fields.content()[1].content.chars().filter(|c| !c.is_whitespace()).collect();
+                let key: Option<[u8; 32]> =
+                    hex::decode(hexkey.trim_start_matches("0x")).ok().and_then(|b| std::convert::TryInto::try_into(b).ok());
+                let ok_name = !name.is_empty() && name.len() <= 32 && !name.chars().any(|c| c.is_control());
+                match key {
+                    Some(k) if ok_name => {
+                        let msg = match self.signer_add(&name, &k, "") {
+                            Outcome::Ok(_) => "Signer added.",
+                            Outcome::Rejected => "Not added.",
+                            Outcome::Error(_) => "Could not save the signer.",
+                        };
+                        self.modals.show_notification(msg, None).ok();
+                    }
+                    _ => {
+                        self.modals
+                            .show_notification("Not added: need a name (1-32\ncharacters) and a 32-byte key\nas 64 hex characters.", None)
+                            .ok();
+                    }
+                }
+            }
+            Ok(REMOVE) => {
+                let user: Vec<String> = signers
+                    .iter()
+                    .filter(|s| s.user)
+                    .map(|s| format!("{} {}", s.name, pack::key_fingerprint(&s.key)))
+                    .collect();
+                if user.is_empty() {
+                    self.modals.show_notification("No signers added by you.", None).ok();
+                    return;
+                }
+                self.modals.add_list(user.iter().map(|s| s.as_str()).collect()).expect("couldn't build list");
+                if let Ok(choice) = self.modals.get_radiobutton("Remove which signer?") {
+                    if let Some(fp) = choice.rsplit(' ').next() {
+                        let _ = self.signer_remove(fp, "");
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 
     fn signer_add(&self, name: &str, key: &[u8; 32], header: &str) -> Outcome {

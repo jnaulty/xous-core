@@ -18,12 +18,21 @@ one UTF-8 JSON document (max 7609 bytes).
 | Command | Byte | Payload (host → device) | Reply |
 |---|---|---|---|
 | WALLET_REQUEST | `0x75` | request JSON | result JSON (`get_info`) or `{"v":1,"status":"pending","request":<id>}` |
-| WALLET_POLL | `0x76` | `{"v":1,"request":<id>}` | `pending` / `ok` + `result` / `rejected` / `error` |
+| WALLET_POLL | `0x76` | `{"v":1,"request":<id>}`, or `{"v":1,"request":<id>,"cancel":true}` | `pending` / `ok` + `result` / `rejected` / `error` |
 
 The device never blocks the USB thread on the user: it queues the request, the
 UI asks for approval, and the host polls (every ~0.5 s). One request at a time;
-a second one while busy gets `{"status":"error","error":"busy"}`. A result is
-returned once and then forgotten.
+a second one while busy gets `{"status":"error","error":"busy"}`.
+
+A finished result stays readable: repeated polls return it again until the next
+request replaces it, so a reply lost on the wire can be fetched again.
+
+Cancel: a poll with `"cancel":true` drops the request. If the device has not
+shown it yet, it is dropped at once. If it is on screen, the device stops before
+asking for the password (or, if the user already signed, does not send the
+result) and later polls answer `error: cancelled`. A request also expires after
+10 minutes (`error: expired`) with the same effect. The device cannot close a
+screen it is showing, so it stays `busy` until the user dismisses it.
 
 Browsers cannot use this directly: WebHID blocks the FIDO usage page. Use a
 native helper (python-fido2, Rust `ctaphid`, etc.).
@@ -62,8 +71,8 @@ unverified* — the device cannot check it.
 |---|---|---|
 | `get_info` | – | `{device, app, protocol, methods, chains}` (immediate, no approval) |
 | `get_accounts` | `chain`: `eth` \| `btc` \| `sui` | `{chain, accounts:[address], public_keys?:[hex]}` (btc also `network`) |
-| `sign_message` | `chain`, `message_hex` (0x-hex, ≤ 2048 bytes), `format` (btc only: `bip322` default, or `legacy`) | `{address, signature}` |
-| `sign_typed_data` | `chain: "eth"`, `typed_data`: EIP-712 v4 JSON | `{address, signature}` |
+| `sign_message` | `chain`, `message_hex` (0x-hex, ≤ 2048 bytes), `format` (btc only: `bip322` default, or `legacy`), `address`? | `{address, signature}` |
+| `sign_typed_data` | `chain: "eth"`, `typed_data`: EIP-712 v4 JSON, `address`? | `{address, signature}` |
 | `blob_put` (v2) | `blob` (SHA-256 hex of the whole payload), `offset`, `total`, `data_b64` | `{received}` (immediate, no approval) |
 | `sign_transaction` (v2) | eth: `chain`, `tx_hex` (unsigned EIP-1559 payload `0x02 ‖ rlp(...)`) or `blob` | `{address, raw_tx, tx_hash}` (signed, **not** broadcast) |
 | | sui: `chain`, `tx_b64` (TransactionData BCS) or `blob`; optional `objects_b64: [...]` or `objects_blob` (owned objects the tx uses, so amounts can be shown and checked against the tx's digests) | `{address, signature, digest}` |
@@ -77,6 +86,16 @@ with `blob_put` (chunks in order, ≤ 256 KiB in total, RAM only), then pass its
 name as `blob`. `objects_blob` is the objects concatenated as
 `u32 little-endian length ‖ object BCS`. Staged blobs are dropped when the next
 request is submitted.
+
+Optional `address` (sign_message, sign_typed_data, eth sign_transaction): the
+account the host expects to sign. With several wallets it selects the one whose
+remembered address matches; if none matches, or the unlocked key's address
+differs, the device answers `wrong_account` and signs nothing. Sui transactions
+use the transaction's sender the same way. Whichever wallet is used, the first
+review page names it ("Signing with wallet: ...").
+
+Password: the device allows 3 attempts per request, then answers
+`wrong_password`. Backing out of the password prompt is `rejected`.
 
 `get_accounts` answers from the device's address cache (filled the first time
 the wallet is unlocked), so it only needs an on-device "share?" approval, not the
@@ -101,6 +120,8 @@ m/44'/784'/a'/0'/0', where `a` is the wallet's default account.
 Errors: `bad_json`, `unsupported_version`, `unknown_method`, `bad_chain`,
 `bad_message_hex`, `message_too_long`, `bad_format`, `bad_origin`,
 `bad_typed_data: ...`, `busy`, `bad_poll`, `unknown_request`, `no_wallet`,
+`bad_address`, `wrong_account`, `wrong_password`, `unlock_failed`,
+`cancelled`, `expired`, `signing_failed`,
 `too_large`; v2: `bad_tx`, `bad_blob`, `blob_too_large`, `blob_out_of_order`,
 `blob_hash_mismatch`, `unknown_blob`, `bad_objects`, `unsupported_tx_type`
 (only EIP-1559 is accepted), `refused_7702` (EIP-7702 delegation is never
@@ -119,7 +140,7 @@ Display packs (v2; see `../clear-signing-packs/README.md`):
 | `pack_install` | `pack_b64` or `blob` (BCS bundle) | install screen; yes/no, typed `yes` if it replaces entries or comes from a user key | `{installed, replaced, removed, seq}` |
 | `pack_list` | `{}` | nothing (D5) | `{series:[{signer, signer_fingerprint, series, seq, title, issued_at, expires_at, protocols:[{name, entries}]}], signers:[{name, fingerprint, user}]}` |
 | `pack_remove` | `{protocol}` or `{all:true}` | yes/no | `{removed}` |
-| `signer_add` | `{name, pubkey_hex}` (Ed25519) | full key shown, typed `trust` | `{fingerprint}` |
+| `signer_add` | `{name, pubkey_hex}` (Ed25519) | refused: error `signer_add_on_device`. Add signers on the device (Crypto menu › Pack signers), typing a key you got from a source you trust. | – |
 | `signer_remove` | `{fingerprint}` (16 hex) | yes/no; its entries are removed too | `{removed, entries_removed}` |
 
 ## On-device review
@@ -149,7 +170,6 @@ pip install fido2
 ./precursor_wallet.py --origin https://app.example.org sign-typed-data permit.json
 ./precursor_wallet.py sign-transaction --chain eth 0x02f8...      # unsigned EIP-1559 payload
 ./precursor_wallet.py sign-transaction --chain sui <tx_b64> --object <obj_b64>
-./precursor_wallet.py signer-add --name "My packs" <ed25519 pubkey hex>
 ./precursor_wallet.py pack-install ../clear-signing-packs/out/hashi.bcs
 ./precursor_wallet.py pack-list
 ./precursor_wallet.py pack-remove --protocol Hashi

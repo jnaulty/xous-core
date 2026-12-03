@@ -73,6 +73,8 @@ pub enum ActionOp {
     MenuConfigureRpc,
     #[cfg(feature = "crypto-wallet")]
     MenuBlindSigning,
+    #[cfg(feature = "crypto-wallet")]
+    MenuPackSigners,
     /// A wallet-bridge request arrived over USB (crypto::bridge).
     #[cfg(feature = "crypto-wallet")]
     WalletBridgeRequest,
@@ -98,6 +100,14 @@ pub struct ActionManager<'a> {
 
     mode: Arc<Mutex<VaultMode>>,
     pub item_lists: Arc<Mutex<ItemLists>>,
+    /// Closing message for the bridge request being handled. Shown only
+    /// after its result is handed to the host, so the host doesn't wait for
+    /// the user to dismiss it.
+    #[cfg(feature = "crypto-wallet")]
+    bridge_note: RefCell<Option<String>>,
+    /// Id of the bridge request being handled (for cancel / expiry checks).
+    #[cfg(feature = "crypto-wallet")]
+    bridge_id: core::cell::Cell<u32>,
     pddb: RefCell<pddb::Pddb>,
     tt: ticktimer_server::Ticktimer,
     action_active: Arc<AtomicBool>,
@@ -149,6 +159,10 @@ impl<'a> ActionManager<'a> {
             mode_cache: mc,
             mode,
             item_lists,
+            #[cfg(feature = "crypto-wallet")]
+            bridge_note: RefCell::new(None),
+            #[cfg(feature = "crypto-wallet")]
+            bridge_id: core::cell::Cell::new(0),
             pddb: RefCell::new(pddb::Pddb::new()),
             tt: ticktimer_server::Ticktimer::new().unwrap(),
             action_active,
@@ -3132,45 +3146,42 @@ impl<'a> ActionManager<'a> {
         record: &storage::CryptoSeedRecord,
         description: &str,
     ) -> Option<zeroize::Zeroizing<[u8; 64]>> {
-        use crate::crypto::{EncryptedSeed, SeedEncryption};
-        use bip39::Mnemonic;
-
         let password = self.prompt_seed_password(&format!("Enter password to unlock wallet:\n{}", description))?;
-        let encrypted_seed = match EncryptedSeed::from_bytes(&record.mnemonic_encrypted) {
-            Ok(seed) => seed,
-            Err(e) => {
-                self.report_err("Invalid encrypted seed format", Some(e));
-                return None;
+        match self.decrypt_seed(record, &password) {
+            Ok(seed) => Some(seed),
+            Err(SeedUnlockError::WrongPassword) => {
+                self.report_err("Failed to decrypt seed (wrong password?)", None::<std::io::Error>);
+                None
             }
-        };
-        self.modals.dynamic_notification(Some("Unlocking wallet..."), None).ok();
-        let decrypted = SeedEncryption::decrypt(&encrypted_seed, &password);
-        self.modals.dynamic_notification_close().ok();
-        let decrypted = match decrypted {
-            Ok(bytes) => bytes,
-            Err(e) => {
-                self.report_err("Failed to decrypt seed (wrong password?)", Some(e));
-                return None;
-            }
-        };
-        let mnemonic_str = match utf8_to_zeroizing(decrypted.as_slice()) {
-            Ok(s) => s,
-            Err(e) => {
-                self.report_err("Invalid mnemonic encoding", Some(e));
-                return None;
-            }
-        };
-        match Mnemonic::parse(mnemonic_str.as_str()) {
-            Ok(m) => {
-                let seed = zeroize::Zeroizing::new(m.to_seed(""));
-                self.cache_wallet_addresses(record, &seed[..]);
-                Some(seed)
-            }
-            Err(e) => {
-                self.report_err("Invalid mnemonic", Some(e));
+            Err(SeedUnlockError::Other(e)) => {
+                self.report_err(&e, None::<std::io::Error>);
                 None
             }
         }
+    }
+
+    /// Decrypt a wallet's seed with `password` (no prompts or error screens).
+    #[cfg(feature = "crypto-wallet")]
+    fn decrypt_seed(
+        &self,
+        record: &storage::CryptoSeedRecord,
+        password: &str,
+    ) -> Result<zeroize::Zeroizing<[u8; 64]>, SeedUnlockError> {
+        use crate::crypto::{EncryptedSeed, SeedEncryption};
+        use bip39::Mnemonic;
+
+        let encrypted_seed = EncryptedSeed::from_bytes(&record.mnemonic_encrypted)
+            .map_err(|_| SeedUnlockError::Other("Invalid encrypted seed format".into()))?;
+        self.modals.dynamic_notification(Some("Unlocking wallet..."), None).ok();
+        let decrypted = SeedEncryption::decrypt(&encrypted_seed, password);
+        self.modals.dynamic_notification_close().ok();
+        let decrypted = decrypted.map_err(|_| SeedUnlockError::WrongPassword)?;
+        let mnemonic_str = utf8_to_zeroizing(decrypted.as_slice())
+            .map_err(|_| SeedUnlockError::Other("Invalid mnemonic encoding".into()))?;
+        let m = Mnemonic::parse(mnemonic_str.as_str()).map_err(|_| SeedUnlockError::Other("Invalid mnemonic".into()))?;
+        let seed = zeroize::Zeroizing::new(m.to_seed(""));
+        self.cache_wallet_addresses(record, &seed[..]);
+        Ok(seed)
     }
 
     /// Pref key for a wallet's cached public address. `chain` is "eth",
@@ -3304,11 +3315,178 @@ impl<'a> ActionManager<'a> {
             Some(x) => x,
             None => return,
         };
+        self.bridge_note.replace(None);
+        self.bridge_id.set(id);
         let outcome = self.bridge_outcome(&req);
-        crate::wallet_bridge().lock().unwrap().complete(id, outcome);
+        let signed = matches!(outcome, crate::crypto::bridge::Outcome::Ok(_));
+        let delivered = crate::wallet_bridge().lock().unwrap().complete(id, outcome);
+        let note = if delivered {
+            self.bridge_note.take()
+        } else if signed {
+            Some("The computer cancelled this request\n(or it expired). The result was\nNOT sent.".to_string())
+        } else {
+            self.bridge_note.take()
+        };
+        if let Some(note) = note {
+            self.modals.show_notification(&note, None).ok();
+        }
     }
 
-    /// Pick the wallet that will answer a bridge request.
+    /// `Err(outcome)` if the host cancelled the current request or it expired.
+    #[cfg(feature = "crypto-wallet")]
+    fn bridge_live(&self) -> Result<(), crate::crypto::bridge::Outcome> {
+        match crate::wallet_bridge().lock().unwrap().live(self.bridge_id.get()) {
+            Ok(()) => Ok(()),
+            Err(why) => {
+                self.bridge_note(if why == "expired" {
+                    "Not signed: the request expired."
+                } else {
+                    "Not signed: the computer cancelled\nthis request."
+                });
+                Err(crate::crypto::bridge::Outcome::Error(why.into()))
+            }
+        }
+    }
+
+    /// Unlock `record` for the current bridge request: up to
+    /// BRIDGE_PASSWORD_TRIES attempts, no blocking error screens (the reason
+    /// is shown after the host has the result). Checks for cancel/expiry
+    /// before asking and after unlocking.
+    #[cfg(feature = "crypto-wallet")]
+    fn bridge_unlock(
+        &self,
+        record: &storage::CryptoSeedRecord,
+    ) -> Result<zeroize::Zeroizing<[u8; 64]>, crate::crypto::bridge::Outcome> {
+        use crate::crypto::bridge::Outcome;
+        self.bridge_live()?;
+        let mut prompt = format!("Enter password to unlock wallet:\n{}", record.name);
+        for attempt in 1..=BRIDGE_PASSWORD_TRIES {
+            let password = match self.prompt_seed_password(&prompt) {
+                Some(p) => p,
+                None => return Err(Outcome::Rejected),
+            };
+            match self.decrypt_seed(record, &password) {
+                Ok(seed) => {
+                    self.bridge_live()?;
+                    return Ok(seed);
+                }
+                Err(SeedUnlockError::WrongPassword) => {
+                    let left = BRIDGE_PASSWORD_TRIES - attempt;
+                    prompt = format!(
+                        "Wrong password ({} {} left).\nEnter password to unlock wallet:\n{}",
+                        left,
+                        if left == 1 { "try" } else { "tries" },
+                        record.name
+                    );
+                }
+                Err(SeedUnlockError::Other(e)) => {
+                    self.bridge_note(&format!("Not signed: {}.", e));
+                    return Err(Outcome::Error("unlock_failed".into()));
+                }
+            }
+        }
+        self.bridge_note("Not signed: wrong password.");
+        Err(Outcome::Error("wrong_password".into()))
+    }
+
+    /// Pick the wallet for a bridge request BEFORE its review, and return
+    /// the review header naming it. With a `hint` (chain key, address) only
+    /// a wallet whose remembered address matches may answer; none matching
+    /// is "wrong_account" (spec FB-4). Without one the user picks.
+    #[cfg(feature = "crypto-wallet")]
+    fn bridge_wallet(
+        &self,
+        header: &str,
+        chain: &str,
+        hint: Option<&str>,
+    ) -> Result<(storage::CryptoSeedRecord, String), crate::crypto::bridge::Outcome> {
+        use crate::crypto::bridge::Outcome;
+        let records: Vec<storage::CryptoSeedRecord> =
+            match self.storage.borrow().all(storage::ContentKind::CryptoSeed) {
+                Ok(r) => r,
+                Err(e) => return Err(Outcome::Error(format!("storage: {:?}", e))),
+            };
+        let record = match (records.len(), hint) {
+            (0, _) => return Err(Outcome::Error("no_wallet".into())),
+            (_, Some(a)) => match self.wallet_for_address(&records, chain, a) {
+                Some(i) => records.into_iter().nth(i).unwrap(),
+                // One wallet whose address isn't remembered yet: checked
+                // against the key after unlocking.
+                None if records.len() == 1 && self.get_pref(&Self::addr_pref_key(&records[0], chain)).is_none() => {
+                    records.into_iter().next().unwrap()
+                }
+                None => {
+                    self.bridge_note(&format!("Not signed: no wallet on this\ndevice has the address\n{}", a));
+                    return Err(Outcome::Error("wrong_account".into()));
+                }
+            },
+            (1, None) => records.into_iter().next().unwrap(),
+            (_, None) => self.choose_bridge_wallet(header)?,
+        };
+        let addr = self
+            .get_pref(&Self::addr_pref_key(&record, chain))
+            .unwrap_or_else(|| "(address shown after unlock)".into());
+        let header = format!("{}Signing with wallet: {}\n{}\n\n", header, record.name, addr);
+        Ok((record, header))
+    }
+
+    /// Unlock `record` and derive its Ethereum signer, checking the address
+    /// against the host's `account` hint.
+    #[cfg(feature = "crypto-wallet")]
+    fn bridge_eth_signer(
+        &self,
+        record: &storage::CryptoSeedRecord,
+        account: Option<&str>,
+    ) -> Result<crate::crypto::eth::EthSigner, crate::crypto::bridge::Outcome> {
+        use crate::crypto::{Chain, ExtendedKey, KeyDerivationType};
+        let seed = self.bridge_unlock(record)?;
+        let path = Chain::Ethereum.standard_path(record.default_account, 0, 0);
+        let signer = ExtendedKey::from_seed(&seed[..], KeyDerivationType::Secp256k1)
+            .and_then(|m| m.derive_path(&path))
+            .and_then(|k| crate::crypto::eth::EthSigner::new(&k))
+            .map_err(|_| crate::crypto::bridge::Outcome::Error("key_derivation".into()))?;
+        self.bridge_check_account(account, &signer.address_checksum())?;
+        Ok(signer)
+    }
+
+    /// After unlocking: the key's address must be the one the host asked for.
+    #[cfg(feature = "crypto-wallet")]
+    fn bridge_check_account(&self, hint: Option<&str>, address: &str) -> Result<(), crate::crypto::bridge::Outcome> {
+        match hint {
+            Some(a) if !a.trim().eq_ignore_ascii_case(address) => {
+                self.bridge_note(&format!("Not signed: this wallet's address\n{}\nis not the one the computer\nasked for.", address));
+                Err(crate::crypto::bridge::Outcome::Error("wrong_account".into()))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Show `note` once the current bridge request's result is with the host.
+    #[cfg(feature = "crypto-wallet")]
+    pub(crate) fn bridge_note(&self, note: &str) { self.bridge_note.replace(Some(note.to_string())); }
+
+    /// The wallet whose remembered `chain` address is `address`, if exactly one.
+    #[cfg(feature = "crypto-wallet")]
+    fn wallet_for_address(
+        &self,
+        records: &[storage::CryptoSeedRecord],
+        chain: &str,
+        address: &str,
+    ) -> Option<usize> {
+        let want = address.trim().to_ascii_lowercase();
+        let hits: Vec<usize> = records
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| {
+                self.get_pref(&Self::addr_pref_key(r, chain)).map(|a| a.to_ascii_lowercase() == want).unwrap_or(false)
+            })
+            .map(|(i, _)| i)
+            .collect();
+        if hits.len() == 1 { Some(hits[0]) } else { None }
+    }
+
+    /// Ask the user which wallet answers a bridge request (one wallet: no
+    /// question).
     #[cfg(feature = "crypto-wallet")]
     fn choose_bridge_wallet(&self, header: &str) -> Result<storage::CryptoSeedRecord, crate::crypto::bridge::Outcome> {
         use crate::crypto::bridge::Outcome;
@@ -3351,18 +3529,33 @@ impl<'a> ActionManager<'a> {
             req.origin.as_deref().unwrap_or("(not given)")
         );
 
+        let mut preselected: Option<storage::CryptoSeedRecord> = None;
+        let mut header = header;
         match &req.method {
             Method::SignTransaction { chain, tx, objects, .. } => {
-                return self.bridge_sign_transaction(*chain, tx, objects, &header);
+                return self.bridge_sign_transaction(*chain, tx, objects, &header, req.account.as_deref());
             }
-            Method::SignTypedData { typed } => return self.bridge_sign_typed_data(typed, &header),
-            Method::GetAccounts { chain } => {
-                if let Some(o) = self.bridge_cached_accounts(*chain, &header) {
-                    return o;
+            Method::SignTypedData { typed } => {
+                return self.bridge_sign_typed_data(typed, &header, req.account.as_deref());
+            }
+            Method::GetAccounts { chain } => match self.bridge_cached_accounts(*chain, &header) {
+                Ok(o) => return o,
+                Err(record) => {
+                    header = format!("{}Wallet: {}\n\n", header, record.name);
+                    preselected = Some(record);
+                }
+            },
+            Method::BlobPut { .. } | Method::GetInfo => return Outcome::Error("unexpected".into()),
+            Method::SignMessage { chain, .. } => {
+                let key = if *chain == BChain::Btc { self.btc_addr_chain() } else { chain.key().to_string() };
+                match self.bridge_wallet(&header, &key, req.account.as_deref()) {
+                    Ok((r, h)) => {
+                        preselected = Some(r);
+                        header = h;
+                    }
+                    Err(o) => return o,
                 }
             }
-            Method::BlobPut { .. } | Method::GetInfo => return Outcome::Error("unexpected".into()),
-            Method::SignMessage { .. } => {}
             m => {
                 if let Some(o) = self.bridge_pack_method(m, &header) {
                     return o;
@@ -3383,7 +3576,15 @@ impl<'a> ActionManager<'a> {
                     (BChain::Btc, BtcFormat::Bip322) => " (BIP-322)",
                     _ => "",
                 };
-                (format!("Sign a {} message{}:\n\n{}", chain.name(), fmt, shown), false)
+                // Same value the computer tells the user to expect on the last page.
+                let digest = match chain {
+                    BChain::Eth => format!(
+                        "\n\nEIP-191 digest:\n0x{}",
+                        hex::encode(crate::crypto::eth::signer::personal_message_digest(message))
+                    ),
+                    _ => String::new(),
+                };
+                (format!("Sign a {} message{}:\n\n{}{}", chain.name(), fmt, shown, digest), false)
             }
             _ => return Outcome::Error("unexpected".into()),
         };
@@ -3405,13 +3606,13 @@ impl<'a> ActionManager<'a> {
             return Outcome::Rejected;
         }
 
-        let record = match self.choose_bridge_wallet(&header) {
-            Ok(r) => r,
-            Err(o) => return o,
+        let record = match preselected {
+            Some(r) => r,
+            None => return Outcome::Error("unexpected".into()),
         };
-        let seed = match self.unlock_bip39_seed(&record, &record.name) {
-            Some(s) => s,
-            None => return Outcome::Rejected,
+        let seed = match self.bridge_unlock(&record) {
+            Ok(s) => s,
+            Err(o) => return o,
         };
         let acct = record.default_account;
         let derive = |kind: KeyDerivationType, path: &str| {
@@ -3473,12 +3674,18 @@ impl<'a> ActionManager<'a> {
         })();
         match result {
             Ok(v) => {
-                self.modals.show_notification("Done. The result was sent to the host.", None).ok();
+                if matches!(req.method, Method::SignMessage { .. }) {
+                    let signed_by = v.get("address").and_then(|a| a.as_str()).unwrap_or("");
+                    if let Err(o) = self.bridge_check_account(req.account.as_deref(), signed_by) {
+                        return o;
+                    }
+                    self.bridge_note("Signed. The signature was sent to the host.");
+                }
                 Outcome::Ok(v)
             }
             Err(e) => {
-                self.report_err("Request failed", Some(&e));
-                Outcome::Error(format!("{:?}", e))
+                self.bridge_note(&format!("Request failed:\n{}", e));
+                Outcome::Error("signing_failed".into())
             }
         }
     }
@@ -3519,24 +3726,28 @@ impl<'a> ActionManager<'a> {
     }
 
     /// `get_accounts` from the address cache: approval, no password.
-    /// None = not cached yet (fall back to unlocking).
+    /// `Err(wallet)` = not cached yet: unlock that wallet (already chosen,
+    /// so the user isn't asked twice).
     #[cfg(feature = "crypto-wallet")]
     fn bridge_cached_accounts(
         &self,
         chain: crate::crypto::bridge::Chain,
         header: &str,
-    ) -> Option<crate::crypto::bridge::Outcome> {
+    ) -> Result<crate::crypto::bridge::Outcome, storage::CryptoSeedRecord> {
         use crate::crypto::bridge::{Chain as BChain, Outcome, accounts_result};
         let record = match self.choose_bridge_wallet(header) {
             Ok(r) => r,
-            Err(o) => return Some(o),
+            Err(o) => return Ok(o),
         };
         let key_chain = match chain {
             BChain::Eth => "eth".to_string(),
             BChain::Sui => "sui".to_string(),
             BChain::Btc => self.btc_addr_chain(),
         };
-        let addr = self.get_pref(&Self::addr_pref_key(&record, &key_chain))?;
+        let addr = match self.get_pref(&Self::addr_pref_key(&record, &key_chain)) {
+            Some(a) => a,
+            None => return Err(record),
+        };
         // Caches written before FB-3 hold no public key; then the field is omitted
         // (it appears after the wallet is next unlocked).
         let expected_len = if chain == BChain::Sui { 32 } else { 33 };
@@ -3545,13 +3756,13 @@ impl<'a> ActionManager<'a> {
             .filter(|h| hex::decode(h).map(|b| b.len() == expected_len).unwrap_or(false));
         self.show_paged(
             "Share address",
-            &format!("{}Share your {} address with the host?\n\n{}", header, chain.name(), addr),
+            &format!("{}Wallet: {}\n\nShare your {} address with the host?\n\n{}", header, record.name, chain.name(), addr),
         );
         if !self.yes_no_approval("Share this address?") {
-            return Some(Outcome::Rejected);
+            return Ok(Outcome::Rejected);
         }
         let net = self.get_btc_network();
-        Some(Outcome::Ok(accounts_result(chain, Some(net.name()), &addr, pubkey.as_deref())))
+        Ok(Outcome::Ok(accounts_result(chain, Some(net.name()), &addr, pubkey.as_deref())))
     }
 
     /// EIP-712 through the clear-signing recognisers.
@@ -3560,6 +3771,7 @@ impl<'a> ActionManager<'a> {
         &self,
         typed: &crate::crypto::eth::eip712::TypedData,
         header: &str,
+        account: Option<&str>,
     ) -> crate::crypto::bridge::Outcome {
         use crate::crypto::bridge::Outcome;
         use crate::crypto::clear::eth_712::review_typed_data;
@@ -3571,21 +3783,21 @@ impl<'a> ActionManager<'a> {
             Ok(r) => r,
             Err(e) => return Outcome::Error(e.code().into()),
         };
-        if let Err(o) = self.bridge_confirm(header, &review) {
-            return o;
-        }
-        let record = match self.choose_bridge_wallet(header) {
-            Ok(r) => r,
+        let (record, header) = match self.bridge_wallet(header, "eth", account) {
+            Ok(x) => x,
             Err(o) => return o,
         };
-        let signer = match self.unlock_eth_signer(&record, &record.name) {
-            Some(s) => s,
-            None => return Outcome::Rejected,
+        if let Err(o) = self.bridge_confirm(&header, &review) {
+            return o;
+        }
+        let signer = match self.bridge_eth_signer(&record, account) {
+            Ok(s) => s,
+            Err(o) => return o,
         };
         let sig = typed.signing_hash().and_then(|d| signer.sign_digest(&d));
         match sig {
             Ok(sig) => {
-                self.modals.show_notification("Signed. The signature was sent to the host.", None).ok();
+                self.bridge_note("Signed. The signature was sent to the host.");
                 Outcome::Ok(json!({"address": signer.address_checksum(), "signature": format!("0x{}", hex::encode(sig.to_rsv_bytes()))}))
             }
             Err(e) => Outcome::Error(format!("{:?}", e)),
@@ -3600,6 +3812,7 @@ impl<'a> ActionManager<'a> {
         tx: &crate::crypto::bridge::Payload,
         objects: &[Vec<u8>],
         header: &str,
+        account: Option<&str>,
     ) -> crate::crypto::bridge::Outcome {
         use crate::crypto::bridge::{Chain as BChain, Outcome, Payload};
         let bytes = match tx {
@@ -3607,14 +3820,14 @@ impl<'a> ActionManager<'a> {
             Payload::Blob(_) => return Outcome::Error("unknown_blob".into()),
         };
         match chain {
-            BChain::Eth => self.bridge_sign_eth_tx(bytes, header),
+            BChain::Eth => self.bridge_sign_eth_tx(bytes, header, account),
             BChain::Sui => self.bridge_sign_sui_tx(bytes, objects, header),
             BChain::Btc => Outcome::Error("bad_chain".into()),
         }
     }
 
     #[cfg(feature = "crypto-wallet")]
-    fn bridge_sign_eth_tx(&self, payload: &[u8], header: &str) -> crate::crypto::bridge::Outcome {
+    fn bridge_sign_eth_tx(&self, payload: &[u8], header: &str, account: Option<&str>) -> crate::crypto::bridge::Outcome {
         use crate::crypto::bridge::Outcome;
         use crate::crypto::clear::eth_calls::EthCtx;
         use crate::crypto::clear::eth_tx::review_eth_tx;
@@ -3625,20 +3838,20 @@ impl<'a> ActionManager<'a> {
             Ok(x) => x,
             Err(e) => return Outcome::Error(e.code().into()),
         };
-        if let Err(o) = self.bridge_confirm(header, &review) {
-            return o;
-        }
-        let record = match self.choose_bridge_wallet(header) {
-            Ok(r) => r,
+        let (record, header) = match self.bridge_wallet(header, "eth", account) {
+            Ok(x) => x,
             Err(o) => return o,
         };
-        let signer = match self.unlock_eth_signer(&record, &record.name) {
-            Some(s) => s,
-            None => return Outcome::Rejected,
+        if let Err(o) = self.bridge_confirm(&header, &review) {
+            return o;
+        }
+        let signer = match self.bridge_eth_signer(&record, account) {
+            Ok(s) => s,
+            Err(o) => return o,
         };
         match crate::crypto::eth::sign_transaction(&tx, &signer) {
             Ok(signed) => {
-                self.modals.show_notification("Signed. The transaction was sent to the host to broadcast.", None).ok();
+                self.bridge_note("Signed. The transaction was sent to the host to broadcast.");
                 Outcome::Ok(json!({"address": signer.address_checksum(), "raw_tx": signed.raw_hex(), "tx_hash": signed.hash_hex()}))
             }
             Err(e) => Outcome::Error(format!("{:?}", e)),
@@ -3663,21 +3876,25 @@ impl<'a> ActionManager<'a> {
             Ok(r) => r,
             Err(e) => return Outcome::Error(e.code().into()),
         };
-        if let Err(o) = self.bridge_confirm(header, &review) {
-            return o;
-        }
         // review_sui_tx already decoded these exact bytes canonically.
         let tx = match decode_tx(tx_bcs) {
             Ok(t) => t,
             Err(e) => return Outcome::Error(e.code().into()),
         };
-        let record = match self.choose_bridge_wallet(header) {
-            Ok(r) => r,
-            Err(o) => return o,
+        let sender = tx.sender.to_string();
+        let (record, header) = match self.bridge_wallet(header, "sui", Some(sender.as_str())) {
+            Ok(x) => x,
+            Err(_) => {
+                self.bridge_note("Not signed: the transaction's sender\nis not a wallet on this device.");
+                return Outcome::Error("sender_mismatch".into());
+            }
         };
-        let seed = match self.unlock_bip39_seed(&record, &record.name) {
-            Some(s) => s,
-            None => return Outcome::Rejected,
+        if let Err(o) = self.bridge_confirm(&header, &review) {
+            return o;
+        }
+        let seed = match self.bridge_unlock(&record) {
+            Ok(s) => s,
+            Err(o) => return o,
         };
         let signer = match ExtendedKey::from_seed(&seed[..], KeyDerivationType::Ed25519)
             .and_then(|m| m.derive_path(&Chain::Sui.standard_path(record.default_account, 0, 0)))
@@ -3688,14 +3905,12 @@ impl<'a> ActionManager<'a> {
         };
         // The review said who the sender is; only sign if it's this wallet.
         if tx.sender != *signer.sui_address() {
-            self.modals
-                .show_notification("Not signed: the transaction's sender\nis not this wallet's address.", None)
-                .ok();
+            self.bridge_note("Not signed: the transaction's sender\nis not this wallet's address.");
             return Outcome::Error("sender_mismatch".into());
         }
         match signer.sign_transaction(&tx) {
             Ok(sig) => {
-                self.modals.show_notification("Signed. The signature was sent to the host.", None).ok();
+                self.bridge_note("Signed. The signature was sent to the host.");
                 Outcome::Ok(json!({
                     "address": signer.address_string(),
                     "signature": sig.to_base64(),
@@ -4844,6 +5059,16 @@ fn ct_eq(a: &[u8], b: &[u8]) -> bool {
 fn utf8_to_zeroizing(bytes: &[u8]) -> core::result::Result<zeroize::Zeroizing<String>, std::string::FromUtf8Error> {
     String::from_utf8(bytes.to_vec()).map(zeroize::Zeroizing::new)
 }
+
+#[cfg(feature = "crypto-wallet")]
+enum SeedUnlockError {
+    WrongPassword,
+    Other(String),
+}
+
+/// Password attempts per bridge request before it fails with "wrong_password".
+#[cfg(feature = "crypto-wallet")]
+const BRIDGE_PASSWORD_TRIES: u32 = 3;
 
 pub(crate) fn password_validator(input: &TextEntryPayload) -> Option<String> {
     let proposed_name = input.as_str();

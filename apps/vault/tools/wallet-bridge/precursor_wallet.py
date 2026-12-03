@@ -18,7 +18,7 @@ Usage:
 Common options: --origin https://example.org  (shown on the device, marked unverified)
                 --timeout 300
                 --socket [PATH]  hosted emulator over its Unix socket instead of USB
-                                 (default $VAULT_BRIDGE_SOCK or /tmp/vault-bridge.sock)
+                                 (default $VAULT_BRIDGE_SOCK or $XDG_RUNTIME_DIR/vault-bridge.sock)
 
 Requires: pip install fido2   (python-fido2 0.9+ or 2.x; not needed with --socket)
 """
@@ -62,7 +62,8 @@ def find_device():
     raise BridgeError("found FIDO devices, but none answered the wallet bridge (vault app with crypto-wallet?)")
 
 
-DEFAULT_SOCKET = "/tmp/vault-bridge.sock"
+# Same default as the emulator: the per-user runtime dir, else /tmp.
+DEFAULT_SOCKET = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "vault-bridge.sock")
 
 
 class SocketDevice:
@@ -251,7 +252,7 @@ def main(argv=None):
     g = pr.add_mutually_exclusive_group(required=True)
     g.add_argument("--protocol")
     g.add_argument("--all", action="store_true")
-    sa = sub.add_parser("signer-add", help="trust a pack-signing key (confirmed on the device)")
+    sa = sub.add_parser("signer-add", help="(refused by current firmware: add signers on the device, Crypto menu > Pack signers)")
     sa.add_argument("--name", required=True)
     sa.add_argument("pubkey_hex")
     sr = sub.add_parser("signer-remove")
