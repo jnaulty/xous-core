@@ -111,10 +111,14 @@ fn max(bits: usize) -> DynSolValue {
 }
 
 fn tx_payload(chain_id: u64, to: &str, value: u128, data: Vec<u8>, max_fee: u128) -> Vec<u8> {
+    tx_payload_gas(chain_id, to, value, data, max_fee, 90_000)
+}
+
+fn tx_payload_gas(chain_id: u64, to: &str, value: u128, data: Vec<u8>, max_fee: u128, gas_limit: u64) -> Vec<u8> {
     let tx = TxEip1559 {
         chain_id,
         nonce: 17,
-        gas_limit: 90_000,
+        gas_limit,
         max_fee_per_gas: max_fee,
         max_priority_fee_per_gas: 1_000_000_000,
         to: TxKind::Call(Address::from_slice(&addr(to))),
@@ -415,6 +419,68 @@ fn review_refuses_fee_above_cap() {
 }
 
 #[test]
+fn review_flags_high_network_fee() {
+    let own = [addr(ME)];
+    const GWEI: u128 = 1_000_000_000;
+    // Mainnet: 2M gas x 50 gwei = 0.1 ETH > 0.05 ceiling -> warning, typed confirm.
+    let (r, _) = review_eth_tx(&tx_payload_gas(1, OTHER, 10u128.pow(18), vec![], 50 * GWEI, 2_000_000), &ctx_me(&own)).unwrap();
+    assert!(r.badges.contains(&Badge::HighFee("0.1 ETH".into())), "{:?}", r.badges);
+    assert!(render(&r).contains("HIGH NETWORK FEE: up to 0.1 ETH"));
+    assert_eq!(policy::confirmation(&r, policy::BlindSign::Off), policy::Confirm::Typed("yes"));
+    // Exactly at the ceiling (1M gas x 50 gwei = 0.05 ETH): no badge.
+    let (r, _) = review_eth_tx(&tx_payload_gas(1, OTHER, 10u128.pow(18), vec![], 50 * GWEI, 1_000_000), &ctx_me(&own)).unwrap();
+    assert!(!r.badges.iter().any(|b| matches!(b, Badge::HighFee(_))), "{:?}", r.badges);
+    // Base: 90k gas x 100 gwei = 0.009 ETH > 0.005 ceiling (normal Base fees are sub-gwei).
+    let (r, _) = review_eth_tx(&tx_payload(8453, OTHER, 10u128.pow(18), vec![], 100 * GWEI), &ctx_me(&own)).unwrap();
+    assert!(r.badges.contains(&Badge::HighFee("0.009 ETH".into())), "{:?}", r.badges);
+    // Base Sepolia uses Base's ceiling.
+    let (r, _) = review_eth_tx(&tx_payload(84_532, OTHER, 10u128.pow(18), vec![], 100 * GWEI), &ctx_me(&own)).unwrap();
+    assert!(r.badges.iter().any(|b| matches!(b, Badge::HighFee(_))));
+    // Contract call with no value: only the absolute ceiling applies.
+    let (r, _) = review_eth_tx(&tx_payload(8453, OTHER, 0, vec![], GWEI), &ctx_me(&own)).unwrap();
+    assert!(!r.badges.iter().any(|b| matches!(b, Badge::HighFee(_) | Badge::FeeVsValue(_))), "{:?}", r.badges);
+}
+
+#[test]
+fn review_fee_vs_value_is_informational() {
+    let own = [addr(ME)];
+    const GWEI: u128 = 1_000_000_000;
+    // 0.0001 ETH sent, max fee 90k x 2 gwei = 0.00018 ETH -> 180%.
+    let (r, _) = review_eth_tx(&tx_payload(11_155_111, ME, 10u128.pow(14), vec![], 2 * GWEI), &ctx_me(&own)).unwrap();
+    assert!(r.badges.contains(&Badge::FeeVsValue("180%".into())), "{:?}", r.badges);
+    assert!(render(&r).contains("Network fee can be up to 180% of the amount sent"));
+    // Informational: sending to yourself with only this badge stays a plain yes/no.
+    assert_eq!(policy::confirmation(&r, policy::BlindSign::Off), policy::Confirm::YesNo);
+    // Dust: capped text.
+    let (r, _) = review_eth_tx(&tx_payload(1, ME, 1, vec![], 2 * GWEI), &ctx_me(&own)).unwrap();
+    assert!(r.badges.contains(&Badge::FeeVsValue(">999%".into())), "{:?}", r.badges);
+    // 10% exactly is not flagged; just above is (rounded up).
+    let fee = 90_000 * 2 * GWEI; // 0.00018 ETH
+    let (r, _) = review_eth_tx(&tx_payload(1, ME, fee * 10, vec![], 2 * GWEI), &ctx_me(&own)).unwrap();
+    assert!(!r.badges.iter().any(|b| matches!(b, Badge::FeeVsValue(_))), "{:?}", r.badges);
+    let (r, _) = review_eth_tx(&tx_payload(1, ME, fee * 10 - 1, vec![], 2 * GWEI), &ctx_me(&own)).unwrap();
+    assert!(r.badges.contains(&Badge::FeeVsValue("11%".into())), "{:?}", r.badges);
+}
+
+#[test]
+fn review_refuses_priority_above_max_fee() {
+    let tx = TxEip1559 {
+        chain_id: 1,
+        nonce: 1,
+        gas_limit: 21_000,
+        max_fee_per_gas: 1_000_000_000,
+        max_priority_fee_per_gas: 2_000_000_000,
+        to: TxKind::Call(Address::from_slice(&addr(OTHER))),
+        value: AU256::from(1u64),
+        access_list: AccessList::default(),
+        input: Bytes::new(),
+    };
+    let mut p = Vec::new();
+    tx.encode_for_signing(&mut p);
+    assert!(matches!(review_eth_tx(&p, &ctx_me(&[])), Err(e) if e.code() == "bad_fees"));
+}
+
+#[test]
 fn review_send_eth_plain() {
     let own = [addr(ME)];
     let (r, _) = review_eth_tx(&tx_payload(1, OTHER, 25 * 10u128.pow(16), vec![], 20_000_000_000), &ctx_me(&own)).unwrap();
@@ -422,6 +488,7 @@ fn review_send_eth_plain() {
     let text = render(&r);
     assert!(text.contains("Value: 0.25 ETH"), "{}", text);
     assert!(text.contains("Max fee: 0.0018 ETH (20 gwei)"), "{}", text);
+    assert!(!r.badges.iter().any(|b| matches!(b, Badge::HighFee(_) | Badge::FeeVsValue(_))), "{:?}", r.badges);
     assert!(!text.contains("ERC-8213"), "no calldata, no calldata digest");
     assert!(r.badges.contains(&Badge::RecipientNotSelf));
     assert_eq!(policy::confirmation(&r, policy::BlindSign::Off), policy::Confirm::Typed("yes"));

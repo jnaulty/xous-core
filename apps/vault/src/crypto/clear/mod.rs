@@ -95,6 +95,13 @@ pub enum Badge {
     /// Third-party fees in one router call add up to more than 1% of an
     /// asset (each one alone may look small).
     FeesTotal(String),
+    /// The network fee could reach an amount no ordinary transaction needs
+    /// on this chain (the host/RPC chooses gas limit and fee caps).
+    HighFee(String),
+    /// The network fee could be a large share of the ETH sent. Shown, but
+    /// does not on its own force the typed confirmation (small sends on a
+    /// busy chain legitimately hit it).
+    FeeVsValue(String),
 }
 
 impl Badge {
@@ -128,11 +135,13 @@ impl Badge {
             Badge::Fee(pct) => format!("Pays a {} fee to a third party", pct),
             Badge::FundsLeftInRouter => "LEAVES FUNDS IN THE ROUTER: anyone can take them".into(),
             Badge::FeesTotal(pct) => format!("Fees to third parties total up to {}", pct),
+            Badge::HighFee(amount) => format!("HIGH NETWORK FEE: up to {}", amount),
+            Badge::FeeVsValue(pct) => format!("Network fee can be up to {} of the amount sent", pct),
         }
     }
 
     /// Badges that force a typed confirmation even on a fully decoded review.
-    pub fn is_warning(&self) -> bool { !matches!(self, Badge::Fee(_)) }
+    pub fn is_warning(&self) -> bool { !matches!(self, Badge::Fee(_) | Badge::FeeVsValue(_)) }
 
     /// Display order: most dangerous first.
     fn severity(&self) -> u8 {
@@ -144,13 +153,15 @@ impl Badge {
             | Badge::HighRisk
             | Badge::OldPack { .. }
             | Badge::ThirdPartySpender
-            | Badge::FundsLeftInRouter => 0,
+            | Badge::FundsLeftInRouter
+            | Badge::HighFee(_) => 0,
             Badge::UnknownContract
             | Badge::RecipientNotSelf
             | Badge::SelfIsContract
             | Badge::ValueToContract
             | Badge::HookContract
-            | Badge::FeesTotal(_) => 1,
+            | Badge::FeesTotal(_)
+            | Badge::FeeVsValue(_) => 1,
             Badge::LongLived { .. }
             | Badge::ExpiredDeadline
             | Badge::Irreversible

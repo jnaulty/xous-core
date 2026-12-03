@@ -11,6 +11,25 @@ use crate::crypto::eth::units::{format_wei_as_eth, format_wei_as_gwei, WEI_PER_G
 pub const MAX_FEE_PER_GAS: u128 = 500 * WEI_PER_GWEI;
 pub const MAX_ACCESS_LIST: usize = 16;
 
+/// Max network fee (gas limit x max fee per gas) above which the review
+/// carries `Badge::HighFee` and needs the typed confirmation. The host and
+/// its RPC choose these numbers, so the device must not take them on trust.
+/// Ethereum L1: a heavy DeFi call (~1M gas) at a 50 gwei cap is 0.05 ETH;
+/// ordinary transfers and swaps stay well below. Base: base fees are
+/// ~1000x lower than L1 (sub-gwei), so 0.005 ETH is already far beyond any
+/// normal transaction. Testnets use their parent chain's ceiling so tests
+/// exercise the same rule.
+pub fn high_fee_ceiling_wei(chain_id: u64) -> u128 {
+    const ETH: u128 = 1_000_000_000_000_000_000;
+    match chain_id {
+        8453 | 84_532 => ETH / 200,  // 0.005 ETH
+        _ => ETH / 20,                // 0.05 ETH (1, 11155111)
+    }
+}
+
+/// `Badge::FeeVsValue` when the max fee exceeds this share of the ETH value.
+pub const FEE_VS_VALUE_PERCENT: u128 = 10;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EthClearError {
     /// Bridge error string (spec §1.7).
@@ -100,12 +119,21 @@ pub fn review_eth_tx(payload: &[u8], ctx: &EthCtx) -> Result<(Review, Eip1559Tx)
         r.sections.push(("Access list:".into(), fields));
     }
 
+    let max_fee = max_cost - tx.value;
+    if max_fee > high_fee_ceiling_wei(tx.chain_id) {
+        r.badge(Badge::HighFee(format!("{} {}", format_wei_as_eth(max_fee), native)));
+    } else if tx.value > 0 && max_fee.saturating_mul(100) > tx.value.saturating_mul(FEE_VS_VALUE_PERCENT) {
+        // Whole percent, rounded up, capped so a dust send reads ">999%".
+        let pct = (max_fee.saturating_mul(100) + tx.value - 1) / tx.value;
+        r.badge(Badge::FeeVsValue(if pct > 999 { ">999%".into() } else { format!("{}%", pct) }));
+    }
+
     r.fee = vec![
         Field::new(
             "Max fee",
             format!(
                 "{} {} ({} gwei)",
-                format_wei_as_eth(max_cost - tx.value),
+                format_wei_as_eth(max_fee),
                 native,
                 format_wei_as_gwei(tx.max_fee_per_gas)
             ),
