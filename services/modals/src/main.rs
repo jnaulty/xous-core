@@ -78,6 +78,23 @@ const DEFAULT_STYLE: GlyphStyle = gam::SYSTEM_STYLE;
 #[cfg(any(feature = "hosted-baosec", feature = "bao1x"))]
 const DEFAULT_STYLE: GlyphStyle = ux_api::SYSTEM_STYLE;
 
+/// Hosted test hook: with `XOUS_MODAL_TRACE` set, log one line per modal
+/// shown (kind, prompt, items) so an e2e driver can follow the screen
+/// without OCR. Never compiled into device builds; never logs typed input.
+#[cfg(not(target_os = "xous"))]
+fn trace_modal(kind: &str, prompt: &str, items: &[String]) {
+    use std::sync::OnceLock;
+    static ON: OnceLock<bool> = OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var_os("XOUS_MODAL_TRACE").is_some()) {
+        return;
+    }
+    let esc = |t: &str| t.replace('\\', "\\\\").replace('\n', "\\n").replace('|', "\\|");
+    let items: Vec<String> = items.iter().map(|i| esc(i)).collect();
+    log::info!("MODAL|{}|{}|{}", kind, esc(prompt), items.join("|"));
+}
+#[cfg(target_os = "xous")]
+fn trace_modal(_kind: &str, _prompt: &str, _items: &[String]) {}
+
 fn main() -> ! {
     #[cfg(not(feature = "ditherpunk"))]
     wrapped_main();
@@ -485,6 +502,7 @@ fn wrapped_main() -> ! {
                         #[cfg(feature = "tts")]
                         tts.tts_simple(config.prompt.as_str()).unwrap();
                         log::info!("setting growable to: {:?}", config.growable);
+                        trace_modal(if config.password { "password" } else { "text" }, config.prompt.as_str(), &[]);
                         renderer_modal.set_growable(config.growable);
                         renderer_modal.modify(
                             Some(ActionType::TextEntry({
@@ -518,6 +536,7 @@ fn wrapped_main() -> ! {
                             Notification::new(renderer_cid, Opcode::NotificationReturn.to_u32().unwrap());
                         let text = config.message.as_str();
                         let tmp: String;
+                        trace_modal("notification", text, &[]);
                         let qrtext = match &config.qrtext {
                             Some(text) => {
                                 tmp = text.to_string();
@@ -646,6 +665,11 @@ fn wrapped_main() -> ! {
                             RadioButtons::new(renderer_cid, Opcode::RadioReturn.to_u32().unwrap());
                         list_hash.clear();
                         list_selected = 0u32;
+                        trace_modal(
+                            "radio",
+                            config.prompt.as_str(),
+                            &fixed_items.iter().map(|(_, i)| i.as_str().to_string()).collect::<Vec<_>>(),
+                        );
                         for (_, item) in fixed_items.iter() {
                             radiobuttons.add_item(item.clone());
                             list_hash.insert(item.as_str().to_string(), list_hash.len());
