@@ -70,11 +70,15 @@ pub enum ActionOp {
     #[cfg(feature = "crypto-wallet")]
     MenuTransferBtcStage2,
     #[cfg(feature = "crypto-wallet")]
+    MenuSendStage2,
+    #[cfg(feature = "crypto-wallet")]
     MenuConfigureRpc,
     #[cfg(feature = "crypto-wallet")]
     MenuBlindSigning,
     #[cfg(feature = "crypto-wallet")]
     MenuPackSigners,
+    #[cfg(feature = "crypto-wallet")]
+    MenuWalletSettings,
     /// A wallet-bridge request arrived over USB (crypto::bridge).
     #[cfg(feature = "crypto-wallet")]
     WalletBridgeRequest,
@@ -3956,6 +3960,49 @@ networks.", name));
                 }))
             }
             Err(e) => Outcome::Error(format!("{:?}", e)),
+        }
+    }
+
+    /// "Send..." in the item menu: one entry for the three transfer flows, so
+    /// the menu fits on the screen.
+    #[cfg(feature = "crypto-wallet")]
+    pub(crate) fn menu_send_stage2(&mut self, entry: SelectedEntry) {
+        const SUI: &str = "Send SUI";
+        const ETH: &str = "Send ETH";
+        const BTC: &str = "Send BTC";
+        const BACK: &str = "Back";
+        self.modals.add_list(vec![SUI, ETH, BTC, BACK]).expect("couldn't build list");
+        match self.modals.get_radiobutton("Send which coin?").as_deref() {
+            Ok(SUI) => self.menu_transfer_sui_stage2(entry),
+            Ok(ETH) => self.menu_transfer_eth_stage2(entry),
+            Ok(BTC) => self.menu_transfer_btc_stage2(entry),
+            _ => {}
+        }
+    }
+
+    /// "Wallet settings..." in the item menu: the settings that don't fit on
+    /// the top-level menu.
+    #[cfg(feature = "crypto-wallet")]
+    pub(crate) fn menu_wallet_settings(&mut self) {
+        const PACKS: &str = "Pack signers";
+        const BLIND: &str = "Blind signing";
+        const RPC: &str = "Configure RPC";
+        const BACK: &str = "Back";
+        #[allow(unused_mut)]
+        let mut items = vec![PACKS, BLIND, RPC];
+        #[cfg(feature = "hosted")]
+        const SELF_TEST: &str = "Bridge self-test";
+        #[cfg(feature = "hosted")]
+        items.push(SELF_TEST);
+        items.push(BACK);
+        self.modals.add_list(items).expect("couldn't build list");
+        match self.modals.get_radiobutton("Wallet settings").as_deref() {
+            Ok(PACKS) => self.menu_pack_signers(),
+            Ok(BLIND) => self.menu_blind_signing(),
+            Ok(RPC) => self.menu_configure_rpc(),
+            #[cfg(feature = "hosted")]
+            Ok(SELF_TEST) => self.bridge_self_test(),
+            _ => {}
         }
     }
 

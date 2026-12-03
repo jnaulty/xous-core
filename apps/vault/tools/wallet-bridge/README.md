@@ -147,7 +147,7 @@ Display packs (v2; see `../clear-signing-packs/README.md`):
 | `pack_install` | `pack_b64` or `blob` (BCS bundle) | install screen; yes/no, typed `yes` if it replaces entries or comes from a user key | `{installed, replaced, removed, seq}` |
 | `pack_list` | `{}` | nothing (D5) | `{series:[{signer, signer_fingerprint, series, seq, title, issued_at, expires_at, protocols:[{name, entries}]}], signers:[{name, fingerprint, user}]}` |
 | `pack_remove` | `{protocol}` or `{all:true}` | yes/no | `{removed}` |
-| `signer_add` | `{name, pubkey_hex}` (Ed25519) | refused: error `signer_add_on_device`. Add signers on the device (Crypto menu › Pack signers), typing a key you got from a source you trust. | – |
+| `signer_add` | `{name, pubkey_hex}` (Ed25519) | refused: error `signer_add_on_device`. Add signers on the device (Crypto menu › Wallet settings › Pack signers), typing a key you got from a source you trust. | – |
 | `signer_remove` | `{fingerprint}` (16 hex) | yes/no; its entries are removed too | `{removed, entries_removed}` |
 
 ## On-device review
@@ -158,7 +158,7 @@ Every review ends with how much the device understood:
 |---|---|---|
 | Fully decoded | built-in decoder (ERC-20, permits, Permit2, WETH, USDC; Sui framework calls) | approve/reject; typed `yes` if any warning badge |
 | Generic view | Sui call to an unknown package (every coin/object it can touch is listed), or EIP-712 of an unknown type (every field listed) | typed `yes` |
-| BLIND | not decoded | refused unless Crypto menu > Blind signing is on; then typed `blind` |
+| BLIND | not decoded | refused unless Crypto menu > Wallet settings > Blind signing is on; then typed `blind` |
 
 
 - Typed data shows the domain, every message field (up to 24; more are flagged

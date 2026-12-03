@@ -175,7 +175,7 @@ and fits FB-8: an install replaces a whole series.
 
 - An Ed25519 key is generated and kept offline. Options include an air-gapped laptop, or a
   Precursor running a small signing app, which would also be a good demo.
-- The key is **not** added to firmware. Users enrol it in **Crypto › Pack signers › Add a
+- The key is **not** added to firmware. Users enrol it in **Crypto › Wallet settings › Pack signers › Add a
   signer**, typing the name and the 64-hex key, then `trust`. Docs and the extension show the
   fingerprint to compare. This is the existing user-signer path, so no new device code is
   needed.
@@ -279,7 +279,7 @@ per series, plus content changes when protocols upgrade.
 | Event | Action | Users protected when |
 |---|---|---|
 | Wrong label found | PR fixes the entry; release a new seq with `revoked: [binding_id]` (or a corrected entry); extension shows an urgent banner "Update display packs: <protocol> label corrected" | they install the new seq. Otherwise the entry goes stale at 60 days and is ignored at 180 days (OLD PACK confirmation from day 60) |
-| Malicious entry signed (key stolen) | Publish a **revocation-only seq** with `min_valid_seq = new seq` (drops everything older from the series), then re-sign the good content with a new key; tell users to remove the old signer (Crypto › Pack signers › Remove) | they install the revocation or remove the signer. The transparency monitor should catch the bad header within hours |
+| Malicious entry signed (key stolen) | Publish a **revocation-only seq** with `min_valid_seq = new seq` (drops everything older from the series), then re-sign the good content with a new key; tell users to remove the old signer (Crypto › Wallet settings › Pack signers › Remove) | they install the revocation or remove the signer. The transparency monitor should catch the bad header within hours |
 | Protocol compromised or deprecated | `DEPRECATED` / `HIGH_RISK` flag in a new seq | they install the new seq |
 | Key compromise at stage 2 | PCR set or certificate revoked; enclave restarted with a new key | as above |
 

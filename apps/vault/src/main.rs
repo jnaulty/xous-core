@@ -374,6 +374,15 @@ fn main() -> ! {
                         manager.deactivate();
                     }
                     #[cfg(feature = "crypto-wallet")]
+                    Some(ActionOp::MenuSendStage2) => {
+                        let buffer =
+                            unsafe { Buffer::from_memory_message(msg.body.memory_message().unwrap()) };
+                        let entry = buffer.to_original::<SelectedEntry, _>().unwrap();
+                        manager.activate();
+                        manager.menu_send_stage2(entry);
+                        manager.deactivate();
+                    }
+                    #[cfg(feature = "crypto-wallet")]
                     Some(ActionOp::WalletBridgeRequest) => {
                         manager.activate();
                         manager.handle_bridge_request();
@@ -395,6 +404,12 @@ fn main() -> ! {
                     Some(ActionOp::MenuPackSigners) => {
                         manager.activate();
                         manager.menu_pack_signers();
+                        manager.deactivate();
+                    }
+                    #[cfg(feature = "crypto-wallet")]
+                    Some(ActionOp::MenuWalletSettings) => {
+                        manager.activate();
+                        manager.menu_wallet_settings();
                         manager.deactivate();
                     }
                     #[cfg(feature = "crypto-wallet")]
@@ -1097,6 +1112,18 @@ fn main() -> ! {
                 if let Some(entry) = vaultux.selected_entry() {
                     let buf = Buffer::into_buf(entry).expect("IPC error");
                     buf.send(actions_conn, ActionOp::MenuTransferBtcStage2.to_u32().unwrap())
+                        .expect("messaging error");
+                } else {
+                    allow_totp_rendering.store(false, Ordering::SeqCst);
+                    modals.show_notification(t!("vault.error.nothing_selected", locales::LANG), None).ok();
+                    allow_totp_rendering.store(true, Ordering::SeqCst);
+                }
+            }
+            #[cfg(feature = "crypto-wallet")]
+            Some(VaultOp::MenuSendStage1) => {
+                if let Some(entry) = vaultux.selected_entry() {
+                    let buf = Buffer::into_buf(entry).expect("IPC error");
+                    buf.send(actions_conn, ActionOp::MenuSendStage2.to_u32().unwrap())
                         .expect("messaging error");
                 } else {
                     allow_totp_rendering.store(false, Ordering::SeqCst);

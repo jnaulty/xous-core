@@ -57,6 +57,9 @@ pub enum VaultOp {
     MenuTransferEthStage1,
     #[cfg(feature = "crypto-wallet")]
     MenuTransferBtcStage1,
+    /// "Send...": pick SUI / ETH / BTC, then the matching transfer flow.
+    #[cfg(feature = "crypto-wallet")]
+    MenuSendStage1,
     #[cfg(feature = "crypto-wallet")]
     MenuConfigureRpc,
 

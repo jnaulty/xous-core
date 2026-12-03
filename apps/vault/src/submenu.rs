@@ -98,57 +98,19 @@ pub fn create_submenu(vault_conn: xous::CID, actions_conn: xous::CID, menu_mgr: 
     });
     #[cfg(feature = "crypto-wallet")]
     menu_items.push(MenuItem {
-        name: String::from("Transfer SUI"),
+        name: String::from("Send..."),
         action_conn: Some(vault_conn),
-        action_opcode: VaultOp::MenuTransferSuiStage1.to_u32().unwrap(),
+        action_opcode: VaultOp::MenuSendStage1.to_u32().unwrap(),
         action_payload: MenuPayload::Scalar([0, 0, 0, 0]),
         close_on_select: true,
     });
+    // Pack signers, blind signing, RPC (and the hosted bridge self-test) live
+    // one level down so the menu fits on the screen.
     #[cfg(feature = "crypto-wallet")]
     menu_items.push(MenuItem {
-        name: String::from("Send ETH"),
-        action_conn: Some(vault_conn),
-        action_opcode: VaultOp::MenuTransferEthStage1.to_u32().unwrap(),
-        action_payload: MenuPayload::Scalar([0, 0, 0, 0]),
-        close_on_select: true,
-    });
-    #[cfg(feature = "crypto-wallet")]
-    menu_items.push(MenuItem {
-        name: String::from("Send BTC"),
-        action_conn: Some(vault_conn),
-        action_opcode: VaultOp::MenuTransferBtcStage1.to_u32().unwrap(),
-        action_payload: MenuPayload::Scalar([0, 0, 0, 0]),
-        close_on_select: true,
-    });
-    #[cfg(all(feature = "crypto-wallet", feature = "hosted"))]
-    menu_items.push(MenuItem {
-        name: String::from("Bridge self-test"),
+        name: String::from("Wallet settings..."),
         action_conn: Some(actions_conn),
-        action_opcode: ActionOp::WalletBridgeSelfTest.to_u32().unwrap(),
-        action_payload: MenuPayload::Scalar([0, 0, 0, 0]),
-        close_on_select: true,
-    });
-    #[cfg(feature = "crypto-wallet")]
-    menu_items.push(MenuItem {
-        name: String::from("Configure RPC"),
-        action_conn: Some(actions_conn),
-        action_opcode: ActionOp::MenuConfigureRpc.to_u32().unwrap(),
-        action_payload: MenuPayload::Scalar([0, 0, 0, 0]),
-        close_on_select: true,
-    });
-    #[cfg(feature = "crypto-wallet")]
-    menu_items.push(MenuItem {
-        name: String::from("Pack signers"),
-        action_conn: Some(actions_conn),
-        action_opcode: ActionOp::MenuPackSigners.to_u32().unwrap(),
-        action_payload: MenuPayload::Scalar([0, 0, 0, 0]),
-        close_on_select: true,
-    });
-    #[cfg(feature = "crypto-wallet")]
-    menu_items.push(MenuItem {
-        name: String::from("Blind signing"),
-        action_conn: Some(actions_conn),
-        action_opcode: ActionOp::MenuBlindSigning.to_u32().unwrap(),
+        action_opcode: ActionOp::MenuWalletSettings.to_u32().unwrap(),
         action_payload: MenuPayload::Scalar([0, 0, 0, 0]),
         close_on_select: true,
     });
