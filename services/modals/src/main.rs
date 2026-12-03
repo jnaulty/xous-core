@@ -536,7 +536,7 @@ fn wrapped_main() -> ! {
                             Notification::new(renderer_cid, Opcode::NotificationReturn.to_u32().unwrap());
                         let text = config.message.as_str();
                         let tmp: String;
-                        trace_modal("notification", text, &[]);
+                        trace_modal("notification", text, &config.qrtext.iter().map(|q| format!("qr:{}", q)).collect::<Vec<_>>());
                         let qrtext = match &config.qrtext {
                             Some(text) => {
                                 tmp = text.to_string();
