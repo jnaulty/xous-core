@@ -94,6 +94,13 @@ differs, the device answers `wrong_account` and signs nothing. Sui transactions
 use the transaction's sender the same way. Whichever wallet is used, the first
 review page names it ("Signing with wallet: ...").
 
+Only wallets that list the request's chain among their networks (Ethereum,
+Sui, Bitcoin; set when the wallet was created) are offered or matched. If
+wallets exist but none lists that chain, the device answers
+`no_wallet_for_chain` (distinct from `no_wallet`: no wallets at all, and
+`wrong_account`: the requested address isn't on the device). This applies to
+`get_accounts` and every signing method.
+
 Password: the device allows 3 attempts per request, then answers
 `wrong_password`. Backing out of the password prompt is `rejected`.
 
@@ -120,7 +127,7 @@ m/44'/784'/a'/0'/0', where `a` is the wallet's default account.
 Errors: `bad_json`, `unsupported_version`, `unknown_method`, `bad_chain`,
 `bad_message_hex`, `message_too_long`, `bad_format`, `bad_origin`,
 `bad_typed_data: ...`, `busy`, `bad_poll`, `unknown_request`, `no_wallet`,
-`bad_address`, `wrong_account`, `wrong_password`, `unlock_failed`,
+`no_wallet_for_chain`, `bad_address`, `wrong_account`, `wrong_password`, `unlock_failed`,
 `cancelled`, `expired`, `signing_failed`,
 `too_large`; v2: `bad_tx`, `bad_blob`, `blob_too_large`, `blob_out_of_order`,
 `blob_hash_mismatch`, `unknown_blob`, `bad_objects`, `unsupported_tx_type`

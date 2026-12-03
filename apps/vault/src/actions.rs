@@ -3401,11 +3401,7 @@ impl<'a> ActionManager<'a> {
         hint: Option<&str>,
     ) -> Result<(storage::CryptoSeedRecord, String), crate::crypto::bridge::Outcome> {
         use crate::crypto::bridge::Outcome;
-        let records: Vec<storage::CryptoSeedRecord> =
-            match self.storage.borrow().all(storage::ContentKind::CryptoSeed) {
-                Ok(r) => r,
-                Err(e) => return Err(Outcome::Error(format!("storage: {:?}", e))),
-            };
+        let records = self.bridge_wallets_for(chain)?;
         let record = match (records.len(), hint) {
             (0, _) => return Err(Outcome::Error("no_wallet".into())),
             (_, Some(a)) => match self.wallet_for_address(&records, chain, a) {
@@ -3421,7 +3417,7 @@ impl<'a> ActionManager<'a> {
                 }
             },
             (1, None) => records.into_iter().next().unwrap(),
-            (_, None) => self.choose_bridge_wallet(header)?,
+            (_, None) => self.choose_bridge_wallet(header, chain)?,
         };
         let addr = self
             .get_pref(&Self::addr_pref_key(&record, chain))
@@ -3485,16 +3481,58 @@ impl<'a> ActionManager<'a> {
         if hits.len() == 1 { Some(hits[0]) } else { None }
     }
 
-    /// Ask the user which wallet answers a bridge request (one wallet: no
-    /// question).
+    /// Does this wallet list the chain among its networks? `chain` is an
+    /// address-cache key ("eth", "sui", "btc-<network>"). A record without
+    /// any networks (older format) is treated as supporting all of them.
     #[cfg(feature = "crypto-wallet")]
-    fn choose_bridge_wallet(&self, header: &str) -> Result<storage::CryptoSeedRecord, crate::crypto::bridge::Outcome> {
+    fn wallet_has_chain(record: &storage::CryptoSeedRecord, chain: &str) -> bool {
+        let want = match chain {
+            "eth" => "Ethereum",
+            "sui" => "Sui",
+            c if c == "btc" || c.starts_with("btc-") => "Bitcoin",
+            _ => return true,
+        };
+        record.networks.iter().all(|n| n.trim().is_empty()) || record.networks.iter().any(|n| n.trim() == want)
+    }
+
+    /// The wallets that may answer a bridge request for `chain`. Wallets
+    /// exist but none has the chain -> "no_wallet_for_chain" (with a note);
+    /// no wallets at all -> an empty list (callers report "no_wallet").
+    #[cfg(feature = "crypto-wallet")]
+    fn bridge_wallets_for(
+        &self,
+        chain: &str,
+    ) -> Result<Vec<storage::CryptoSeedRecord>, crate::crypto::bridge::Outcome> {
         use crate::crypto::bridge::Outcome;
         let records: Vec<storage::CryptoSeedRecord> =
             match self.storage.borrow().all(storage::ContentKind::CryptoSeed) {
                 Ok(r) => r,
                 Err(e) => return Err(Outcome::Error(format!("storage: {:?}", e))),
             };
+        if records.is_empty() {
+            return Ok(records);
+        }
+        let matching: Vec<_> = records.into_iter().filter(|r| Self::wallet_has_chain(r, chain)).collect();
+        if matching.is_empty() {
+            let name = crate::crypto::bridge::Chain::parse_key(chain).map(|c| c.name()).unwrap_or(chain);
+            self.bridge_note(&format!("Not signed: no wallet on this
+device has {} among its
+networks.", name));
+            return Err(Outcome::Error("no_wallet_for_chain".into()));
+        }
+        Ok(matching)
+    }
+
+    /// Ask the user which wallet answers a bridge request for `chain` (one
+    /// wallet with that chain: no question).
+    #[cfg(feature = "crypto-wallet")]
+    fn choose_bridge_wallet(
+        &self,
+        header: &str,
+        chain: &str,
+    ) -> Result<storage::CryptoSeedRecord, crate::crypto::bridge::Outcome> {
+        use crate::crypto::bridge::Outcome;
+        let records = self.bridge_wallets_for(chain)?;
         match records.len() {
             0 => Err(Outcome::Error("no_wallet".into())),
             1 => Ok(records.into_iter().next().unwrap()),
@@ -3735,14 +3773,14 @@ impl<'a> ActionManager<'a> {
         header: &str,
     ) -> Result<crate::crypto::bridge::Outcome, storage::CryptoSeedRecord> {
         use crate::crypto::bridge::{Chain as BChain, Outcome, accounts_result};
-        let record = match self.choose_bridge_wallet(header) {
-            Ok(r) => r,
-            Err(o) => return Ok(o),
-        };
         let key_chain = match chain {
             BChain::Eth => "eth".to_string(),
             BChain::Sui => "sui".to_string(),
             BChain::Btc => self.btc_addr_chain(),
+        };
+        let record = match self.choose_bridge_wallet(header, &key_chain) {
+            Ok(r) => r,
+            Err(o) => return Ok(o),
         };
         let addr = match self.get_pref(&Self::addr_pref_key(&record, &key_chain)) {
             Some(a) => a,

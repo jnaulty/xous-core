@@ -33,7 +33,9 @@
 //!
 //! Errors from the approval UI: "rejected" status (the user said no or
 //! cancelled), "wrong_password" (three wrong passwords), "cancelled",
-//! "expired", "wrong_account", "no_wallet", "sender_mismatch".
+//! "expired", "wrong_account", "no_wallet", "no_wallet_for_chain" (wallets
+//! exist but none lists the request's chain among its networks),
+//! "sender_mismatch".
 //!
 //! Trust model: the host is untrusted. The device re-parses and displays
 //! everything it signs; `origin` is shown but labelled "reported by host"
@@ -98,6 +100,17 @@ impl Chain {
             "eth" | "ethereum" => Some(Chain::Eth),
             "btc" | "bitcoin" => Some(Chain::Btc),
             "sui" => Some(Chain::Sui),
+            _ => None,
+        }
+    }
+
+    /// Inverse of `key`, also accepting a BTC key with its network
+    /// ("btc-testnet").
+    pub fn parse_key(s: &str) -> Option<Self> {
+        match s {
+            "eth" => Some(Chain::Eth),
+            "sui" => Some(Chain::Sui),
+            k if k == "btc" || k.starts_with("btc-") => Some(Chain::Btc),
             _ => None,
         }
     }
