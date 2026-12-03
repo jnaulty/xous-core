@@ -1,0 +1,6011 @@
+{
+ "0x2caaa38d2c1c424d8ec79750c110d2211f2e06d66a9a261204f721175da15bcc": {
+  "address": "0x2caaa38d2c1c424d8ec79750c110d2211f2e06d66a9a261204f721175da15bcc",
+  "modules": {
+   "view": [
+    {
+     "isEntry": false,
+     "name": "assert_not_outdated",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "registry",
+          "package": "0x2caaa38d2c1c424d8ec79750c110d2211f2e06d66a9a261204f721175da15bcc",
+          "type": "OracleRegistry",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [],
+     "typeParameters": [],
+     "visibility": "PRIVATE"
+    },
+    {
+     "isEntry": false,
+     "name": "compute_liquidate",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "oracle",
+          "package": "0x2caaa38d2c1c424d8ec79750c110d2211f2e06d66a9a261204f721175da15bcc",
+          "type": "Oracle",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "price_adapter",
+          "package": "0xfa84e5620fda505bbeb9178316a555e1db36f8932dee44210dd88a6464a76ef6",
+          "type": "PriceAdapter",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "price_info",
+          "package": "0x55300367a2d40813727ccac4ecee977a39fb9cdb46f2e6b2c354b9798f5de2c0",
+          "type": "PriceInfoObject",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "clock",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Clock",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": "u128"
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "PRIVATE"
+    },
+    {
+     "isEntry": false,
+     "name": "compute_operate",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "oracle",
+          "package": "0x2caaa38d2c1c424d8ec79750c110d2211f2e06d66a9a261204f721175da15bcc",
+          "type": "Oracle",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "price_adapter",
+          "package": "0xfa84e5620fda505bbeb9178316a555e1db36f8932dee44210dd88a6464a76ef6",
+          "type": "PriceAdapter",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "price_info",
+          "package": "0x55300367a2d40813727ccac4ecee977a39fb9cdb46f2e6b2c354b9798f5de2c0",
+          "type": "PriceInfoObject",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "clock",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Clock",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": "u128"
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "PRIVATE"
+    },
+    {
+     "isEntry": false,
+     "name": "get_both_exchange_rate",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "registry",
+          "package": "0x2caaa38d2c1c424d8ec79750c110d2211f2e06d66a9a261204f721175da15bcc",
+          "type": "OracleRegistry",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "oracle",
+          "package": "0x2caaa38d2c1c424d8ec79750c110d2211f2e06d66a9a261204f721175da15bcc",
+          "type": "Oracle",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "price_adapter",
+          "package": "0xfa84e5620fda505bbeb9178316a555e1db36f8932dee44210dd88a6464a76ef6",
+          "type": "PriceAdapter",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "price_info",
+          "package": "0x55300367a2d40813727ccac4ecee977a39fb9cdb46f2e6b2c354b9798f5de2c0",
+          "type": "PriceInfoObject",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "clock",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Clock",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "view",
+          "package": "0x2caaa38d2c1c424d8ec79750c110d2211f2e06d66a9a261204f721175da15bcc",
+          "type": "PriceQuote",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "get_exchange_rate_liquidate",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "registry",
+          "package": "0x2caaa38d2c1c424d8ec79750c110d2211f2e06d66a9a261204f721175da15bcc",
+          "type": "OracleRegistry",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "oracle",
+          "package": "0x2caaa38d2c1c424d8ec79750c110d2211f2e06d66a9a261204f721175da15bcc",
+          "type": "Oracle",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "price_adapter",
+          "package": "0xfa84e5620fda505bbeb9178316a555e1db36f8932dee44210dd88a6464a76ef6",
+          "type": "PriceAdapter",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "price_info",
+          "package": "0x55300367a2d40813727ccac4ecee977a39fb9cdb46f2e6b2c354b9798f5de2c0",
+          "type": "PriceInfoObject",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "clock",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Clock",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "view",
+          "package": "0x2caaa38d2c1c424d8ec79750c110d2211f2e06d66a9a261204f721175da15bcc",
+          "type": "PriceQuote",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "get_exchange_rate_operate",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "registry",
+          "package": "0x2caaa38d2c1c424d8ec79750c110d2211f2e06d66a9a261204f721175da15bcc",
+          "type": "OracleRegistry",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "oracle",
+          "package": "0x2caaa38d2c1c424d8ec79750c110d2211f2e06d66a9a261204f721175da15bcc",
+          "type": "Oracle",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "price_adapter",
+          "package": "0xfa84e5620fda505bbeb9178316a555e1db36f8932dee44210dd88a6464a76ef6",
+          "type": "PriceAdapter",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "price_info",
+          "package": "0x55300367a2d40813727ccac4ecee977a39fb9cdb46f2e6b2c354b9798f5de2c0",
+          "type": "PriceInfoObject",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "clock",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Clock",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "view",
+          "package": "0x2caaa38d2c1c424d8ec79750c110d2211f2e06d66a9a261204f721175da15bcc",
+          "type": "PriceQuote",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "oracle_id",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "view",
+          "package": "0x2caaa38d2c1c424d8ec79750c110d2211f2e06d66a9a261204f721175da15bcc",
+          "type": "PriceQuote",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "object",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "ID",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "rate_liquidate",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "view",
+          "package": "0x2caaa38d2c1c424d8ec79750c110d2211f2e06d66a9a261204f721175da15bcc",
+          "type": "PriceQuote",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": "u128"
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "rate_operate",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "view",
+          "package": "0x2caaa38d2c1c424d8ec79750c110d2211f2e06d66a9a261204f721175da15bcc",
+          "type": "PriceQuote",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": "u128"
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "PUBLIC"
+    }
+   ]
+  },
+  "version": 1
+ },
+ "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743": {
+  "address": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+  "modules": {
+   "position": [
+    {
+     "isEntry": false,
+     "name": "assert_authorized",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "position",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "Position",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "option",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000001",
+          "type": "Option",
+          "typeParameters": [
+           {
+            "datatype": {
+             "module": "position",
+             "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+             "type": "PositionOwnerCap",
+             "typeParameters": []
+            }
+           }
+          ]
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [],
+     "typeParameters": [],
+     "visibility": "FRIEND"
+    },
+    {
+     "isEntry": false,
+     "name": "assert_belongs_to",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "position",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "Position",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "object",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "ID",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "return": [],
+     "typeParameters": [],
+     "visibility": "FRIEND"
+    },
+    {
+     "isEntry": false,
+     "name": "cap_id",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "position",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "PositionOwnerCap",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "object",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "ID",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "cap_vault_id",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "position",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "PositionOwnerCap",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": "u64"
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "create_display",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "registry",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "VaultRegistry",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "auth",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "VaultAdmin",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "option",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000001",
+          "type": "Option",
+          "typeParameters": [
+           {
+            "datatype": {
+             "module": "timelock_cap",
+             "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+             "type": "TimelockTicket",
+             "typeParameters": []
+            }
+           }
+          ]
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "display_registry",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "DisplayRegistry",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "tx_context",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "TxContext",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      }
+     ],
+     "return": [],
+     "typeParameters": [],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "delete",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "position",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "Position",
+          "typeParameters": []
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "position",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "PositionOwnerCap",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "object",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "ID",
+          "typeParameters": []
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "object",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "ID",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "FRIEND"
+    },
+    {
+     "isEntry": false,
+     "name": "get_dust_debt_amount",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "position",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "Position",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": "u128"
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "get_new_position_info",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "position",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "AmountInfo",
+          "typeParameters": []
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "position",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "VaultExchangePrices",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "structs",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "ScaledAmount",
+          "typeParameters": []
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "structs",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "ScaledAmount",
+          "typeParameters": []
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": "u128"
+       }
+      },
+      {
+       "signature": {
+        "body": "u128"
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "FRIEND"
+    },
+    {
+     "isEntry": false,
+     "name": "get_position_info",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "position",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "Position",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": "u128"
+       }
+      },
+      {
+       "signature": {
+        "body": "u128"
+       }
+      },
+      {
+       "signature": {
+        "body": "u128"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "tick_math",
+          "package": "0xdb1caa95193a0bda87e56a9aaf9878672ca8bea7039447e5c789a572a0621969",
+          "type": "Tick",
+          "typeParameters": []
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": "u32"
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "get_supply_amount",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "position",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "Position",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": "u128"
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "is_supply_only_position",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "position",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "Position",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": "bool"
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "new",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "object",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "UID",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": "u64"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "tx_context",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "TxContext",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "position",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "Position",
+          "typeParameters": []
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "position",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "PositionOwnerCap",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "FRIEND"
+    },
+    {
+     "isEntry": false,
+     "name": "new_amount_info",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "structs",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "ScaledAmount",
+          "typeParameters": []
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "structs",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "ScaledAmount",
+          "typeParameters": []
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": "u128"
+       }
+      },
+      {
+       "signature": {
+        "body": "u128"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "position",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "AmountInfo",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "FRIEND"
+    },
+    {
+     "isEntry": false,
+     "name": "new_vault_exchange_prices",
+     "parameters": [
+      {
+       "signature": {
+        "body": "u128"
+       }
+      },
+      {
+       "signature": {
+        "body": "u128"
+       }
+      },
+      {
+       "signature": {
+        "body": "u8"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "position",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "VaultExchangePrices",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "nft_id",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "position",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "Position",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "object",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "ID",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "position_mint",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "position",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "Position",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "object",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "ID",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "set_dust_debt_amount",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "position",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "Position",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": "u128"
+       }
+      }
+     ],
+     "return": [],
+     "typeParameters": [],
+     "visibility": "FRIEND"
+    },
+    {
+     "isEntry": false,
+     "name": "set_is_supply_only_position",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "position",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "Position",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": "bool"
+       }
+      }
+     ],
+     "return": [],
+     "typeParameters": [],
+     "visibility": "FRIEND"
+    },
+    {
+     "isEntry": false,
+     "name": "set_supply_amount",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "position",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "Position",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": "u128"
+       }
+      }
+     ],
+     "return": [],
+     "typeParameters": [],
+     "visibility": "FRIEND"
+    },
+    {
+     "isEntry": false,
+     "name": "share",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "position",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "Position",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "return": [],
+     "typeParameters": [],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "tick",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "position",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "Position",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "tick_math",
+          "package": "0xdb1caa95193a0bda87e56a9aaf9878672ca8bea7039447e5c789a572a0621969",
+          "type": "Tick",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "tick_id",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "position",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "Position",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": "u32"
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "update_position_after_operate",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "position",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "Position",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "tick_math",
+          "package": "0xdb1caa95193a0bda87e56a9aaf9878672ca8bea7039447e5c789a572a0621969",
+          "type": "Tick",
+          "typeParameters": []
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": "u32"
+       }
+      },
+      {
+       "signature": {
+        "body": "u128"
+       }
+      },
+      {
+       "signature": {
+        "body": "u128"
+       }
+      }
+     ],
+     "return": [],
+     "typeParameters": [],
+     "visibility": "FRIEND"
+    },
+    {
+     "isEntry": false,
+     "name": "vault_id",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "position",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "Position",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "object",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "ID",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "PUBLIC"
+    }
+   ],
+   "structs": [
+    {
+     "isEntry": false,
+     "name": "get_is_max",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "structs",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "OperateAmount",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": "bool"
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "get_is_negative",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "structs",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "OperateAmount",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": "bool"
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "get_is_positive",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "structs",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "OperateAmount",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": "bool"
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "get_scaled_is_max",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "structs",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "ScaledAmount",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": "bool"
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "FRIEND"
+    },
+    {
+     "isEntry": false,
+     "name": "get_scaled_is_negative",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "structs",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "ScaledAmount",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": "bool"
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "FRIEND"
+    },
+    {
+     "isEntry": false,
+     "name": "get_scaled_is_positive",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "structs",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "ScaledAmount",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": "bool"
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "FRIEND"
+    },
+    {
+     "isEntry": false,
+     "name": "is_none",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "structs",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "OperateAmount",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": "bool"
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "magnifier_is_negative",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "structs",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "RateMagnifier",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": "bool"
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "magnifier_is_zero",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "structs",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "RateMagnifier",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": "bool"
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "magnifier_magnitude",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "structs",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "RateMagnifier",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": "u16"
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "max",
+     "parameters": [],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "structs",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "OperateAmount",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "negative",
+     "parameters": [
+      {
+       "signature": {
+        "body": "u64"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "structs",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "OperateAmount",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "new_rate_magnifier",
+     "parameters": [
+      {
+       "signature": {
+        "body": "u16"
+       }
+      },
+      {
+       "signature": {
+        "body": "bool"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "structs",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "RateMagnifier",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "none",
+     "parameters": [],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "structs",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "OperateAmount",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "positive",
+     "parameters": [
+      {
+       "signature": {
+        "body": "u64"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "structs",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "OperateAmount",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "scale",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "structs",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "OperateAmount",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": "u8"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "structs",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "ScaledAmount",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "FRIEND"
+    },
+    {
+     "isEntry": false,
+     "name": "scaled_is_none",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "structs",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "ScaledAmount",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": "bool"
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "FRIEND"
+    },
+    {
+     "isEntry": false,
+     "name": "scaled_negative",
+     "parameters": [
+      {
+       "signature": {
+        "body": "u128"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "structs",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "ScaledAmount",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "FRIEND"
+    },
+    {
+     "isEntry": false,
+     "name": "scaled_none",
+     "parameters": [],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "structs",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "ScaledAmount",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "FRIEND"
+    },
+    {
+     "isEntry": false,
+     "name": "scaled_positive",
+     "parameters": [
+      {
+       "signature": {
+        "body": "u128"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "structs",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "ScaledAmount",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "FRIEND"
+    },
+    {
+     "isEntry": false,
+     "name": "scaled_value",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "structs",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "ScaledAmount",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": "u128"
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "FRIEND"
+    },
+    {
+     "isEntry": false,
+     "name": "unscale_col",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "structs",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "ScaledAmount",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": "u8"
+       }
+      },
+      {
+       "signature": {
+        "body": "bool"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "structs",
+          "package": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3",
+          "type": "Amount",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "FRIEND"
+    },
+    {
+     "isEntry": false,
+     "name": "unscale_debt",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "structs",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "ScaledAmount",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": "u8"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "structs",
+          "package": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3",
+          "type": "Amount",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "FRIEND"
+    },
+    {
+     "isEntry": false,
+     "name": "value",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "structs",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "OperateAmount",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": "u64"
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "PUBLIC"
+    }
+   ],
+   "user": [
+    {
+     "isEntry": false,
+     "name": "close_position",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "vault_market",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "VaultMarket",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           },
+           {
+            "typeParameter": 1
+           }
+          ]
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "registry",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "VaultRegistry",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "position",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "Position",
+          "typeParameters": []
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "position",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "PositionOwnerCap",
+          "typeParameters": []
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "tx_context",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "TxContext",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [],
+     "typeParameters": [
+      {
+       "constraints": []
+      },
+      {
+       "constraints": []
+      }
+     ],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "get_exchange_prices",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "vault_market",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "VaultMarket",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           },
+           {
+            "typeParameter": 1
+           }
+          ]
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "reserve",
+          "package": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3",
+          "type": "TokenReserve",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "reserve",
+          "package": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3",
+          "type": "TokenReserve",
+          "typeParameters": [
+           {
+            "typeParameter": 1
+           }
+          ]
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "clock",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Clock",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": "u128"
+       }
+      },
+      {
+       "signature": {
+        "body": "u128"
+       }
+      },
+      {
+       "signature": {
+        "body": "u128"
+       }
+      },
+      {
+       "signature": {
+        "body": "u128"
+       }
+      }
+     ],
+     "typeParameters": [
+      {
+       "constraints": []
+      },
+      {
+       "constraints": []
+      }
+     ],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "get_stored_exchange_prices",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "vault_market",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "VaultMarket",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           },
+           {
+            "typeParameter": 1
+           }
+          ]
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": "u128"
+       }
+      },
+      {
+       "signature": {
+        "body": "u128"
+       }
+      },
+      {
+       "signature": {
+        "body": "u128"
+       }
+      },
+      {
+       "signature": {
+        "body": "u128"
+       }
+      }
+     ],
+     "typeParameters": [
+      {
+       "constraints": []
+      },
+      {
+       "constraints": []
+      }
+     ],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "init_position",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "vault_market",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "VaultMarket",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           },
+           {
+            "typeParameter": 1
+           }
+          ]
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "registry",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "VaultRegistry",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "tx_context",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "TxContext",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "position",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "Position",
+          "typeParameters": []
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "position",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "PositionOwnerCap",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [
+      {
+       "constraints": []
+      },
+      {
+       "constraints": []
+      }
+     ],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "liquidate",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "registry",
+          "package": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3",
+          "type": "Registry",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "vault_market",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "VaultMarket",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           },
+           {
+            "typeParameter": 1
+           }
+          ]
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "registry",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "VaultRegistry",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "reserve",
+          "package": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3",
+          "type": "TokenReserve",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "reserve",
+          "package": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3",
+          "type": "TokenReserve",
+          "typeParameters": [
+           {
+            "typeParameter": 1
+           }
+          ]
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "view",
+          "package": "0x2caaa38d2c1c424d8ec79750c110d2211f2e06d66a9a261204f721175da15bcc",
+          "type": "PriceQuote",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "balance",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Balance",
+          "typeParameters": [
+           {
+            "typeParameter": 1
+           }
+          ]
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": "u64"
+       }
+      },
+      {
+       "signature": {
+        "body": "u128"
+       }
+      },
+      {
+       "signature": {
+        "body": "bool"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "clock",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Clock",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "tx_context",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "TxContext",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "balance",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Balance",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "balance",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Balance",
+          "typeParameters": [
+           {
+            "typeParameter": 1
+           }
+          ]
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [
+      {
+       "constraints": []
+      },
+      {
+       "constraints": []
+      }
+     ],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "operate",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "registry",
+          "package": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3",
+          "type": "Registry",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "vault_market",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "VaultMarket",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           },
+           {
+            "typeParameter": 1
+           }
+          ]
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "registry",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "VaultRegistry",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "reserve",
+          "package": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3",
+          "type": "TokenReserve",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "reserve",
+          "package": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3",
+          "type": "TokenReserve",
+          "typeParameters": [
+           {
+            "typeParameter": 1
+           }
+          ]
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "position",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "Position",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "option",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000001",
+          "type": "Option",
+          "typeParameters": [
+           {
+            "datatype": {
+             "module": "position",
+             "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+             "type": "PositionOwnerCap",
+             "typeParameters": []
+            }
+           }
+          ]
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "option",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000001",
+          "type": "Option",
+          "typeParameters": [
+           {
+            "datatype": {
+             "module": "view",
+             "package": "0x2caaa38d2c1c424d8ec79750c110d2211f2e06d66a9a261204f721175da15bcc",
+             "type": "PriceQuote",
+             "typeParameters": []
+            }
+           }
+          ]
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "balance",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Balance",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "balance",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Balance",
+          "typeParameters": [
+           {
+            "typeParameter": 1
+           }
+          ]
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "structs",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "OperateAmount",
+          "typeParameters": []
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "structs",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "OperateAmount",
+          "typeParameters": []
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "clock",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Clock",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "tx_context",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "TxContext",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "balance",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Balance",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "balance",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Balance",
+          "typeParameters": [
+           {
+            "typeParameter": 1
+           }
+          ]
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "option",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000001",
+          "type": "Option",
+          "typeParameters": [
+           {
+            "datatype": {
+             "module": "position",
+             "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+             "type": "PositionOwnerCap",
+             "typeParameters": []
+            }
+           }
+          ]
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [
+      {
+       "constraints": []
+      },
+      {
+       "constraints": []
+      }
+     ],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "update_exchange_prices",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "vault_market",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "VaultMarket",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           },
+           {
+            "typeParameter": 1
+           }
+          ]
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "registry",
+          "package": "0x937156ee38d5c0a9e061dedd549867aeee88c478fad7f3213b66ca4f95906743",
+          "type": "VaultRegistry",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "reserve",
+          "package": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3",
+          "type": "TokenReserve",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "reserve",
+          "package": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3",
+          "type": "TokenReserve",
+          "typeParameters": [
+           {
+            "typeParameter": 1
+           }
+          ]
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "clock",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Clock",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [],
+     "typeParameters": [
+      {
+       "constraints": []
+      },
+      {
+       "constraints": []
+      }
+     ],
+     "visibility": "PUBLIC"
+    }
+   ]
+  },
+  "version": 1
+ },
+ "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842": {
+  "address": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+  "modules": {
+   "user": [
+    {
+     "isEntry": false,
+     "name": "deposit",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "registry",
+          "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+          "type": "LendingRegistry",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "lending_state",
+          "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+          "type": "LendingState",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "registry",
+          "package": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3",
+          "type": "Registry",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "reserve",
+          "package": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3",
+          "type": "TokenReserve",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "balance",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Balance",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "clock",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Clock",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "tx_context",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "TxContext",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "balance",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Balance",
+          "typeParameters": [
+           {
+            "datatype": {
+             "module": "lending_state",
+             "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+             "type": "FToken",
+             "typeParameters": [
+              {
+               "typeParameter": 0
+              }
+             ]
+            }
+           }
+          ]
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [
+      {
+       "constraints": []
+      }
+     ],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "deposit_with_min_amount_out",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "registry",
+          "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+          "type": "LendingRegistry",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "lending_state",
+          "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+          "type": "LendingState",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "registry",
+          "package": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3",
+          "type": "Registry",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "reserve",
+          "package": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3",
+          "type": "TokenReserve",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "balance",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Balance",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": "u64"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "clock",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Clock",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "tx_context",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "TxContext",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "balance",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Balance",
+          "typeParameters": [
+           {
+            "datatype": {
+             "module": "lending_state",
+             "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+             "type": "FToken",
+             "typeParameters": [
+              {
+               "typeParameter": 0
+              }
+             ]
+            }
+           }
+          ]
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [
+      {
+       "constraints": []
+      }
+     ],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "execute_deposit",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "lending_state",
+          "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+          "type": "LendingState",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "registry",
+          "package": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3",
+          "type": "Registry",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "reserve",
+          "package": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3",
+          "type": "TokenReserve",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "balance",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Balance",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "clock",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Clock",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "tx_context",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "TxContext",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "balance",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Balance",
+          "typeParameters": [
+           {
+            "datatype": {
+             "module": "lending_state",
+             "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+             "type": "FToken",
+             "typeParameters": [
+              {
+               "typeParameter": 0
+              }
+             ]
+            }
+           }
+          ]
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [
+      {
+       "constraints": []
+      }
+     ],
+     "visibility": "PRIVATE"
+    },
+    {
+     "isEntry": false,
+     "name": "execute_withdraw",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "lending_state",
+          "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+          "type": "LendingState",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "registry",
+          "package": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3",
+          "type": "Registry",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "reserve",
+          "package": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3",
+          "type": "TokenReserve",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": "u64"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "balance",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Balance",
+          "typeParameters": [
+           {
+            "datatype": {
+             "module": "lending_state",
+             "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+             "type": "FToken",
+             "typeParameters": [
+              {
+               "typeParameter": 0
+              }
+             ]
+            }
+           }
+          ]
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "clock",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Clock",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "tx_context",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "TxContext",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "balance",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Balance",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [
+      {
+       "constraints": []
+      }
+     ],
+     "visibility": "PRIVATE"
+    },
+    {
+     "isEntry": false,
+     "name": "mint",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "registry",
+          "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+          "type": "LendingRegistry",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "lending_state",
+          "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+          "type": "LendingState",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "registry",
+          "package": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3",
+          "type": "Registry",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "reserve",
+          "package": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3",
+          "type": "TokenReserve",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": "u64"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "balance",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Balance",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "clock",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Clock",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "tx_context",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "TxContext",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "balance",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Balance",
+          "typeParameters": [
+           {
+            "datatype": {
+             "module": "lending_state",
+             "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+             "type": "FToken",
+             "typeParameters": [
+              {
+               "typeParameter": 0
+              }
+             ]
+            }
+           }
+          ]
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "balance",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Balance",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [
+      {
+       "constraints": []
+      }
+     ],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "mint_with_min_amount_out",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "registry",
+          "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+          "type": "LendingRegistry",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "lending_state",
+          "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+          "type": "LendingState",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "registry",
+          "package": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3",
+          "type": "Registry",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "reserve",
+          "package": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3",
+          "type": "TokenReserve",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": "u64"
+       }
+      },
+      {
+       "signature": {
+        "body": "u64"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "balance",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Balance",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "clock",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Clock",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "tx_context",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "TxContext",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "balance",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Balance",
+          "typeParameters": [
+           {
+            "datatype": {
+             "module": "lending_state",
+             "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+             "type": "FToken",
+             "typeParameters": [
+              {
+               "typeParameter": 0
+              }
+             ]
+            }
+           }
+          ]
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "balance",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Balance",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [
+      {
+       "constraints": []
+      }
+     ],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "redeem",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "registry",
+          "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+          "type": "LendingRegistry",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "lending_state",
+          "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+          "type": "LendingState",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "registry",
+          "package": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3",
+          "type": "Registry",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "reserve",
+          "package": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3",
+          "type": "TokenReserve",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "balance",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Balance",
+          "typeParameters": [
+           {
+            "datatype": {
+             "module": "lending_state",
+             "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+             "type": "FToken",
+             "typeParameters": [
+              {
+               "typeParameter": 0
+              }
+             ]
+            }
+           }
+          ]
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "clock",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Clock",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "tx_context",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "TxContext",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "balance",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Balance",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [
+      {
+       "constraints": []
+      }
+     ],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "redeem_with_min_amount_out",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "registry",
+          "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+          "type": "LendingRegistry",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "lending_state",
+          "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+          "type": "LendingState",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "registry",
+          "package": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3",
+          "type": "Registry",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "reserve",
+          "package": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3",
+          "type": "TokenReserve",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "balance",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Balance",
+          "typeParameters": [
+           {
+            "datatype": {
+             "module": "lending_state",
+             "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+             "type": "FToken",
+             "typeParameters": [
+              {
+               "typeParameter": 0
+              }
+             ]
+            }
+           }
+          ]
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": "u64"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "clock",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Clock",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "tx_context",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "TxContext",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "balance",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Balance",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [
+      {
+       "constraints": []
+      }
+     ],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "update_rate",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "registry",
+          "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+          "type": "LendingRegistry",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "lending_state",
+          "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+          "type": "LendingState",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "reserve",
+          "package": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3",
+          "type": "TokenReserve",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "clock",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Clock",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": "u64"
+       }
+      },
+      {
+       "signature": {
+        "body": "u64"
+       }
+      }
+     ],
+     "typeParameters": [
+      {
+       "constraints": []
+      }
+     ],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "withdraw",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "registry",
+          "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+          "type": "LendingRegistry",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "lending_state",
+          "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+          "type": "LendingState",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "registry",
+          "package": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3",
+          "type": "Registry",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "reserve",
+          "package": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3",
+          "type": "TokenReserve",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": "u64"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "balance",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Balance",
+          "typeParameters": [
+           {
+            "datatype": {
+             "module": "lending_state",
+             "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+             "type": "FToken",
+             "typeParameters": [
+              {
+               "typeParameter": 0
+              }
+             ]
+            }
+           }
+          ]
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "clock",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Clock",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "tx_context",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "TxContext",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "balance",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Balance",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "balance",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Balance",
+          "typeParameters": [
+           {
+            "datatype": {
+             "module": "lending_state",
+             "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+             "type": "FToken",
+             "typeParameters": [
+              {
+               "typeParameter": 0
+              }
+             ]
+            }
+           }
+          ]
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [
+      {
+       "constraints": []
+      }
+     ],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "withdraw_with_max_shares_burn",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "registry",
+          "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+          "type": "LendingRegistry",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "lending_state",
+          "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+          "type": "LendingState",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "registry",
+          "package": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3",
+          "type": "Registry",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "reserve",
+          "package": "0x03dbce0f4cbd6325ca81414cc63a82f35e32bb941610b9120fab0997bc70daa3",
+          "type": "TokenReserve",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": "u64"
+       }
+      },
+      {
+       "signature": {
+        "body": "u64"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "balance",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Balance",
+          "typeParameters": [
+           {
+            "datatype": {
+             "module": "lending_state",
+             "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+             "type": "FToken",
+             "typeParameters": [
+              {
+               "typeParameter": 0
+              }
+             ]
+            }
+           }
+          ]
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "clock",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Clock",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "tx_context",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "TxContext",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "balance",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Balance",
+          "typeParameters": [
+           {
+            "typeParameter": 0
+           }
+          ]
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "balance",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Balance",
+          "typeParameters": [
+           {
+            "datatype": {
+             "module": "lending_state",
+             "package": "0xc63078660d7e3ed001e565b8bd7e2e6eb7313ef809051165cda901621e1db842",
+             "type": "FToken",
+             "typeParameters": [
+              {
+               "typeParameter": 0
+              }
+             ]
+            }
+           }
+          ]
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [
+      {
+       "constraints": []
+      }
+     ],
+     "visibility": "PUBLIC"
+    }
+   ]
+  },
+  "version": 1
+ },
+ "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06": {
+  "address": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+  "modules": {
+   "deposit": [
+    {
+     "isEntry": true,
+     "name": "approve_deposit",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "hashi",
+          "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+          "type": "Hashi",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": "address"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "committee",
+          "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+          "type": "CommitteeSignature",
+          "typeParameters": []
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "clock",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Clock",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "tx_context",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "TxContext",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      }
+     ],
+     "return": [],
+     "typeParameters": [],
+     "visibility": "PRIVATE"
+    },
+    {
+     "isEntry": true,
+     "name": "confirm_deposit",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "hashi",
+          "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+          "type": "Hashi",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": "address"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "clock",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Clock",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "tx_context",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "TxContext",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      }
+     ],
+     "return": [],
+     "typeParameters": [],
+     "visibility": "PRIVATE"
+    },
+    {
+     "isEntry": true,
+     "name": "delete_expired_deposit",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "hashi",
+          "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+          "type": "Hashi",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": "address"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "clock",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Clock",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [],
+     "typeParameters": [],
+     "visibility": "PRIVATE"
+    },
+    {
+     "isEntry": true,
+     "name": "deposit",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "hashi",
+          "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+          "type": "Hashi",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "utxo",
+          "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+          "type": "Utxo",
+          "typeParameters": []
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "clock",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Clock",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "tx_context",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "TxContext",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      }
+     ],
+     "return": [],
+     "typeParameters": [],
+     "visibility": "PRIVATE"
+    }
+   ],
+   "utxo": [
+    {
+     "isEntry": false,
+     "name": "amount",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "utxo",
+          "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+          "type": "Utxo",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": "u64"
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "FRIEND"
+    },
+    {
+     "isEntry": false,
+     "name": "delete",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "utxo",
+          "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+          "type": "Utxo",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "return": [],
+     "typeParameters": [],
+     "visibility": "FRIEND"
+    },
+    {
+     "isEntry": false,
+     "name": "derivation_path",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "utxo",
+          "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+          "type": "Utxo",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "option",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000001",
+          "type": "Option",
+          "typeParameters": [
+           "address"
+          ]
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "FRIEND"
+    },
+    {
+     "isEntry": false,
+     "name": "id",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "utxo",
+          "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+          "type": "Utxo",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "utxo",
+          "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+          "type": "UtxoId",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "FRIEND"
+    },
+    {
+     "isEntry": false,
+     "name": "utxo",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "utxo",
+          "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+          "type": "UtxoId",
+          "typeParameters": []
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": "u64"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "option",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000001",
+          "type": "Option",
+          "typeParameters": [
+           "address"
+          ]
+         }
+        }
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "utxo",
+          "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+          "type": "Utxo",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "PUBLIC"
+    },
+    {
+     "isEntry": false,
+     "name": "utxo_id",
+     "parameters": [
+      {
+       "signature": {
+        "body": "address"
+       }
+      },
+      {
+       "signature": {
+        "body": "u32"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "utxo",
+          "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+          "type": "UtxoId",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "PUBLIC"
+    }
+   ],
+   "withdraw": [
+    {
+     "isEntry": true,
+     "name": "approve_request",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "hashi",
+          "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+          "type": "Hashi",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": "address"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "committee",
+          "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+          "type": "CommitteeSignature",
+          "typeParameters": []
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "clock",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Clock",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [],
+     "typeParameters": [],
+     "visibility": "PRIVATE"
+    },
+    {
+     "isEntry": true,
+     "name": "archive_confirmed_withdrawals",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "hashi",
+          "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+          "type": "Hashi",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "vector": "address"
+        }
+       }
+      }
+     ],
+     "return": [],
+     "typeParameters": [],
+     "visibility": "PRIVATE"
+    },
+    {
+     "isEntry": true,
+     "name": "archive_withdrawal_requests",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "hashi",
+          "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+          "type": "Hashi",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": "address"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "vector": "address"
+        }
+       }
+      }
+     ],
+     "return": [],
+     "typeParameters": [],
+     "visibility": "PRIVATE"
+    },
+    {
+     "isEntry": true,
+     "name": "cancel_withdrawal",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "hashi",
+          "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+          "type": "Hashi",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": "address"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "clock",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Clock",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "tx_context",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "TxContext",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "balance",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Balance",
+          "typeParameters": [
+           {
+            "datatype": {
+             "module": "btc",
+             "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+             "type": "BTC",
+             "typeParameters": []
+            }
+           }
+          ]
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "PRIVATE"
+    },
+    {
+     "isEntry": true,
+     "name": "cleanup_spent_utxos",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "hashi",
+          "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+          "type": "Hashi",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "vector": {
+          "datatype": {
+           "module": "utxo",
+           "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+           "type": "UtxoId",
+           "typeParameters": []
+          }
+         }
+        }
+       }
+      }
+     ],
+     "return": [],
+     "typeParameters": [],
+     "visibility": "PRIVATE"
+    },
+    {
+     "isEntry": true,
+     "name": "commit_input_signatures",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "hashi",
+          "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+          "type": "Hashi",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": "address"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "vector": "u64"
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "vector": {
+          "vector": "u8"
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "committee",
+          "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+          "type": "CommitteeSignature",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "return": [],
+     "typeParameters": [],
+     "visibility": "PRIVATE"
+    },
+    {
+     "isEntry": true,
+     "name": "commit_withdrawal_tx",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "hashi",
+          "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+          "type": "Hashi",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "vector": "address"
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "vector": {
+          "datatype": {
+           "module": "utxo",
+           "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+           "type": "UtxoId",
+           "typeParameters": []
+          }
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "vector": {
+          "datatype": {
+           "module": "withdrawal_queue",
+           "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+           "type": "OutputUtxo",
+           "typeParameters": []
+          }
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": "address"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "committee",
+          "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+          "type": "CommitteeSignature",
+          "typeParameters": []
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "clock",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Clock",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "random",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Random",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "tx_context",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "TxContext",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      }
+     ],
+     "return": [],
+     "typeParameters": [],
+     "visibility": "PRIVATE"
+    },
+    {
+     "isEntry": true,
+     "name": "confirm_withdrawal",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "hashi",
+          "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+          "type": "Hashi",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": "address"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "committee",
+          "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+          "type": "CommitteeSignature",
+          "typeParameters": []
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "clock",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Clock",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [],
+     "typeParameters": [],
+     "visibility": "PRIVATE"
+    },
+    {
+     "isEntry": true,
+     "name": "finalize_withdrawal",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "hashi",
+          "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+          "type": "Hashi",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": "address"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "vector": {
+          "vector": "u8"
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "committee",
+          "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+          "type": "CommitteeSignature",
+          "typeParameters": []
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "clock",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Clock",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      }
+     ],
+     "return": [],
+     "typeParameters": [],
+     "visibility": "PRIVATE"
+    },
+    {
+     "isEntry": true,
+     "name": "finish_archive_withdrawal_txns",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "hashi",
+          "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+          "type": "Hashi",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "vector": "address"
+        }
+       }
+      }
+     ],
+     "return": [],
+     "typeParameters": [],
+     "visibility": "PRIVATE"
+    },
+    {
+     "isEntry": false,
+     "name": "new_mpc_input_signatures_message",
+     "parameters": [
+      {
+       "signature": {
+        "body": "address"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "vector": "u64"
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "vector": {
+          "vector": "u8"
+         }
+        }
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "withdraw",
+          "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+          "type": "MpcInputSignaturesMessage",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "FRIEND"
+    },
+    {
+     "isEntry": false,
+     "name": "new_request_approval_message",
+     "parameters": [
+      {
+       "signature": {
+        "body": "address"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "withdraw",
+          "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+          "type": "RequestApprovalMessage",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "FRIEND"
+    },
+    {
+     "isEntry": false,
+     "name": "new_withdrawal_commitment_message",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "vector": "address"
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "vector": {
+          "datatype": {
+           "module": "utxo",
+           "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+           "type": "UtxoId",
+           "typeParameters": []
+          }
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "vector": {
+          "datatype": {
+           "module": "withdrawal_queue",
+           "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+           "type": "OutputUtxo",
+           "typeParameters": []
+          }
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": "address"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "withdraw",
+          "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+          "type": "WithdrawalCommitmentMessage",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "FRIEND"
+    },
+    {
+     "isEntry": false,
+     "name": "new_withdrawal_confirmation_message",
+     "parameters": [
+      {
+       "signature": {
+        "body": "address"
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "withdraw",
+          "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+          "type": "WithdrawalConfirmationMessage",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "FRIEND"
+    },
+    {
+     "isEntry": false,
+     "name": "new_withdrawal_signed_message",
+     "parameters": [
+      {
+       "signature": {
+        "body": "address"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "vector": {
+          "vector": "u8"
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "vector": {
+          "vector": "u8"
+         }
+        }
+       }
+      }
+     ],
+     "return": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "withdraw",
+          "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+          "type": "WithdrawalSignedMessage",
+          "typeParameters": []
+         }
+        }
+       }
+      }
+     ],
+     "typeParameters": [],
+     "visibility": "FRIEND"
+    },
+    {
+     "isEntry": true,
+     "name": "reallocate_presigs",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "hashi",
+          "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+          "type": "Hashi",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": "address"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "random",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Random",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "tx_context",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "TxContext",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      }
+     ],
+     "return": [],
+     "typeParameters": [],
+     "visibility": "PRIVATE"
+    },
+    {
+     "isEntry": true,
+     "name": "request_withdrawal",
+     "parameters": [
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "hashi",
+          "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+          "type": "Hashi",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "clock",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Clock",
+          "typeParameters": []
+         }
+        },
+        "ref": "&"
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "balance",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "Balance",
+          "typeParameters": [
+           {
+            "datatype": {
+             "module": "btc",
+             "package": "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06",
+             "type": "BTC",
+             "typeParameters": []
+            }
+           }
+          ]
+         }
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "vector": "u8"
+        }
+       }
+      },
+      {
+       "signature": {
+        "body": {
+         "datatype": {
+          "module": "tx_context",
+          "package": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "type": "TxContext",
+          "typeParameters": []
+         }
+        },
+        "ref": "&mut"
+       }
+      }
+     ],
+     "return": [],
+     "typeParameters": [],
+     "visibility": "PRIVATE"
+    }
+   ]
+  },
+  "version": 1
+ }
+}

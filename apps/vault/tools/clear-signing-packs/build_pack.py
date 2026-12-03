@@ -196,6 +196,17 @@ def build(sources, seed, series, seq, min_valid_seq, issued_at, title):
     return bundle, meta
 
 
+def draft_todos(src, path="source"):
+    """Placeholders draft.py leaves for a reviewer: TODO protocol/source/name/intent/tag."""
+    out = ["%s: %s" % (path, k) for k in ("protocol", "source") if "TODO" in str(src.get(k, ""))]
+    for e in src.get("entries", []):
+        label = e.get("function") and "%s::%s" % (e.get("module"), e["function"]) or e.get("address", "?")
+        for k in ("intent", "name", "tag", "symbol"):
+            if "TODO" in str(e.get(k, "")):
+                out.append("%s: %s %s" % (path, label, k))
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("sources", nargs="*")
@@ -208,6 +219,8 @@ def main():
     ap.add_argument("--issued-at", type=int, required=False)
     ap.add_argument("--title", default="vault packs")
     ap.add_argument("-o", "--out", help="output .bcs (index written next to it as .json)")
+    ap.add_argument("--allow-draft", action="store_true",
+                    help="build even if a source still has TODO placeholders (draft.py output); never for release")
     a = ap.parse_args()
 
     if a.keygen:
@@ -219,6 +232,10 @@ def main():
         return
     if not a.sources or not a.out or a.issued_at is None or not (a.key or a.test_key):
         ap.error("need sources, -o, --issued-at and --key or --test-key")
+    todo = [t for p in a.sources for t in draft_todos(json.load(open(p)), p)]
+    if todo and not a.allow_draft:
+        sys.exit("refusing to build: unreviewed TODO placeholders (draft.py output):\n  "
+                 + "\n  ".join(todo[:20]) + ("\n  ... %d more" % (len(todo) - 20) if len(todo) > 20 else ""))
     seed = TEST_SEED if a.test_key else bytes.fromhex(open(a.key).read().strip())
     bundle, meta = build(a.sources, seed, a.series, a.seq, a.min_valid_seq, a.issued_at, a.title)
     open(a.out, "wb").write(bundle)

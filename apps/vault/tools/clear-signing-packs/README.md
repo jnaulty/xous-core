@@ -33,6 +33,48 @@ python3 build_pack.py --key my-pack.key --series 1 --seq 1 --issued-at $(date +%
 The output is the exact `pack_install` blob; a `.json` index (binding ids,
 SHA-256) is written beside it. The same inputs give the same bytes.
 
+A source that still has `TODO` placeholders (a `draft.py` output) is refused;
+`--allow-draft` builds it anyway for local experiments, never for release.
+
+## Drafting and maintaining Sui sources (stdlib only, needs network)
+
+`draft.py` writes a new source from chain data. Every function a transaction
+can call (public or entry) becomes a `call` entry with `params`, `returns` and
+`type_args` from Sui mainnet GraphQL. TxContext is dropped (never a PTB
+argument), `String`/`ascii::String` become `string`, `object::ID` becomes
+`address`, and `Option` of a pure value becomes `option`. The protocol, names,
+every `intent` and every `fields` list are left as `TODO` for a reviewer
+(see `docs/pack-program.md` §3.4).
+
+```sh
+python3 draft.py 0xd30fb3f8…9d06 -o drafts/hashi.json          # by package id
+python3 draft.py @mvr/core --module app_record -o drafts/mvr.json # by Move Registry name
+python3 draft.py --check sources/hashi.json --check sources/fluid.json
+```
+
+- An MVR name is resolved through `mainnet.mvr.mystenlabs.com`
+  (`/v1/resolution/<name>`, latest version), and its git source is recorded in
+  `notes` for the reviewer. The name itself never becomes a device label.
+- `notes` lists what the device format can't express, such as an argument
+  whose type is a bare type parameter `T`. A reviewer also sets `by:
+  "returned"` by hand where an object goes in and comes back (chain data says
+  `value`).
+- `--check` compares an existing source's signatures with the chain and exits 1
+  on any difference. Run it before signing.
+
+`watch_versions.py` reports protocol upgrades. For every package a source binds
+to, it fetches the package's version history. A source is **behind** when the
+newest version isn't one it covers; frontends move to the new version and the
+device would fall back to the generic view. It also lists older version IDs
+the source doesn't name (owner D10). Exit status: 0 up to date, 1 behind,
+2 lookup failed. Meant for a daily CI job that opens a pull request.
+
+```sh
+python3 watch_versions.py sources/*.json
+```
+
+Tests (offline, recorded GraphQL fixtures): `python3 -m unittest discover -s tests`.
+
 ## Install
 
 ```sh
