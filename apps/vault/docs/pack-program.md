@@ -1,6 +1,6 @@
 # Display packs: end-to-end design (sources → signing → device)
 
-Status: draft for owner review, 2026-12-03. Builds on the device format in
+Status: owner decisions P1–P10 recorded 2026-12-04 (§12). Builds on the device format in
 [`clear-signing-spec.md`](clear-signing-spec.md) §2–§4 and the extension side in
 [`extension-spec.md`](extension-spec.md) §4.6, §4.7 and §5.4. Owner decisions D2, D3 and D10
 (clear-signing-spec §10) are taken as given. Open choices are numbered **P1–P10** in §12.
@@ -323,20 +323,30 @@ emergency seq, how to reach users, and the template banner text.
 | Transparency | one Sui transaction per release (a fraction of a cent) |
 | Enclave (stage 2) | one always-on Nitro-capable EC2 instance plus on-chain registration; significant operational effort |
 
-## 12. Decisions for the owner
+## 12. Owner decisions (2026-12-04)
 
-| # | Question | Recommendation |
+| # | Question | Decision |
 |---|---|---|
-| P1 | Where the `packs` repo lives and its licence | `dendritic/packs`, public; data CC0, tools Apache-2.0 |
-| P2 | Stage 1 key custody: air-gapped laptop vs Precursor signing app | Precursor app later; air-gapped laptop now, with a paper backup of the seed in two places |
-| P3 | Enclave key trust (FB-18) | (b) offline-root certificate first, (a) later on demand |
-| P4 | Series layout | 1 = Sui DeFi, 2 = Ethereum DeFi, 3 = tokens and names |
-| P5 | Refresh-only install with a single-press confirmation | yes |
-| P6 | Keep 180-day grace (D3) given revocation lag | keep 180 days but make OLD PACK reviews show the revocation banner text if the extension knows it |
-| P7 | ERC-7730 import filter | at least one trusted ERC-8176 attestation **or** a Dendritic review; skip nested `calldata` formats in stage 1 |
-| P8 | Two reviewers for value-moving fields | yes; one for names and tokens |
-| P9 | Accept protocol-team PRs | yes, same review; record the team's sign-off in `notes` |
-| P10 | Monthly signing cadence | yes; day 1 of each month, plus on demand |
+| P1 | Where the `packs` repo lives and its licence | **Private until launch, public afterwards.** Until then, outside review comes only from people we invite; the transparency log (§5.3) and published pack files still let anyone see *what* was signed. Licence at publication: data CC0, tools Apache-2.0 (as recommended) unless decided otherwise then. |
+| P2 | Stage 1 key custody | **Air-gapped laptop now**, paper backup of the seed in two places. Owner direction for what follows: a **Precursor pack-signing app** or a **Nautilus setup**, with sources (and build inputs) published to **Walrus** or similar content-addressed storage, so the inputs behind every signature stay retrievable by hash. |
+| P3 | Enclave key trust (FB-18) | Offline root certifies each enclave key first; device-side Nitro attestation later if asked (option b, then a). |
+| P4 | Series layout | 1 = Sui DeFi, 2 = Ethereum DeFi, 3 = tokens and names. |
+| P5 | Refresh-only install | Yes: byte-identical refreshes need a single press; any content change gets the full review. |
+| P6 | 180-day grace | Keep 180 days; OLD PACK reviews show the revocation notice when the extension knows it. |
+| P7 | ERC-7730 import filter | At least one trusted ERC-8176 attestation or a Dendritic review; nested `calldata` formats skipped at first. |
+| P8 | Reviewers | Two for value-moving fields or HIGH_RISK; one for names and tokens. |
+| P9 | Protocol-team PRs | Accepted through the same review; their sign-off recorded in `notes`. |
+| P10 | Signing cadence | Monthly (day 1) and on demand. |
+
+Consequences for the plan:
+
+- **M1** creates the `packs` repo private. "Public" in §4 and the governance text in §9
+  apply from launch. Before launch, protocol-team PRs (P9) need an invitation.
+- **Walrus (P2 direction).** Store each release's input manifest and sources as Walrus blobs
+  and record the blob IDs next to the header hash in the transparency post (§5.3). That gives
+  a Nautilus signer (stage 2) the same content-addressed inputs, and lets anyone fetch exactly
+  what was signed even while the repo is private. To specify in M5/M6.
+- **P5** is a device change (refresh detection and the single-press screen), scheduled with M2.
 
 ## Appendix A. ERC-7730 and the Move Registry
 
