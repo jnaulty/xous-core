@@ -261,10 +261,21 @@ impl MinifbThread {
             "Precursor",
             WIDTH as usize,
             HEIGHT as usize,
-            WindowOptions {
-                scale_mode: minifb::ScaleMode::AspectRatioStretch,
-                resize: true,
-                ..WindowOptions::default()
+            // XOUS_FIXED_WINDOW=1: a fixed 1:1 window. On some X servers
+            // (e.g. Xephyr) the stretch mode draws the screen larger than
+            // the window, so part of it is never visible or captured.
+            if std::env::var_os("XOUS_FIXED_WINDOW").is_some() {
+                WindowOptions {
+                    scale_mode: minifb::ScaleMode::UpperLeft,
+                    resize: false,
+                    ..WindowOptions::default()
+                }
+            } else {
+                WindowOptions {
+                    scale_mode: minifb::ScaleMode::AspectRatioStretch,
+                    resize: true,
+                    ..WindowOptions::default()
+                }
             },
         )
         .unwrap_or_else(|e| {
