@@ -188,25 +188,31 @@ These must be resolved at the workspace level before on-device testing.
 ### Creating a New Wallet
 
 1. Press F4 to switch to Crypto mode
-2. Press the "Add New" action key
-3. Choose "Generate new seed"
-4. Enter wallet name (e.g., "My Wallet")
-5. Write down the 12-word recovery phrase shown
-6. Confirm you wrote it down (Yes/No)
-7. Enter a password to encrypt the seed
-8. Confirm the password
-9. Wallet is created and added to the list
+2. Item menu > "Add new item", choose "Generate new seed"
+3. Enter wallet name (e.g., "My Wallet")
+4. Choose 24 words (recommended) or 12
+5. Write down the words shown on the BIP39 word screen
+6. Backup check: type the two words the device asks for (three tries, then
+   the wallet is not created)
+7. Optional BIP39 passphrase (default: no)
+8. Enter and confirm a password to encrypt the seed
+9. The summary shows the master fingerprint and first addresses
 
 ### Importing an Existing Wallet
 
 1. Press F4 to switch to Crypto mode
-2. Press the "Add New" action key
-3. Choose "Import existing seed"
-4. Enter wallet name
-5. Enter your 12 or 24-word recovery phrase (space-separated)
-6. Enter a password to encrypt the seed
-7. Confirm the password
-8. Wallet is imported and added to the list
+2. Item menu > "Add new item", choose "Import existing seed"
+3. Enter wallet name
+4. Enter the recovery phrase one word at a time (BIP39 word list with
+   autocomplete; Backspace removes the last word; Enter when "Valid input")
+5. Check the words read back against your paper copy
+6. Say whether the old wallet used a BIP39 passphrase; if so, type it twice
+   (printable ASCII, case-sensitive)
+7. Enter and confirm a password to encrypt the seed
+8. Compare the fingerprint or an address in the summary with your old wallet
+
+The passphrase is stored encrypted together with the phrase (`crypto/secret.rs`);
+wallets created before it existed read back with an empty passphrase.
 
 ### Viewing Addresses
 
@@ -271,7 +277,7 @@ These must be resolved at the workspace level before on-device testing.
    - Return signed transaction
 
 8. **Advanced Features**
-   - BIP39 passphrase support
+   - ~~BIP39 passphrase support~~ (done 2026-12-03)
    - Custom derivation paths
    - Extended public key export
    - Watch-only wallets

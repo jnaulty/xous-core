@@ -552,7 +552,6 @@ impl<'a> ActionManager<'a> {
             VaultMode::Crypto => {
                 use crate::crypto::seed_encryption::Argon2Params;
                 use crate::crypto::{Chain, ExtendedKey, KeyDerivationType, SeedEncryption};
-                use bip39::Mnemonic;
 
                 // Ask user: Generate new or import existing
                 self.modals
@@ -583,65 +582,30 @@ impl<'a> ActionManager<'a> {
                     }
                 };
 
-                // Generate or import mnemonic
+                // Generate or import the recovery phrase, then the optional
+                // BIP39 passphrase. Both end up encrypted together (crypto::secret).
                 let mnemonic = if generate_new {
-                    // Generate 12-word mnemonic (128 bits). Wrap entropy in
-                    // Zeroizing so it is wiped after the mnemonic is built.
-                    use zeroize::Zeroize;
-                    let mut entropy = zeroize::Zeroizing::new([0u8; 16]);
-                    let xns = xous_names::XousNames::new().unwrap();
-                    trng::Trng::new(&xns).unwrap().fill_bytes_via_next(entropy.as_mut());
-
-                    let m = Mnemonic::from_entropy(entropy.as_ref());
-                    entropy.zeroize();
-                    match m {
-                        Ok(m) => m,
-                        Err(e) => {
-                            self.report_err("Failed to generate mnemonic", Some(e));
-                            return;
-                        }
+                    match self.create_recovery_phrase() {
+                        Some(m) => m,
+                        None => return,
                     }
                 } else {
-                    // Import existing mnemonic. Hold the typed phrase in Zeroizing
-                    // so it is wiped from memory on drop.
-                    let phrase = match self
-                        .modals
-                        .alert_builder("Enter recovery phrase (12 or 24 words, space-separated)")
-                        .field(None, Some(password_validator))
-                        .set_password() // mask the phrase on screen
-                        .build()
-                    {
-                        Ok(text) => zeroize::Zeroizing::new(text.content()[0].content.clone()),
-                        Err(_) => {
-                            log::error!("Phrase entry failed");
-                            return;
-                        }
-                    };
-
-                    match phrase.parse::<Mnemonic>() {
-                        Ok(m) => m,
-                        Err(e) => {
-                            self.report_err("Invalid recovery phrase", Some(e));
-                            return;
-                        }
+                    match self.import_recovery_phrase() {
+                        Some(m) => m,
+                        None => return,
                     }
                 };
-
-                // Show seed to user for backup (only if generated, not imported)
-                if generate_new {
-                    self.modals
-                        .show_notification(
-                            &format!("WRITE THIS DOWN:\n\n{}\n\nThis is your recovery phrase!\n\nYou will need this to recover your wallet.", mnemonic.to_string()),
-                            None,
-                        )
-                        .ok();
-
-                    // Require user to confirm they wrote it down
-                    if !self.yes_no_approval("Have you written down your recovery phrase?\n\nWithout it, you CANNOT recover your wallet if the device is lost.") {
-                        self.report_err("Wallet creation cancelled - backup not confirmed", None::<std::io::Error>);
+                let passphrase = match self.ask_bip39_passphrase(generate_new) {
+                    Some(p) => p,
+                    None => return,
+                };
+                let secret = match crate::crypto::secret::WalletSecret::new(mnemonic, passphrase.as_str()) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        self.report_err(e, None::<std::io::Error>);
                         return;
                     }
-                }
+                };
 
                 // Get password for encryption
                 let password = match self.prompt_seed_password("Enter password to encrypt seed:") {
@@ -665,7 +629,7 @@ impl<'a> ActionManager<'a> {
 
                 // Encrypt the mnemonic with production-strength parameters. Hold the
                 // plaintext phrase in Zeroizing so it is wiped after encryption.
-                let mnemonic_plaintext = zeroize::Zeroizing::new(mnemonic.to_string());
+                let mnemonic_plaintext = secret.encode();
                 let encrypted = match SeedEncryption::encrypt_with_params(
                     mnemonic_plaintext.as_bytes(),
                     &password,
@@ -679,7 +643,7 @@ impl<'a> ActionManager<'a> {
                 };
 
                 // Get master key fingerprint
-                let seed = zeroize::Zeroizing::new(mnemonic.to_seed(""));
+                let seed = secret.seed();
                 let master_key = match ExtendedKey::from_seed(&seed[..], KeyDerivationType::Secp256k1) {
                     Ok(key) => key,
                     Err(e) => {
@@ -718,6 +682,10 @@ impl<'a> ActionManager<'a> {
                         let li = make_crypto_item_from_record(&storage::hex(record.hash()), &record);
                         self.item_lists.lock().unwrap().insert_unique(self.mode_cache, li);
                         self.modals.show_notification("Wallet created successfully!", None).ok();
+                        // Addresses are public: cache them now (D6) and show
+                        // them, so an import can be checked against the old wallet.
+                        self.cache_wallet_addresses(&record, &seed[..]);
+                        self.show_wallet_summary(&record, secret.has_passphrase(), !generate_new);
                     }
                     Err(error) => {
                         self.report_err("Failed to save wallet", Some(error));
@@ -1258,7 +1226,6 @@ impl<'a> ActionManager<'a> {
                 use crate::crypto::addresses::{AddressGenerator, Network};
                 use crate::crypto::bip32::DerivationPath;
                 use crate::crypto::{Chain, EncryptedSeed, ExtendedKey, SeedEncryption};
-                use bip39::Mnemonic;
 
                 // Get password to decrypt seed
                 let password = match self.prompt_seed_password("Enter password to decrypt seed:") {
@@ -1291,16 +1258,16 @@ impl<'a> ActionManager<'a> {
                     }
                 };
 
-                let mnemonic = match mnemonic_str.parse::<Mnemonic>() {
-                    Ok(m) => m,
+                let secret = match crate::crypto::secret::WalletSecret::decode(mnemonic_str.as_str()) {
+                    Ok(s) => s,
                     Err(e) => {
-                        self.report_err("Invalid mnemonic", Some(e));
+                        self.report_err(e, None::<std::io::Error>);
                         return;
                     }
                 };
 
                 // Generate addresses for each network
-                let seed = zeroize::Zeroizing::new(mnemonic.to_seed(""));
+                let seed = secret.seed();
                 let mut address_info = format!("Wallet: {}\n\n", record.name);
 
                 for network_name in &record.networks {
@@ -1383,6 +1350,183 @@ impl<'a> ActionManager<'a> {
                 false
             }
         }
+    }
+
+    /// New wallet: 24 or 12 words from the TRNG, shown on the BIP39 word
+    /// screen, then a two-word check that they were written down.
+    #[cfg(feature = "crypto-wallet")]
+    fn create_recovery_phrase(&self) -> Option<bip39::Mnemonic> {
+        use zeroize::Zeroize;
+        const W24: &str = "24 words (recommended)";
+        const W12: &str = "12 words";
+        self.modals.add_list(vec![W24, W12]).expect("couldn't build list");
+        let len = match self.modals.get_radiobutton("Recovery phrase length?").as_deref() {
+            Ok(W12) => 16,
+            Ok(_) => 32,
+            Err(_) => return None,
+        };
+        let xns = xous_names::XousNames::new().unwrap();
+        let mut trng = trng::Trng::new(&xns).unwrap();
+        let mut entropy = zeroize::Zeroizing::new(vec![0u8; len]);
+        trng.fill_bytes_via_next(entropy.as_mut_slice());
+        let m = match bip39::Mnemonic::from_entropy(entropy.as_slice()) {
+            Ok(m) => m,
+            Err(e) => {
+                self.report_err("Failed to generate the recovery phrase", Some(e));
+                return None;
+            }
+        };
+        let words: Vec<&'static str> = m.words().collect();
+        for round in 0..3 {
+            self.modals
+                .show_bip39(
+                    Some(if round == 0 {
+                        "WRITE THESE WORDS DOWN, in order.\nThey are the only backup of\nthis wallet."
+                    } else {
+                        "Here are the words again.\nCheck your written copy."
+                    }),
+                    &entropy.to_vec(),
+                )
+                .ok();
+            // Two different random positions.
+            let mut r = [0u8; 8];
+            trng.fill_bytes_via_next(&mut r);
+            let a = (u32::from_le_bytes([r[0], r[1], r[2], r[3]]) as usize) % words.len();
+            let mut b = (u32::from_le_bytes([r[4], r[5], r[6], r[7]]) as usize) % (words.len() - 1);
+            if b >= a {
+                b += 1;
+            }
+            r.zeroize();
+            let mut ok = true;
+            for i in [a.min(b), a.max(b)] {
+                let typed = match self
+                    .modals
+                    .alert_builder(&format!("Backup check:\ntype word #{} from your paper", i + 1))
+                    .field(None, None)
+                    .build()
+                {
+                    Ok(t) => zeroize::Zeroizing::new(t.content()[0].content.trim().to_ascii_lowercase()),
+                    Err(_) => return None,
+                };
+                if typed.is_empty() {
+                    return None;
+                }
+                if typed.as_str() != words[i] {
+                    ok = false;
+                    self.modals.show_notification(&format!("That isn't word #{}.", i + 1), None).ok();
+                    break;
+                }
+            }
+            if ok {
+                return Some(m);
+            }
+        }
+        self.report_err("Wallet not created: the backup\ncheck failed three times.", None::<std::io::Error>);
+        None
+    }
+
+    /// Import: the words one at a time (BIP39 word list with autocomplete and
+    /// checksum check), then read back for comparison with the paper copy.
+    #[cfg(feature = "crypto-wallet")]
+    fn import_recovery_phrase(&self) -> Option<bip39::Mnemonic> {
+        let entropy = match self.modals.input_bip39(Some("Enter your recovery phrase,\none word at a time")) {
+            Ok(e) => zeroize::Zeroizing::new(e),
+            Err(_) => return None,
+        };
+        let m = match bip39::Mnemonic::from_entropy(entropy.as_slice()) {
+            Ok(m) => m,
+            Err(e) => {
+                self.report_err("Invalid recovery phrase", Some(e));
+                return None;
+            }
+        };
+        self.modals
+            .show_bip39(Some("Check every word against\nyour written copy:"), &entropy.to_vec())
+            .ok();
+        if !self.yes_no_approval("Are all the words correct,\nin the right order?") {
+            self.modals.show_notification("Import cancelled. Nothing was\nsaved.", None).ok();
+            return None;
+        }
+        Some(m)
+    }
+
+    /// Optional BIP39 passphrase ("25th word"). Some("") = none; None = cancel.
+    #[cfg(feature = "crypto-wallet")]
+    fn ask_bip39_passphrase(&self, new_wallet: bool) -> Option<zeroize::Zeroizing<String>> {
+        use crate::crypto::secret::passphrase_problem;
+        let wants = if new_wallet {
+            const NO: &str = "No (recommended)";
+            const YES: &str = "Yes";
+            self.modals.add_list(vec![NO, YES]).expect("couldn't build list");
+            match self.modals.get_radiobutton("Add a BIP39 passphrase?\n(advanced)").as_deref() {
+                Ok(YES) => true,
+                Ok(_) => false,
+                Err(_) => return None,
+            }
+        } else {
+            const NO: &str = "No";
+            const YES: &str = "Yes, it used one";
+            self.modals.add_list(vec![NO, YES]).expect("couldn't build list");
+            match self
+                .modals
+                .get_radiobutton("Did the old wallet use a\nBIP39 passphrase\n(\"25th word\")?")
+                .as_deref()
+            {
+                Ok(YES) => true,
+                Ok(_) => false,
+                Err(_) => return None,
+            }
+        };
+        if !wants {
+            return Some(zeroize::Zeroizing::new(String::new()));
+        }
+        self.modals
+            .show_notification(
+                "A passphrase makes a different\nwallet from the same words.\nA wrong passphrase opens an\nempty wallet, with no error.\n\nIt is case-sensitive, and stored\nencrypted with this wallet's\npassword. Keep a copy with\n(or apart from) your words.",
+                None,
+            )
+            .ok();
+        for _ in 0..3 {
+            let first = self.prompt_seed_password("BIP39 passphrase\n(case-sensitive):")?;
+            if let Some(problem) = passphrase_problem(first.as_str()) {
+                self.modals.show_notification(problem, None).ok();
+                continue;
+            }
+            let again = self.prompt_seed_password("Type the passphrase again:")?;
+            if ct_eq(first.as_bytes(), again.as_bytes()) {
+                return Some(first);
+            }
+            self.modals.show_notification("The two entries differ.\nTry again.", None).ok();
+        }
+        self.report_err("Wallet not created: passphrase\nnot confirmed.", None::<std::io::Error>);
+        None
+    }
+
+    /// After create/import: fingerprint and first addresses, so an import can
+    /// be compared with the wallet it came from.
+    #[cfg(feature = "crypto-wallet")]
+    fn show_wallet_summary(&self, record: &storage::CryptoSeedRecord, has_passphrase: bool, imported: bool) {
+        use crate::crypto::display::group4;
+        let mut text = format!(
+            "Wallet: {}\nFingerprint: {}\nBIP39 passphrase: {}\n",
+            record.name,
+            hex::encode(record.fingerprint),
+            if has_passphrase { "yes" } else { "no" }
+        );
+        for (label, key) in self.receive_chains() {
+            if !Self::wallet_has_chain(record, &key) {
+                continue;
+            }
+            if let Some(a) = self.get_pref(&Self::addr_pref_key(record, &key)) {
+                text.push_str(&format!("\n{} ({}):\n{}\n", label, self.first_address_path(record, &key), group4(&a)));
+            }
+        }
+        if imported {
+            text.push_str(
+                "\nCompare the fingerprint or an\naddress with your old wallet.\nIf they differ, a word or the\npassphrase is not the same.",
+            );
+        }
+        self.show_paged("Wallet ready", &text);
     }
 
     #[cfg(feature = "crypto-wallet")]
@@ -2405,7 +2549,6 @@ impl<'a> ActionManager<'a> {
         use crate::crypto::{
             Chain, EncryptedSeed, ExtendedKey, KeyDerivationType, SeedEncryption, SuiEd25519Signer,
         };
-        use bip39::Mnemonic;
 
         log::debug!("***CRYPTO*** Sign Message Stage 2 - processing entry: {}", entry.description);
 
@@ -2517,21 +2660,17 @@ impl<'a> ActionManager<'a> {
         };
 
         log::debug!("***CRYPTO*** Parsing mnemonic...");
-        let mnemonic = match Mnemonic::parse(mnemonic_str.as_str()) {
-            Ok(m) => {
-                log::debug!("***CRYPTO*** Mnemonic parsed successfully");
-                m
-            }
+        let secret = match crate::crypto::secret::WalletSecret::decode(mnemonic_str.as_str()) {
+            Ok(s) => s,
             Err(e) => {
-                log::debug!("***CRYPTO*** Mnemonic parsing failed: {:?}", e);
-                self.report_err("Invalid mnemonic", Some(e));
+                self.report_err(e, None::<std::io::Error>);
                 return;
             }
         };
 
         // Derive Sui key
         log::debug!("***CRYPTO*** Deriving master key from seed...");
-        let seed = zeroize::Zeroizing::new(mnemonic.to_seed(""));
+        let seed = secret.seed();
         let master_key = match ExtendedKey::from_seed(&seed[..], KeyDerivationType::Ed25519) {
             Ok(key) => {
                 log::debug!("***CRYPTO*** Master key derived successfully");
@@ -2610,7 +2749,6 @@ impl<'a> ActionManager<'a> {
             Chain, EncryptedSeed, ExtendedKey, KeyDerivationType, SeedEncryption, SuiEd25519Signer,
             SuiRpcClient,
         };
-        use bip39::Mnemonic;
 
         log::debug!("***CRYPTO*** View Gas Objects Stage 2 - processing entry: {}", entry.description);
 
@@ -2689,21 +2827,17 @@ impl<'a> ActionManager<'a> {
         };
 
         log::debug!("***CRYPTO*** Parsing mnemonic...");
-        let mnemonic = match Mnemonic::parse(mnemonic_str.as_str()) {
-            Ok(m) => {
-                log::debug!("***CRYPTO*** Mnemonic parsed successfully");
-                m
-            }
+        let secret = match crate::crypto::secret::WalletSecret::decode(mnemonic_str.as_str()) {
+            Ok(s) => s,
             Err(e) => {
-                log::debug!("***CRYPTO*** Mnemonic parsing failed: {:?}", e);
-                self.report_err("Invalid mnemonic", Some(e));
+                self.report_err(e, None::<std::io::Error>);
                 return;
             }
         };
 
         // Derive Sui key
         log::debug!("***CRYPTO*** Deriving master key from seed...");
-        let seed = zeroize::Zeroizing::new(mnemonic.to_seed(""));
+        let seed = secret.seed();
         let master_key = match ExtendedKey::from_seed(&seed[..], KeyDerivationType::Ed25519) {
             Ok(key) => {
                 log::debug!("***CRYPTO*** Master key derived successfully");
@@ -2811,7 +2945,6 @@ impl<'a> ActionManager<'a> {
             Chain, EncryptedSeed, ExtendedKey, KeyDerivationType, SeedEncryption, SuiEd25519Signer,
             SuiRpcClient, build_transfer_transaction, sign_transaction,
         };
-        use bip39::Mnemonic;
 
         log::debug!("***CRYPTO*** Transfer SUI Stage 2 - processing entry: {}", entry.description);
 
@@ -2943,16 +3076,16 @@ impl<'a> ActionManager<'a> {
             }
         };
 
-        let mnemonic = match Mnemonic::parse(mnemonic_str.as_str()) {
-            Ok(m) => m,
+        let secret = match crate::crypto::secret::WalletSecret::decode(mnemonic_str.as_str()) {
+            Ok(s) => s,
             Err(e) => {
-                self.report_err("Invalid mnemonic", Some(e));
+                self.report_err(e, None::<std::io::Error>);
                 return;
             }
         };
 
         // Derive Sui key
-        let seed = zeroize::Zeroizing::new(mnemonic.to_seed(""));
+        let seed = secret.seed();
         let master_key = match ExtendedKey::from_seed(&seed[..], KeyDerivationType::Ed25519) {
             Ok(key) => key,
             Err(e) => {
@@ -3202,7 +3335,6 @@ impl<'a> ActionManager<'a> {
         password: &str,
     ) -> Result<zeroize::Zeroizing<[u8; 64]>, SeedUnlockError> {
         use crate::crypto::{EncryptedSeed, SeedEncryption};
-        use bip39::Mnemonic;
 
         let encrypted_seed = EncryptedSeed::from_bytes(&record.mnemonic_encrypted)
             .map_err(|_| SeedUnlockError::Other("Invalid encrypted seed format".into()))?;
@@ -3212,8 +3344,9 @@ impl<'a> ActionManager<'a> {
         let decrypted = decrypted.map_err(|_| SeedUnlockError::WrongPassword)?;
         let mnemonic_str = utf8_to_zeroizing(decrypted.as_slice())
             .map_err(|_| SeedUnlockError::Other("Invalid mnemonic encoding".into()))?;
-        let m = Mnemonic::parse(mnemonic_str.as_str()).map_err(|_| SeedUnlockError::Other("Invalid mnemonic".into()))?;
-        let seed = zeroize::Zeroizing::new(m.to_seed(""));
+        let secret = crate::crypto::secret::WalletSecret::decode(mnemonic_str.as_str())
+            .map_err(|e| SeedUnlockError::Other(e.into()))?;
+        let seed = secret.seed();
         self.cache_wallet_addresses(record, &seed[..]);
         Ok(seed)
     }

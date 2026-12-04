@@ -177,7 +177,7 @@ pub struct CryptoSeedRecord {
     pub version: u32,                    // Record version (1)
     pub name: String,                    // User-friendly name ("My Wallet")
     pub mnemonic_encrypted: Vec<u8>,     // Encrypted BIP39 mnemonic
-    pub passphrase_hash: [u8; 32],       // SHA256 of optional BIP39 passphrase
+    pub passphrase_hash: [u8; 32],       // unused (zero); the passphrase is encrypted with the mnemonic, see crypto/secret.rs
     pub fingerprint: [u8; 4],            // BIP32 master key fingerprint
     pub networks: Vec<String>,           // Enabled networks: ["bitcoin", "ethereum", "solana", "sui"]
     pub default_account: u32,            // Default BIP44 account index (usually 0)

@@ -7,6 +7,7 @@ pub mod error;
 pub mod bip32;
 pub mod addresses;
 pub mod seed_encryption;
+pub mod secret;
 #[cfg(test)]
 pub mod test_vectors;
 
