@@ -365,3 +365,95 @@ fn wrong_coin_type_in_pack_is_a_mismatch() {
     assert!(r.badges.contains(&Badge::PackMismatch), "{:?}", r.badges);
     assert_eq!(r.coverage, Coverage::Generic);
 }
+
+// --- Single-press refresh (owner decision P5) -------------------------------
+
+/// Series 1 with three name entries at seq 1.
+fn refresh_base() -> (PackSet, Vec<Entry>) {
+    let entries = vec![name_entry([11; 32], "A"), name_entry([12; 32], "B"), name_entry([13; 32], "C")];
+    let b = pack::build_bundle(header(1, NOW - 10 * 86_400), entries.clone(), &pack::TEST_SIGNER_SEED);
+    let v = pack::verify_bundle(&b, &[test_signer()], Some(NOW)).unwrap();
+    let mut set = PackSet::default();
+    let (_, ch) = set.plan(&v).unwrap();
+    set.apply(ch);
+    (set, entries)
+}
+
+/// Would `h` + `entries` (signed with `seed`, trusted as `signer`) be a refresh?
+fn refresh_of(set: &PackSet, h: PackHeader, entries: Vec<Entry>, seed: &[u8; 32], signer: &TrustedSigner) -> bool {
+    let b = pack::build_bundle(h, entries, seed);
+    let v = pack::verify_bundle(&b, &[signer.clone()], Some(NOW)).unwrap();
+    let (plan, _) = set.plan(&v).unwrap();
+    set.is_refresh(&v, &plan, Some(NOW))
+}
+
+#[test]
+fn refresh_only_when_nothing_but_the_dates_change() {
+    let (set, e) = refresh_base();
+    let me = test_signer();
+    let seed = pack::TEST_SIGNER_SEED;
+
+    // Same entries, newer seq and dates: refresh.
+    assert!(refresh_of(&set, header(2, NOW), e.clone(), &seed, &me));
+    // Order doesn't matter (same set of bindings).
+    let mut rev = e.clone();
+    rev.reverse();
+    assert!(refresh_of(&set, header(2, NOW), rev, &seed, &me));
+    // A raised min_valid_seq (the revocation lever) always gets the full review,
+    // even when every entry is re-signed.
+    let mut h = header(2, NOW);
+    h.min_valid_seq = 2;
+    assert!(!refresh_of(&set, h, e.clone(), &seed, &me));
+
+    // One entry's body changed.
+    let mut changed = e.clone();
+    changed[1] = name_entry([12; 32], "B2");
+    assert!(!refresh_of(&set, header(2, NOW), changed, &seed, &me));
+    // An entry added.
+    let mut added = e.clone();
+    added.push(name_entry([14; 32], "D"));
+    assert!(!refresh_of(&set, header(2, NOW), added, &seed, &me));
+    // An entry left out.
+    assert!(!refresh_of(&set, header(2, NOW), e[..2].to_vec(), &seed, &me));
+    // Anything revoked.
+    let mut h = header(2, NOW);
+    h.revoked = vec![pack::binding_id(&Binding::SuiName { address: [99; 32] })];
+    assert!(!refresh_of(&set, h, e.clone(), &seed, &me));
+    // Same seq as installed (allowed by anti-rollback, but not a refresh).
+    assert!(!refresh_of(&set, header(1, NOW), e.clone(), &seed, &me));
+    // Another series.
+    let mut h = header(2, NOW);
+    h.series = 2;
+    assert!(!refresh_of(&set, h, e.clone(), &seed, &me));
+    // Another signer with the same entries.
+    let other_seed = [9u8; 32];
+    let other_key = ed25519_dalek::SigningKey::from_bytes(&other_seed).verifying_key().to_bytes();
+    let other = TrustedSigner { name: "other".into(), key: other_key, user: true };
+    assert!(!refresh_of(&set, header(2, NOW), e.clone(), &other_seed, &other));
+    // A header that is already old (past 60 days) gets the full review with its warning.
+    assert!(!refresh_of(&set, header(2, NOW - 70 * 86_400), e.clone(), &seed, &me));
+}
+
+#[test]
+fn refresh_install_moves_the_dates_and_pack_list_reports_them() {
+    let (mut set, e) = refresh_base();
+    let b = pack::build_bundle(header(2, NOW), e, &pack::TEST_SIGNER_SEED);
+    let v = pack::verify_bundle(&b, &[test_signer()], Some(NOW)).unwrap();
+    let (plan, ch) = set.plan(&v).unwrap();
+    assert!(set.is_refresh(&v, &plan, Some(NOW)));
+    set.apply(ch);
+    assert!(set.entries.values().all(|s| s.seq == 2 && s.issued_at == NOW));
+    let l = set.list_json();
+    let s0 = &l["series"][0];
+    assert_eq!(s0["seq"], 2);
+    assert_eq!(s0["fresh_until"], NOW + pack::VALID_SECS);
+    assert_eq!(s0["old_until"], NOW + pack::VALID_SECS + pack::OLD_GRACE_SECS);
+    assert_eq!(l["entries_used"], 3);
+    assert_eq!(l["max_entries"], pack::MAX_ENTRIES);
+    assert_eq!(l["max_bytes"], pack::MAX_TOTAL_BYTES);
+    assert!(l["bytes_used"].as_u64().unwrap() > 0);
+    let (title, body) = pack::refresh_screen(&v);
+    assert_eq!(title, "Refresh display packs");
+    assert!(body.contains("#2: 3 entries, no changes"), "{}", body);
+    assert!(body.contains("center key"));
+}

@@ -46,6 +46,8 @@ pub const CLOCK_SKEW_SECS: u64 = 2 * 86_400;
 /// Size limits (spec §2.5).
 pub const MAX_ENTRY_BYTES: usize = 4096;
 pub const MAX_ENTRIES: usize = 4000;
+/// All stored entries together (BCS bytes of `StoredEntry`), spec §2.5.
+pub const MAX_TOTAL_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_STRING: usize = 64;
 pub const MAX_PARAMS: usize = 32;
 pub const MAX_TYPE_DEPTH: usize = 4;
@@ -886,7 +888,64 @@ impl PackSet {
         }
         plan.removed = gone.len();
         ch.delete = gone.into_iter().collect();
+        // Total size after the install (spec §2.5 budget).
+        let mut after: BTreeMap<&BindingId, usize> =
+            self.entries.iter().map(|(id, e)| (id, bcs::to_bytes(e).map(|b| b.len()).unwrap_or(0))).collect();
+        for id in &ch.delete {
+            after.remove(id);
+        }
+        for (id, e) in &ch.put {
+            after.insert(id, bcs::to_bytes(e).map(|b| b.len()).unwrap_or(0));
+        }
+        if after.values().sum::<usize>() > MAX_TOTAL_BYTES {
+            return Err(PackError::Full);
+        }
         Ok((plan, ch))
+    }
+
+    /// Owner decision P5: `p` is a refresh when it re-signs exactly what is
+    /// already installed for this signer and series — newer seq, the same
+    /// set of bindings, every entry byte-identical (leaf hashes), nothing
+    /// revoked, min_valid_seq not raised — and the new header is fresh. A refresh only
+    /// moves the dates forward, so the device asks for a single key press;
+    /// anything else gets the full review.
+    pub fn is_refresh(&self, p: &VerifiedPack, plan: &InstallPlan, now: Option<u64>) -> bool {
+        let h = &p.header;
+        let st = match self.meta.series.iter().find(|s| s.signer_key == p.signer.key && s.series == h.series) {
+            Some(s) => s,
+            None => return false,
+        };
+        // Raising min_valid_seq is the revocation lever: always a full review.
+        if h.seq <= st.max_seq || !h.revoked.is_empty() || h.min_valid_seq > st.min_valid_seq {
+            return false;
+        }
+        if plan.added != 0 || plan.replaced != 0 || plan.removed != 0 {
+            return false;
+        }
+        if freshness(h.expires_at, now) != Freshness::Fresh {
+            return false;
+        }
+        let stored: std::collections::BTreeSet<BindingId> = self
+            .entries
+            .iter()
+            .filter(|(_, e)| e.signer_key == p.signer.key && e.series == h.series)
+            .map(|(id, _)| *id)
+            .collect();
+        let new: std::collections::BTreeSet<BindingId> = p.entries.iter().map(|e| binding_id(&e.binding)).collect();
+        if stored.is_empty() || stored != new || new.len() != p.entries.len() {
+            return false;
+        }
+        p.entries.iter().all(|e| {
+            self.entries
+                .get(&binding_id(&e.binding))
+                .map(|o| o.signer_key == p.signer.key && leaf_hash(&o.entry) == leaf_hash(e))
+                .unwrap_or(false)
+        })
+    }
+
+    /// Bytes the stored entries take (BCS of `StoredEntry`).
+    pub fn bytes_used(&self) -> usize {
+        self.entries.values().map(|e| bcs::to_bytes(e).map(|b| b.len()).unwrap_or(0)).sum()
     }
 
     pub fn apply(&mut self, ch: Changes) {
@@ -930,12 +989,37 @@ impl PackSet {
                     "title": s.title,
                     "issued_at": s.issued_at,
                     "expires_at": s.expires_at,
+                    // D3 ages: fresh until expires_at, "OLD PACK" until old_until, then ignored.
+                    "fresh_until": s.expires_at,
+                    "old_until": s.expires_at.saturating_add(OLD_GRACE_SECS),
                     "protocols": protos.iter().map(|(n, c)| serde_json::json!({"name": n, "entries": c})).collect::<Vec<_>>(),
                 })
             })
             .collect();
-        serde_json::json!({ "series": series })
+        serde_json::json!({
+            "series": series,
+            "entries_used": self.entries.len(),
+            "bytes_used": self.bytes_used(),
+            "max_entries": MAX_ENTRIES,
+            "max_bytes": MAX_TOTAL_BYTES,
+        })
     }
+}
+
+/// Single-press refresh screen (P5): (title, body).
+pub fn refresh_screen(p: &VerifiedPack) -> (String, String) {
+    let h = &p.header;
+    let n = p.entries.len();
+    let body = format!(
+        "{} ({})\n#{}: {} entr{}, no changes\nFresh until {}\n\nPress the center key to refresh.\nAny other key cancels.",
+        h.title,
+        p.signer.name,
+        h.seq,
+        n,
+        if n == 1 { "y" } else { "ies" },
+        &super::format_utc(h.expires_at)[..10]
+    );
+    ("Refresh display packs".to_string(), body)
 }
 
 /// Install confirmation screen text (spec §2.6).
