@@ -29,6 +29,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ARGS = None
 SAT = 100_000_000
+SCAN_LOCK = threading.Lock()
 
 
 def rpc(method, *params, wallet=None):
@@ -59,7 +60,8 @@ def mine(n=1):
 def utxos(address):
     """Confirmed (UTXO set) plus unconfirmed outputs from the mempool."""
     tip = rpc("getblockcount")
-    scan = rpc("scantxoutset", "start", [f"addr({address})"])
+    with SCAN_LOCK:  # Bitcoin Core runs one scantxoutset at a time
+        scan = rpc("scantxoutset", "start", [f"addr({address})"])
     out = []
     for u in scan["unspents"]:
         h = u["height"]
@@ -146,8 +148,16 @@ class H(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(b)))
+        self.send_header("Access-Control-Allow-Origin", "*")  # like mempool.space
         self.end_headers()
         self.wfile.write(b)
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.end_headers()
 
     def do_GET(self):
         p = urllib.parse.urlsplit(self.path).path
