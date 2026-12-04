@@ -2450,6 +2450,7 @@ impl<'a> ActionManager<'a> {
             self.modals.show_notification(&format!("{} address", label), Some(&address)).ok();
             const NEXT: &str = "Next address";
             const XPUB: &str = "Show xpub (watch-only)";
+            const HASHI: &str = "Deposit to Hashi (hBTC)";
             const DETAILS: &str = "Show path and public key";
             const DONE: &str = "Done";
             let account_item = format!("Account: {} (change)", record.default_account);
@@ -2458,6 +2459,7 @@ impl<'a> ActionManager<'a> {
                 if is_btc {
                     items.push(NEXT);
                     items.push(XPUB);
+                    items.push(HASHI);
                 }
                 items.push(DETAILS);
                 items.push(account_item.as_str());
@@ -2474,6 +2476,7 @@ impl<'a> ActionManager<'a> {
                         break;
                     }
                     XPUB => self.show_btc_xpub(&record),
+                    HASHI => self.show_hashi_deposit(&record),
                     DETAILS => {
                         let text = if is_btc {
                             self.btc_address_details(&record, &label, 0, index).unwrap_or_default()
@@ -2684,6 +2687,66 @@ impl<'a> ActionManager<'a> {
         }
     }
 
+    /// Bridge `hashi_deposit_address`: the wallet's Hashi deposit address,
+    /// derived here, shown on the screen (so the user can compare it with
+    /// what the computer displays) and returned after a Yes.
+    #[cfg(feature = "crypto-wallet")]
+    fn bridge_hashi_deposit(&self, want_net: Option<&str>, header: &str, hint: Option<&str>) -> crate::crypto::bridge::Outcome {
+        use crate::crypto::bridge::Outcome;
+        use crate::crypto::display::group4;
+        let network = self.get_btc_network();
+        if let Some(n) = want_net {
+            if !n.eq_ignore_ascii_case(network.name()) {
+                return Outcome::Error("network_mismatch".into());
+            }
+        }
+        if crate::crypto::btc::hashi::network_code(network).is_none() {
+            return Outcome::Error("hashi_unsupported_network".into());
+        }
+        let key = self.btc_addr_chain();
+        let (record, header) = match self.bridge_wallet(header, &key, hint) {
+            Ok(x) => x,
+            Err(o) => return o,
+        };
+        let header = header.replace("Signing with wallet:", "Wallet:");
+        let d = match self.hashi_deposit(&record) {
+            Ok(d) => d,
+            Err(why) => {
+                self.bridge_note(&format!("No Hashi deposit address:\n{}", why));
+                return Outcome::Error("hashi_unavailable".into());
+            }
+        };
+        let old = match d.old_days {
+            Some(0) => "\n!! Device clock unset: pack age\nunknown.".to_string(),
+            Some(n) => format!("\n!! OLD PACK: expired {} days ago.", n),
+            None => String::new(),
+        };
+        self.show_paged(
+            "Hashi deposit",
+            &format!(
+                "{}Share your Hashi deposit address?\n\nNetwork: {}\nFor your Sui address:\n{}\n\nDeposit address (derived on\nthis device):\n{}\n\nCheck the computer shows the\nsame address.\n{}{}",
+                header,
+                network.name(),
+                group4(&d.sui_address),
+                group4(&d.address),
+                d.source,
+                old
+            ),
+        );
+        if let Err(o) = self.bridge_live() {
+            return o;
+        }
+        if !self.yes_no_approval("Share this Hashi\ndeposit address?") {
+            return Outcome::Rejected;
+        }
+        Outcome::Ok(serde_json::json!({
+            "address": d.address,
+            "sui_address": d.sui_address,
+            "network": network.name(),
+            "pack": {"signer": d.signer, "seq": d.seq, "fresh_until": d.valid_until},
+        }))
+    }
+
     /// Bridge `get_xpub`: the BIP-84 account xpub and output descriptors for
     /// a watch-only wallet. Public data, but it reveals every address of the
     /// account, so the user approves it.
@@ -2744,6 +2807,81 @@ impl<'a> ActionManager<'a> {
                 "change": descriptor(record.fingerprint, network, acct, &xpub, 1),
             },
         }))
+    }
+
+    /// This wallet's Hashi deposit address on the current Bitcoin network,
+    /// derived on the device (docs/hashi-deposit.md) from Hashi's keys in an
+    /// installed, signed display pack and the wallet's own (cached) Sui
+    /// address. Err: why it can't be shown, as a screen message.
+    #[cfg(feature = "crypto-wallet")]
+    fn hashi_deposit(&self, record: &storage::CryptoSeedRecord) -> Result<HashiDeposit, String> {
+        use crate::crypto::btc::hashi;
+        use crate::crypto::clear::pack::{self, Binding, EntryBody, Freshness, PackLookup};
+        let net = self.get_btc_network();
+        let code = hashi::network_code(net)
+            .ok_or_else(|| format!("Hashi does not run on Bitcoin\n{}. Use Mainnet or Signet\n(Hashi testnet).", net.name()))?;
+        let binding = Binding::HashiDeposit { btc_network: code };
+        let se = packs::PddbPacks(self)
+            .get(&pack::binding_id(&binding))
+            .filter(|se| se.entry.binding == binding)
+            .ok_or_else(|| {
+                format!(
+                    "No Hashi deposit keys for\nBitcoin {}.\n\nInstall the Hashi display pack:\nit carries Hashi's keys, signed\nby a pack signer you trust.",
+                    net.name()
+                )
+            })?;
+        let old_days = match se.freshness(self.wallet_now()) {
+            Freshness::Stale => {
+                return Err("The Hashi pack is too old\n(over 180 days). Install a\ncurrent one.".into());
+            }
+            Freshness::Old { days } => Some(days),
+            Freshness::ClockUnknown => Some(0),
+            Freshness::Fresh => None,
+        };
+        let EntryBody::HashiDepositKeys { mpc_key, guardian_key, .. } = &se.entry.body else {
+            return Err("The Hashi pack entry is malformed.".into());
+        };
+        let sui = self
+            .get_pref(&Self::addr_pref_key(record, "sui"))
+            .ok_or_else(|| "Open Receive > Sui on this wallet\nonce, so its Sui address is\nknown, then try again.".to_string())?;
+        let sui_bytes: [u8; 32] = hex::decode(sui.trim_start_matches("0x"))
+            .ok()
+            .and_then(|v| std::convert::TryInto::<[u8; 32]>::try_into(v).ok())
+            .ok_or_else(|| "Cached Sui address is malformed.".to_string())?;
+        let address = hashi::deposit_address(mpc_key, guardian_key, &sui_bytes, net).map_err(|e| format!("{}", e))?;
+        let script = hashi::deposit_script(mpc_key, guardian_key, &sui_bytes).map_err(|e| format!("{}", e))?;
+        Ok(HashiDeposit { address, script, sui_address: sui, source: se.source_line(), old_days, seq: se.seq, signer: se.signer_name.clone(), valid_until: se.valid_until })
+    }
+
+    /// Receive > Bitcoin > "Deposit to Hashi (hBTC)".
+    #[cfg(feature = "crypto-wallet")]
+    fn show_hashi_deposit(&self, record: &storage::CryptoSeedRecord) {
+        use crate::crypto::display::group4;
+        let d = match self.hashi_deposit(record) {
+            Ok(d) => d,
+            Err(why) => {
+                self.modals.show_notification(&why, None).ok();
+                return;
+            }
+        };
+        let old = match d.old_days {
+            Some(0) => "\n!! Device clock unset: pack age\nunknown.".to_string(),
+            Some(n) => format!("\n!! OLD PACK: expired {} days ago.\nKeys may be out of date.", n),
+            None => String::new(),
+        };
+        self.show_paged(
+            "Hashi deposit (hBTC)",
+            &format!(
+                "Wallet: {}\nNetwork: {}\n\nFor your Sui address:\n{}\n\nSend BTC to:\n{}\n\nDerived on this device from\nHashi's keys.\n{}{}\n\nAfter sending, record the deposit\non Sui (Hashi app) to mint hBTC.",
+                record.name,
+                self.get_btc_network().name(),
+                group4(&d.sui_address),
+                group4(&d.address),
+                d.source,
+                old
+            ),
+        );
+        self.modals.show_notification("Hashi deposit address", Some(&d.address)).ok();
     }
 
     /// Receive > Bitcoin > "Show xpub (watch-only)": the account xpub as text,
@@ -4122,6 +4260,9 @@ networks.", name));
             Method::GetXpub { account } => {
                 return self.bridge_get_xpub(*account, &header, req.account.as_deref());
             }
+            Method::HashiDepositAddress { network } => {
+                return self.bridge_hashi_deposit(network.as_deref(), &header, req.account.as_deref());
+            }
             Method::GetAccounts { chain } => match self.bridge_cached_accounts(*chain, &header) {
                 Ok(o) => return o,
                 Err(record) => {
@@ -4476,7 +4617,7 @@ networks.", name));
             },
             Err(_) => return Outcome::Error("key_derivation".into()),
         };
-        let rv = match psbt_mod::review(&p, &keys, network) {
+        let mut rv = match psbt_mod::review(&p, &keys, network) {
             Ok(r) => r,
             Err(e) => {
                 let why = match &e {
@@ -4491,6 +4632,9 @@ networks.", name));
                 return Outcome::Error(e.code().into());
             }
         };
+        if let Ok(d) = self.hashi_deposit(&record) {
+            psbt_mod::label_outputs(&mut rv, &d.script, &hashi_label(&d));
+        }
         self.show_paged(
             "Sign PSBT",
             &format!("{}Sign a Bitcoin transaction (PSBT)\n\n{}", header, psbt_mod::render(&rv, network)),
@@ -5429,7 +5573,7 @@ networks.", name));
             return;
         }
 
-        let plan = match plan_spend(&utxos, amount, recipient_spk, signer.script_pubkey(), feerate) {
+        let plan = match plan_spend(&utxos, amount, recipient_spk.clone(), signer.script_pubkey(), feerate) {
             Ok(p) => p,
             Err(e) => {
                 let balance: u64 = utxos.iter().map(|u| u.value).sum();
@@ -5441,11 +5585,15 @@ networks.", name));
             }
         };
 
+        let hashi_line = match self.hashi_deposit(&record) {
+            Ok(d) if d.script == recipient_spk => format!("{}\n", hashi_label(&d)),
+            _ => String::new(),
+        };
         let review_msg = format!(
             "REVIEW BTC TRANSFER\n\
             ═══════════════════\n\
             Network: {}\n\n\
-            To:\n{}\n\n\
+            To:\n{}\n{}\n\
             Amount: {} BTC\n\
             Network fee: {} BTC\n\
             ({} sats, {} sat/vB, ~{} vB)\n\
@@ -5455,6 +5603,7 @@ networks.", name));
             ",
             network.name(),
             recipient_str,
+            hashi_line,
             format_sats_as_btc(amount),
             format_sats_as_btc(plan.fee),
             plan.fee,
@@ -5974,4 +6123,29 @@ fn make_crypto_item_from_record(guid: &str, record: &storage::CryptoSeedRecord) 
     let desc = format!("{} (Crypto)", record.name);
     let extra = format!("Networks: {}; Created: {}", record.networks.join(", "), atime_to_str(record.ctime));
     ListItem::new(desc, extra, true, guid.to_string(), record.atime, 0)
+}
+
+/// A wallet's Hashi deposit address, derived on the device.
+#[cfg(feature = "crypto-wallet")]
+pub(crate) struct HashiDeposit {
+    pub address: String,
+    pub script: Vec<u8>,
+    pub sui_address: String,
+    /// "Pack: <signer> #<seq> (exp <date>)".
+    pub source: String,
+    /// Some(days) when the pack entry is past its 60 days (0: clock unset).
+    pub old_days: Option<u64>,
+    pub seq: u64,
+    pub signer: String,
+    pub valid_until: u64,
+}
+
+/// How a review names an output to the wallet's own Hashi deposit address.
+#[cfg(feature = "crypto-wallet")]
+fn hashi_label(d: &HashiDeposit) -> String {
+    format!(
+        "Hashi deposit -> hBTC for your\nSui address {}\n(address derived on this device;\n{})",
+        crate::crypto::display::group4(&d.sui_address),
+        d.source
+    )
 }

@@ -117,7 +117,21 @@ def binding(e):
         return variant(5, addr32(e["address"]))
     if e["kind"] == "token":
         return variant(4, string(e["coin_type"]))
+    if e["kind"] == "hashi_deposit":
+        return variant(7, u8(HASHI_NETWORKS[e["btc_network"]]))
     raise ValueError(e["kind"])
+
+
+# Bitcoin networks Hashi runs on (src/crypto/btc/hashi.rs network_code).
+HASHI_NETWORKS = {"mainnet": 0, "signet": 1, "regtest": 2}
+
+
+def hashi_keys(e):
+    mpc = bytes.fromhex(e["mpc_public_key"])
+    guardian = bytes.fromhex(e["guardian_btc_public_key"])
+    if len(mpc) != 33 or mpc[32] not in (0x00, 0x80) or len(guardian) != 32:
+        raise ValueError("hashi keys: mpc 33 bytes (arkworks, flag 00/80), guardian 32 bytes x-only")
+    return uleb(len(mpc)) + mpc + guardian
 
 
 def body(e):
@@ -130,6 +144,8 @@ def body(e):
         return variant(3, string(e["name"]))
     if e["kind"] == "token":
         return variant(2, string(e["symbol"]) + u8(e["decimals"]) + string(e["token_name"]))
+    if e["kind"] == "hashi_deposit":
+        return variant(4, addr32(e["package"]) + hashi_keys(e))
     raise ValueError(e["kind"])
 
 

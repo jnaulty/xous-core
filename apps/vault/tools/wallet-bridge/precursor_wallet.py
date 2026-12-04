@@ -213,6 +213,16 @@ class WalletBridge:
             params["address"] = address
         return self.request("get_xpub", params, **kw)
 
+    def hashi_deposit_address(self, network=None, address=None, **kw):
+        """The wallet's Hashi (hBTC) deposit address, derived on the device from
+        a signed pack's Hashi keys and the wallet's Sui address (approve on the device)."""
+        params = {}
+        if network:
+            params["network"] = network
+        if address:
+            params["address"] = address
+        return self.request("hashi_deposit_address", params, **kw)
+
     def sign_psbt(self, psbt: bytes, finalize=True, address=None, **kw):
         """BIP-174 v0 PSBT: the device signs the inputs that pay to its P2WPKH
         key and, if every input is its own, finalizes (tx_hex/txid)."""
@@ -273,6 +283,9 @@ def main(argv=None):
     xp = sub.add_parser("xpub", help="export the BIP-84 account xpub and descriptors (approve on the device)")
     xp.add_argument("--account", type=int)
     xp.add_argument("--address", help="pick the wallet by its address")
+    hd = sub.add_parser("hashi-deposit", help="Hashi (hBTC) deposit address derived on the device (approve on the device)")
+    hd.add_argument("--network", help="expected Bitcoin network (Mainnet, Signet, Regtest)")
+    hd.add_argument("--address", help="pick the wallet by its address")
     m = sub.add_parser("sign-message")
     m.add_argument("--chain", required=True, choices=["eth", "btc", "sui"])
     m.add_argument("--format", choices=["bip322", "legacy"])
@@ -319,6 +332,8 @@ def main(argv=None):
             out = bridge.show_address(args.chain, args.address, args.index, args.change, **kw)
         elif args.cmd == "xpub":
             out = bridge.get_xpub(args.account, args.address, **kw)
+        elif args.cmd == "hashi-deposit":
+            out = bridge.hashi_deposit_address(args.network, args.address, **kw)
         elif args.cmd == "sign-message":
             msg = bytes.fromhex(args.message.removeprefix("0x")) if args.hex else args.message.encode()
             out = bridge.sign_message(args.chain, msg, args.format, **kw)
