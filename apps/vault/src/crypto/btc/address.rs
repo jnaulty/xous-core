@@ -82,6 +82,9 @@ impl BtcNetwork {
         }
     }
 
+    pub fn p2pkh_version(&self) -> u8 { self.base58_versions().0 }
+    pub fn p2sh_version(&self) -> u8 { self.base58_versions().1 }
+
     /// Esplora REST base URL (mempool.space; regtest: the local stand-in).
     pub fn esplora_base(&self) -> &'static str {
         match self {
