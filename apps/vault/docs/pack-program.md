@@ -246,7 +246,7 @@ D3 makes entries stale after 60 days. At one series per chain family, a Sui DeFi
 a pack install every month. Each install today shows the full install review plus yes/no, so
 users will learn to tap through it. That defeats the point of the review.
 
-**Refresh-only install (new device rule, P5).** The device accepts a pack install as a
+**Refresh-only install (new device rule, P5; built 2026-12-04: `PackSet::is_refresh`, one dynamic-notification screen where the center key accepts and any other key cancels; raising `min_valid_seq` always gets the full review).** The device accepts a pack install as a
 *refresh* when all of these hold:
 
 - same signer and series, `seq` greater than the stored one;

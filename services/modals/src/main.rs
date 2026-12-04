@@ -738,6 +738,9 @@ fn wrapped_main() -> ! {
                             tts.tts_simple(text.as_str()).unwrap();
                             bot_text.push_str(text.as_str());
                         }
+                        // Dynamic notifications include progress screens; the e2e
+                        // driver answers only ones that ask for a key.
+                        trace_modal("dynamic", &format!("{}\n{}", top_text, bot_text), &[]);
                         let mut gutter = Notification::new(
                             renderer_cid,
                             Opcode::HandleDynamicNotificationKeyhit.to_u32().unwrap(),

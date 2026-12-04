@@ -71,6 +71,36 @@ impl<'a> ActionManager<'a> {
         out
     }
 
+    /// Hand the trusted signer list to the bridge for `get_info` (the
+    /// transport thread can't read PDDB). Called at start-up, before each
+    /// bridge request, and after the user adds or removes a signer.
+    pub(crate) fn publish_pack_signers(&self) {
+        let list = self
+            .trusted_signers()
+            .iter()
+            .map(|s| crate::crypto::bridge::PackSignerInfo {
+                name: s.name.clone(),
+                fingerprint: pack::key_fingerprint(&s.key),
+                builtin: !s.user,
+            })
+            .collect();
+        crate::wallet_bridge().lock().unwrap_or_else(|e| e.into_inner()).set_pack_signers(list);
+    }
+
+    /// Owner decision P5: one key press for a refresh. A dynamic
+    /// notification reports the key that was pressed, so only the center
+    /// key (the one that selects everywhere else) accepts; any other key
+    /// cancels. That keeps a single deliberate press while still letting the
+    /// user refuse, which a plain "press any key" notification cannot.
+    fn refresh_confirmation(&self, title: &str, body: &str) -> bool {
+        if self.modals.dynamic_notification(Some(title), Some(body)).is_err() {
+            return false;
+        }
+        let key = modals::dynamic_notification_blocking_listener(self.modals.token(), self.modals.conn());
+        self.modals.dynamic_notification_close().ok();
+        matches!(key, Ok(Some('\u{2234}')))
+    }
+
     fn load_packs(&self) -> PackSet {
         let mut set = PackSet::default();
         if let Some(m) = self.cs_read(META).and_then(|b| bcs::from_bytes(&b).ok()) {
@@ -134,8 +164,17 @@ impl<'a> ActionManager<'a> {
             Ok(x) => x,
             Err(e) => return refuse(e),
         };
-        self.show_paged("Install display pack", &format!("{}{}", header, pack::install_screen(&verified, &plan, now)));
-        let approved = if plan.replaced > 0 || verified.signer.user {
+        let refresh = set.is_refresh(&verified, &plan, now);
+        let approved = if refresh {
+            let (title, body) = pack::refresh_screen(&verified);
+            self.refresh_confirmation(&title, &format!("{}{}", header, body))
+        } else {
+            self.show_paged("Install display pack", &format!("{}{}", header, pack::install_screen(&verified, &plan, now)));
+            false
+        };
+        let approved = if refresh {
+            approved
+        } else if plan.replaced > 0 || verified.signer.user {
             self.typed_confirmation("yes")
         } else {
             self.yes_no_approval("Install this display pack?")
@@ -161,12 +200,13 @@ impl<'a> ActionManager<'a> {
         }
         self.cs_sync();
         set.apply(changes);
-        self.bridge_note("Display pack installed.");
+        self.bridge_note(if refresh { "Display packs refreshed." } else { "Display pack installed." });
         Outcome::Ok(json!({
             "installed": installed,
             "replaced": plan.replaced,
             "removed": removed,
             "seq": verified.header.seq,
+            "refresh": refresh,
         }))
     }
 
@@ -287,6 +327,7 @@ impl<'a> ActionManager<'a> {
             return Outcome::Error("storage".into());
         }
         self.cs_sync();
+        self.publish_pack_signers();
         Outcome::Ok(json!({"fingerprint": fp}))
     }
 
@@ -313,6 +354,7 @@ impl<'a> ActionManager<'a> {
         }
         self.pddb.borrow().delete_key(DICT, &key, None).ok();
         self.cs_sync();
+        self.publish_pack_signers();
         Outcome::Ok(json!({"removed": 1, "entries_removed": ids.len()}))
     }
 }

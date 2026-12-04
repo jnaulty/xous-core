@@ -69,7 +69,7 @@ unverified* — the device cannot check it.
 
 | Method | Params | Result |
 |---|---|---|
-| `get_info` | – | `{device, app, protocol, methods, chains}` (immediate, no approval) |
+| `get_info` | – | `{device, app, protocol, methods, chains, pack_signers:[{name, fingerprint, builtin}], pack_refresh:true}` (immediate, no approval; `pack_signers` are the display-pack signers this device trusts, `builtin` false for ones the user added) |
 | `get_accounts` | `chain`: `eth` \| `btc` \| `sui` | `{chain, accounts:[address], public_keys?:[hex], account}` (btc also `network`). `account` is the wallet's current account number (BIP-44/84 `a'`), changed on the device under Receive > Account |
 | `show_address` | `chain`, `address` (required) | no password. The device shows that address (grouped in fours, and as a QR code), its wallet, path and public key, then asks "Does it match the address on your computer screen?". Yes: `{chain, address, public_key, path, wallet, matches: true}`; No: `rejected`. An address that no wallet on the device has: `wrong_account`, and the device warns that it is NOT its own. Bitcoin only: `index` (u32 < 1,000,000) and `change`? (bool, needs `index`) name `m/84'/c'/a'/{0\|1}/index`; the device derives it from the cached account xpub (no password) and the result adds `index`, `change`, `account` |
 | `get_xpub` (v2) | `chain: "btc"`, `account`? (default: the wallet's current one), `address`? (picks the wallet) | Yes/No on the device after a warning that the xpub reveals every address and balance of the account. `{xpub, fingerprint, path, account, network, descriptors: {receive, change}}`: `xpub` is base58check with `xpub` (mainnet) or `tpub` (Testnet4, Signet, Regtest) version bytes; `fingerprint` the 8-hex master key fingerprint; descriptors `wpkh([fp/84h/ch/ah]xpub/0/*)#checksum` and `.../1/*#checksum` (BIP-380 checksums, as Bitcoin Core prints them) |
@@ -155,8 +155,8 @@ Display packs (v2; see `../clear-signing-packs/README.md`):
 
 | Method | Params | On the device | Result |
 |---|---|---|---|
-| `pack_install` | `pack_b64` or `blob` (BCS bundle) | install screen; yes/no, typed `yes` if it replaces entries or comes from a user key | `{installed, replaced, removed, seq}` |
-| `pack_list` | `{}` | nothing (D5) | `{series:[{signer, signer_fingerprint, series, seq, title, issued_at, expires_at, protocols:[{name, entries}]}], signers:[{name, fingerprint, user}]}` |
+| `pack_install` | `pack_b64` or `blob` (BCS bundle) | install screen; yes/no, typed `yes` if it replaces entries or comes from a user key. A **refresh** (same signer and series, higher seq, the same bindings with byte-identical entries, nothing revoked, `min_valid_seq` not raised, header fresh) shows one screen instead: the center key accepts, any other key cancels (owner decision P5) | `{installed, replaced, removed, seq, refresh}` |
+| `pack_list` | `{}` | nothing (D5) | `{series:[{signer, signer_fingerprint, series, seq, title, issued_at, expires_at, fresh_until, old_until, protocols:[{name, entries}]}], signers:[{name, fingerprint, user}], entries_used, bytes_used, max_entries, max_bytes}` (`fresh_until`/`old_until`: D3 ages; installs over `max_bytes` are refused with `pack_full`) |
 | `pack_remove` | `{protocol}` or `{all:true}` | yes/no | `{removed}` |
 | `signer_add` | `{name, pubkey_hex}` (Ed25519) | refused: error `signer_add_on_device`. Add signers on the device (Crypto menu › Wallet settings › Pack signers), typing a key you got from a source you trust. | – |
 | `signer_remove` | `{fingerprint}` (16 hex) | yes/no; its entries are removed too | `{removed, entries_removed}` |

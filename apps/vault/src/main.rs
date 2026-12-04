@@ -73,7 +73,7 @@ fn wallet_bridge_request(payload: &[u8], actions_conn: xous::CID) -> Vec<u8> {
     match bridge::parse_request(payload) {
         Err(e) => bridge::error_response(&e),
         Ok(req) => match req.method {
-            Method::GetInfo => bridge::info_response(),
+            Method::GetInfo => wallet_bridge().lock().unwrap_or_else(|e| e.into_inner()).info(),
             Method::BlobPut { name, offset, total, data } => {
                 wallet_bridge().lock().unwrap_or_else(|e| e.into_inner()).blob_put(name, offset, total, &data)
             }
@@ -287,6 +287,8 @@ fn main() -> ! {
         move || {
             let mut manager =
                 crate::actions::ActionManager::new(main_conn, mode, item_lists, action_active, opensk_mutex);
+            #[cfg(feature = "crypto-wallet")]
+            manager.publish_pack_signers();
             loop {
                 let msg = xous::receive_message(sid).unwrap();
                 let opcode: Option<ActionOp> = FromPrimitive::from_usize(msg.body.id());

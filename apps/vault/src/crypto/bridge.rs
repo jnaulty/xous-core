@@ -228,7 +228,19 @@ pub fn error_response(msg: &str) -> Vec<u8> {
     json!({"v": PROTOCOL_VERSION, "status": "error", "error": msg}).to_string().into_bytes()
 }
 
-pub fn info_response() -> Vec<u8> {
+/// A display-pack signer the device trusts, as `get_info` reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackSignerInfo {
+    pub name: String,
+    pub fingerprint: String,
+    /// Built into the firmware (or the emulator's test key), not added by the user.
+    pub builtin: bool,
+}
+
+pub fn info_response() -> Vec<u8> { info_response_with(&[]) }
+
+/// `get_info`, including the trusted pack signers (public; no approval).
+pub fn info_response_with(signers: &[PackSignerInfo]) -> Vec<u8> {
     json!({
         "v": PROTOCOL_VERSION,
         "status": "ok",
@@ -243,7 +255,13 @@ pub fn info_response() -> Vec<u8> {
             ],
             "chains": ["eth", "btc", "sui"],
             "eth_chain_ids": super::clear::chains::CHAINS.iter().map(|c| c.id).collect::<Vec<_>>(),
-            "clear_signing": {"builtin": 1, "pack_format": super::clear::pack::FORMAT}
+            "clear_signing": {"builtin": 1, "pack_format": super::clear::pack::FORMAT},
+            "pack_signers": signers
+                .iter()
+                .map(|x| json!({"name": x.name, "fingerprint": x.fingerprint, "builtin": x.builtin}))
+                .collect::<Vec<_>>(),
+            // pack_install accepts single-press refreshes (owner decision P5).
+            "pack_refresh": true
         }
     })
     .to_string()
@@ -643,6 +661,9 @@ pub struct BridgeState {
     /// Finished blobs (by name) plus at most one in progress.
     blobs: Vec<Blob>,
     ttl: Duration,
+    /// Trusted pack signers for `get_info`, kept current by the UI thread
+    /// (the transport thread answers get_info without touching PDDB).
+    pack_signers: Vec<PackSignerInfo>,
 }
 
 impl BridgeState {
@@ -650,8 +671,13 @@ impl BridgeState {
     pub fn new(seed: u32) -> Self { Self::with_ttl(seed, REQUEST_TTL) }
 
     pub fn with_ttl(seed: u32, ttl: Duration) -> Self {
-        BridgeState { slot: Slot::Idle, next_id: seed | 1, blobs: Vec::new(), ttl }
+        BridgeState { slot: Slot::Idle, next_id: seed | 1, blobs: Vec::new(), ttl, pack_signers: Vec::new() }
     }
+
+    pub fn set_pack_signers(&mut self, s: Vec<PackSignerInfo>) { self.pack_signers = s; }
+
+    /// The `get_info` response for this device.
+    pub fn info(&self) -> Vec<u8> { info_response_with(&self.pack_signers) }
 
     /// Mark an expired pending request dead.
     fn expire(&mut self) {
@@ -1152,6 +1178,12 @@ mod tests {
             "bad_address"
         );
         assert!(String::from_utf8(info_response()).unwrap().contains("show_address"));
+        let mut st = BridgeState::new(1);
+        st.set_pack_signers(vec![PackSignerInfo { name: "TEST KEY".into(), fingerprint: "95ba990a110376de".into(), builtin: true }]);
+        let v: Value = serde_json::from_slice(&st.info()).unwrap();
+        assert_eq!(v["result"]["pack_refresh"], json!(true));
+        assert_eq!(v["result"]["pack_signers"][0]["fingerprint"], json!("95ba990a110376de"));
+        assert_eq!(v["result"]["pack_signers"][0]["builtin"], json!(true));
     }
 
     #[test]

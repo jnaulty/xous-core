@@ -3847,6 +3847,7 @@ impl<'a> ActionManager<'a> {
     /// Process the queued wallet-bridge request (if any) and record its outcome.
     #[cfg(feature = "crypto-wallet")]
     pub(crate) fn handle_bridge_request(&mut self) {
+        self.publish_pack_signers();
         let (id, req) = match crate::wallet_bridge().lock().unwrap_or_else(|e| e.into_inner()).take() {
             Some(x) => x,
             None => return,
