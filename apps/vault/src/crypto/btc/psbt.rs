@@ -5,8 +5,12 @@
 //! output map, and the PSBT re-serializes byte for byte. Unknown and
 //! proprietary entries are kept as they are.
 //!
-//! Ours = an input whose `witness_utxo` pays to OP_0 <hash160(our pubkey)>
-//! and that is not already final. Only SIGHASH_ALL is signed. Every input
+//! Ours = an input that is not already final and whose `witness_utxo` pays to
+//! OP_0 <hash160(key)> where key is either the account's first receive key
+//! (`/0/0`, matched directly) or a key whose `bip32_derivation` entry carries
+//! our master fingerprint and the path m/84'/coin'/account'/{0|1}/i, and which
+//! public derivation from the account xpub reproduces. Outputs to such keys
+//! are "back to you". Only SIGHASH_ALL is signed. Every input
 //! must carry `witness_utxo` (BIP-143 commits to the amount, so the fee shown
 //! is exact for our inputs); a `non_witness_utxo`, when present, must hash to
 //! the prevout txid and agree with `witness_utxo`.
@@ -15,6 +19,7 @@ use std::convert::TryInto;
 
 use super::address::{encode_segwit, BtcNetwork};
 use super::message::{sha256d, write_compact_size, write_var_bytes, BtcSigner};
+use super::xpub::{Xpub, MAX_INDEX};
 use crate::crypto::error::{CryptoError, Result};
 
 const MAGIC: &[u8; 5] = b"psbt\xff";
@@ -26,6 +31,8 @@ const IN_NON_WITNESS_UTXO: u8 = 0x00;
 const IN_WITNESS_UTXO: u8 = 0x01;
 const IN_PARTIAL_SIG: u8 = 0x02;
 const IN_SIGHASH: u8 = 0x03;
+const IN_BIP32_DERIVATION: u8 = 0x06;
+const OUT_BIP32_DERIVATION: u8 = 0x02;
 const IN_FINAL_SCRIPTSIG: u8 = 0x07;
 const IN_FINAL_SCRIPTWITNESS: u8 = 0x08;
 /// Input entries a finalizer clears (BIP-174: all but UTXOs, finals, unknowns).
@@ -418,6 +425,77 @@ fn base58check(version: u8, payload: &[u8]) -> String {
     bs58::encode(v).into_string()
 }
 
+/// The wallet's keys for one BIP-84 account, as far as the review needs them
+/// (public data only).
+#[derive(Debug, Clone)]
+pub struct OurKeys {
+    /// hash160 of the first receive key (`/0/0`): matched even without
+    /// derivation info in the PSBT.
+    pub first_pkh: [u8; 20],
+    pub master_fingerprint: [u8; 4],
+    pub coin_type: u32,
+    pub account: u32,
+    /// Account key (m/84'/c'/a'); None: only `/0/0` is recognised.
+    pub account_xpub: Option<Xpub>,
+}
+
+const H: u32 = 0x8000_0000;
+
+impl OurKeys {
+    /// Only the first receive key (no xpub known).
+    pub fn first_only(first_pkh: [u8; 20]) -> Self {
+        OurKeys { first_pkh, master_fingerprint: [0; 4], coin_type: 0, account: 0, account_xpub: None }
+    }
+
+    /// (chain, index) when `spk` is P2WPKH to one of our keys: the /0/0 key,
+    /// or a key proven by a bip32_derivation entry (type `deriv_type` in `m`)
+    /// with our fingerprint and account path that the account xpub reproduces.
+    fn match_script(&self, spk: &[u8], m: &Map, deriv_type: u8) -> Option<(u32, u32)> {
+        if spk.len() != 22 || spk[0] != 0x00 || spk[1] != 0x14 {
+            return None;
+        }
+        if spk[2..] == self.first_pkh {
+            return Some((0, 0));
+        }
+        let xpub = self.account_xpub.as_ref()?;
+        for (k, v) in m.iter() {
+            if k.len() != 34 || k[0] != deriv_type || v.len() != 4 + 5 * 4 {
+                continue;
+            }
+            if v[..4] != self.master_fingerprint {
+                continue;
+            }
+            let path: Vec<u32> = v[4..].chunks(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+            if path[0] != 84 | H || path[1] != self.coin_type | H || path[2] != self.account | H {
+                continue;
+            }
+            let (chain, index) = (path[3], path[4]);
+            if chain > 1 || index >= MAX_INDEX {
+                continue;
+            }
+            match xpub.derive_address_key(chain, index) {
+                Ok(pk) if pk[..] == k[1..] && hash160(&pk)[..] == spk[2..] => return Some((chain, index)),
+                _ => {}
+            }
+        }
+        None
+    }
+}
+
+fn hash160(data: &[u8]) -> [u8; 20] {
+    use ripemd::Ripemd160;
+    use sha2::{Digest, Sha256};
+    Ripemd160::digest(Sha256::digest(data)).into()
+}
+
+/// "address #3" / "change address #1" for a path below the account.
+pub fn path_label(path: (u32, u32)) -> String {
+    match path {
+        (0, i) => format!("address #{}", i),
+        (_, i) => format!("change address #{}", i),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InputView {
     /// "txid:vout" (txid in display order).
@@ -426,6 +504,8 @@ pub struct InputView {
     /// Pays to our key (signed by us unless already final).
     pub ours: bool,
     pub already_final: bool,
+    /// (chain, index) of our key below the account.
+    pub path: Option<(u32, u32)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -434,6 +514,8 @@ pub struct OutputView {
     pub script_hex: String,
     pub value: u64,
     pub change: bool,
+    /// (chain, index) when it pays to one of our keys.
+    pub path: Option<(u32, u32)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -468,16 +550,16 @@ fn estimate_vsize(p: &Psbt) -> u64 {
     (base * 4 + witness + 3) / 4
 }
 
-/// Check and summarise a PSBT for the key with `pubkey_hash`.
-pub fn review(p: &Psbt, pubkey_hash: &[u8; 20], network: BtcNetwork) -> std::result::Result<PsbtReview, PsbtError> {
-    let ours_spk = p2wpkh_script(pubkey_hash);
+/// Check and summarise a PSBT for the account `keys`.
+pub fn review(p: &Psbt, keys: &OurKeys, network: BtcNetwork) -> std::result::Result<PsbtReview, PsbtError> {
     let mut inputs = Vec::new();
     let mut to_sign = Vec::new();
     let mut total_in: u64 = 0;
     for (i, txin) in p.tx.inputs.iter().enumerate() {
         let utxo = p.input_utxo(i)?;
         let final_ = p.is_final(i);
-        let ours = utxo.script_pubkey == ours_spk;
+        let path = keys.match_script(&utxo.script_pubkey, &p.inputs[i], IN_BIP32_DERIVATION);
+        let ours = path.is_some();
         if ours && !final_ {
             if let Some(sh) = get(&p.inputs[i], &[IN_SIGHASH]) {
                 if sh != [1, 0, 0, 0] {
@@ -489,16 +571,17 @@ pub fn review(p: &Psbt, pubkey_hash: &[u8; 20], network: BtcNetwork) -> std::res
         total_in = total_in.checked_add(utxo.value).ok_or(PsbtError::Malformed("amount overflow"))?;
         let mut txid = txin.prev_txid;
         txid.reverse();
-        inputs.push(InputView { prevout: format!("{}:{}", hex::encode(txid), txin.vout), value: utxo.value, ours, already_final: final_ });
+        inputs.push(InputView { prevout: format!("{}:{}", hex::encode(txid), txin.vout), value: utxo.value, ours, already_final: final_, path });
     }
     if to_sign.is_empty() {
         return Err(PsbtError::NoInputsOurs);
     }
     let mut outputs = Vec::new();
     let (mut total_out, mut send, mut change) = (0u64, 0u64, 0u64);
-    for o in &p.tx.outputs {
+    for (j, o) in p.tx.outputs.iter().enumerate() {
         total_out = total_out.checked_add(o.value).ok_or(PsbtError::Malformed("amount overflow"))?;
-        let is_change = o.script_pubkey == ours_spk;
+        let path = keys.match_script(&o.script_pubkey, &p.outputs[j], OUT_BIP32_DERIVATION);
+        let is_change = path.is_some();
         if is_change {
             change += o.value;
         } else {
@@ -509,6 +592,7 @@ pub fn review(p: &Psbt, pubkey_hash: &[u8; 20], network: BtcNetwork) -> std::res
             script_hex: hex::encode(&o.script_pubkey),
             value: o.value,
             change: is_change,
+            path,
         });
     }
     let fee = total_in.checked_sub(total_out).ok_or(PsbtError::NegativeFee)?;
@@ -562,17 +646,23 @@ pub fn render(r: &PsbtReview, network: BtcNetwork) -> String {
     for (i, o) in r.outputs.iter().enumerate() {
         let to = o.address.clone().unwrap_or_else(|| format!("script {}", o.script_hex));
         s.push_str(&format!("#{} {}\n{}\n", i, format_btc(o.value), to));
-        if o.change {
-            s.push_str("change: back to you\n");
+        match o.path {
+            Some((0, 0)) => s.push_str("change: back to you\n"),
+            Some(p) => s.push_str(&format!("back to you ({})\n", path_label(p))),
+            None => {}
         }
     }
     s.push_str(&format!("\nInputs ({}):\n", r.inputs.len()));
     for (i, inp) in r.inputs.iter().enumerate() {
+        let mine = |w: &str| match inp.path {
+            Some(p) if p != (0, 0) => format!("{}, {}", w, path_label(p)),
+            _ => w.to_string(),
+        };
         let who = match (inp.ours, inp.already_final) {
-            (true, false) => "yours",
-            (true, true) => "yours (already signed)",
-            (false, true) => "NOT yours (signed by someone else)",
-            (false, false) => "NOT yours (not signed)",
+            (true, false) => mine("yours"),
+            (true, true) => mine("yours (already signed)"),
+            (false, true) => "NOT yours (signed by someone else)".to_string(),
+            (false, false) => "NOT yours (not signed)".to_string(),
         };
         s.push_str(&format!("#{} {}\n{}\n{}\n", i, format_btc(inp.value), inp.prevout, who));
     }
@@ -621,35 +711,47 @@ pub fn bip143_sighash(tx: &Tx, index: usize, pubkey_hash: &[u8; 20], value: u64)
     sha256d(&pre)
 }
 
-/// Sign the inputs `review` selected. With `finalize`, and when every input
-/// is ours and now signed, finalize them and extract the network tx.
-pub fn sign(p: &mut Psbt, rv: &PsbtReview, signer: &BtcSigner, finalize: bool) -> Result<Signed> {
-    let pkh = signer.pubkey_hash();
-    let pubkey = signer.public_key();
-    let mut sig_key = vec![IN_PARTIAL_SIG];
-    sig_key.extend_from_slice(&pubkey);
+/// Sign the inputs `review` selected, each with the key `key_for(chain,
+/// index)` returns for its path. With `finalize`, and when every input is
+/// ours and now signed, finalize them and extract the network tx.
+pub fn sign(
+    p: &mut Psbt,
+    rv: &PsbtReview,
+    key_for: &dyn Fn(u32, u32) -> Result<BtcSigner>,
+    finalize: bool,
+) -> Result<Signed> {
     let mut sigs = Vec::new();
     for &i in &rv.to_sign {
+        let (chain, index) = rv.inputs[i].path.ok_or_else(|| CryptoError::Other("input without a path".into()))?;
+        let signer = key_for(chain, index)?;
+        // The derived key must own the input the review matched.
+        let spk = p.input_utxo(i).map_err(|e| CryptoError::Other(e.code().into()))?.script_pubkey;
+        if spk != p2wpkh_script(&signer.pubkey_hash()) {
+            return Err(CryptoError::Other("derived key does not own this input".into()));
+        }
+        let pubkey = signer.public_key();
         let value = rv.inputs[i].value;
-        let (sig, _) = signer.sign_digest(&bip143_sighash(&p.tx, i, &pkh, value))?;
+        let (sig, _) = signer.sign_digest(&bip143_sighash(&p.tx, i, &signer.pubkey_hash(), value))?;
         let mut der = sig.to_der().as_bytes().to_vec();
         der.push(0x01);
+        let mut sig_key = vec![IN_PARTIAL_SIG];
+        sig_key.extend_from_slice(&pubkey);
         let m = &mut p.inputs[i];
         match m.iter_mut().find(|(k, _)| *k == sig_key) {
             Some(e) => e.1 = der.clone(),
-            None => m.push((sig_key.clone(), der.clone())),
+            None => m.push((sig_key, der.clone())),
         }
-        sigs.push((i, der));
+        sigs.push((i, der, pubkey));
     }
     let all_ours = rv.to_sign.len() == p.tx.inputs.len();
     let (mut tx_hex, mut txid) = (None, None);
     if finalize && all_ours {
         let mut witnesses = Vec::new();
-        for (i, der) in &sigs {
+        for (i, der, pubkey) in &sigs {
             let mut w = Vec::new();
             write_compact_size(2, &mut w);
             write_var_bytes(der, &mut w);
-            write_var_bytes(&pubkey, &mut w);
+            write_var_bytes(pubkey, &mut w);
             let m = &mut p.inputs[*i];
             m.retain(|(k, _)| !k.first().map(|t| IN_CLEARED_ON_FINALIZE.contains(t)).unwrap_or(false));
             m.push((vec![IN_FINAL_SCRIPTWITNESS], w.clone()));

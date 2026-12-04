@@ -9,7 +9,7 @@ use bitcoin::ecdsa::Signature as BtcSig;
 use bitcoin::secp256k1::{Message, Secp256k1};
 use bitcoin::sighash::{EcdsaSighashType, SighashCache};
 use bitcoin::{Amount, CompressedPublicKey, ScriptBuf};
-use vault_crypto_tests::crypto::btc::psbt::{render, review, sign, Psbt, PsbtError};
+use vault_crypto_tests::crypto::btc::psbt::{render, review, sign, OurKeys, Psbt, PsbtError};
 use vault_crypto_tests::crypto::btc::{BtcNetwork, BtcSigner};
 use vault_crypto_tests::crypto::{ExtendedKey, KeyDerivationType};
 
@@ -58,7 +58,7 @@ fn all_ours_review_sign_finalize() {
     let mut p = Psbt::parse(&bytes).unwrap();
     assert_eq!(p.serialize(), bytes, "byte-exact round trip");
     let s = hardhat();
-    let rv = review(&p, &s.pubkey_hash(), NET).unwrap();
+    let rv = review(&p, &OurKeys::first_only(s.pubkey_hash()), NET).unwrap();
     assert_eq!(rv.to_sign, vec![0, 1]);
     assert_eq!(rv.total_in, 50_000_000);
     assert_eq!(rv.send, 40_000_000);
@@ -73,7 +73,7 @@ fn all_ours_review_sign_finalize() {
     assert!(text.contains("Change back to you: 0.09997 BTC"));
     assert!(text.contains("change: back to you"));
 
-    let signed = sign(&mut p, &rv, &s, true).unwrap();
+    let signed = sign(&mut p, &rv, &|_, _| Ok(hardhat()), true).unwrap();
     assert_eq!(signed.signed_inputs, vec![0, 1]);
     let tx_hex = signed.tx_hex.clone().expect("finalized");
     println!("TX_HEX {}", tx_hex);
@@ -99,13 +99,13 @@ fn foreign_input_signs_ours_only() {
     let mut p = Psbt::parse(&bytes).unwrap();
     assert_eq!(p.serialize(), bytes);
     let s = hardhat();
-    let rv = review(&p, &s.pubkey_hash(), NET).unwrap();
+    let rv = review(&p, &OurKeys::first_only(s.pubkey_hash()), NET).unwrap();
     assert_eq!(rv.to_sign, vec![0]);
     assert!(rv.inputs[0].ours && !rv.inputs[1].ours);
     assert_eq!(rv.fee, 4_000);
     assert!(rv.warnings.iter().any(|w| w.contains("NOT yours")), "typed yes needed: {:?}", rv.warnings);
     assert!(render(&rv, NET).contains("NOT yours (not signed)"));
-    let signed = sign(&mut p, &rv, &s, true).unwrap();
+    let signed = sign(&mut p, &rv, &|_, _| Ok(hardhat()), true).unwrap();
     assert!(signed.tx_hex.is_none(), "not finalized: another input is unsigned");
     verify_with_rust_bitcoin(&signed.psbt, &s, &[0]);
     println!("FOREIGN_SIGNED {}", Base64::encode_string(&signed.psbt));
@@ -118,7 +118,7 @@ fn foreign_input_signs_ours_only() {
 fn not_ours_refused() {
     let p = Psbt::parse(&fixture("all_ours.b64")).unwrap();
     let other = signer("abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about");
-    assert_eq!(review(&p, &other.pubkey_hash(), NET).unwrap_err(), PsbtError::NoInputsOurs);
+    assert_eq!(review(&p, &OurKeys::first_only(other.pubkey_hash()), NET).unwrap_err(), PsbtError::NoInputsOurs);
 }
 
 fn reparse(p: &Psbt) -> Result<Psbt, PsbtError> { Psbt::parse(&p.serialize()) }
@@ -128,10 +128,10 @@ fn sighash_other_than_all_refused() {
     let mut p = Psbt::parse(&fixture("all_ours.b64")).unwrap();
     p.input_entries_mut(0).push((vec![0x03], 3u32.to_le_bytes().to_vec())); // SIGHASH_SINGLE
     let p = reparse(&p).unwrap();
-    assert_eq!(review(&p, &hardhat().pubkey_hash(), NET).unwrap_err(), PsbtError::UnsupportedSighash(0));
+    assert_eq!(review(&p, &OurKeys::first_only(hardhat().pubkey_hash()), NET).unwrap_err(), PsbtError::UnsupportedSighash(0));
     let mut ok = Psbt::parse(&fixture("all_ours.b64")).unwrap();
     ok.input_entries_mut(0).push((vec![0x03], 1u32.to_le_bytes().to_vec())); // explicit ALL is fine
-    assert!(review(&reparse(&ok).unwrap(), &hardhat().pubkey_hash(), NET).is_ok());
+    assert!(review(&reparse(&ok).unwrap(), &OurKeys::first_only(hardhat().pubkey_hash()), NET).is_ok());
 }
 
 #[test]
@@ -156,11 +156,11 @@ fn tampering_is_refused() {
     let n = e.1.len();
     e.1[n - 10] ^= 1;
     let p = reparse(&p).unwrap();
-    assert_eq!(review(&p, &hardhat().pubkey_hash(), NET).unwrap_err(), PsbtError::BadUtxo(0));
+    assert_eq!(review(&p, &OurKeys::first_only(hardhat().pubkey_hash()), NET).unwrap_err(), PsbtError::BadUtxo(0));
     // missing witness_utxo
     let mut p = Psbt::parse(&bytes).unwrap();
     p.input_entries_mut(1).retain(|(k, _)| k != &vec![0x01]);
-    assert_eq!(review(&reparse(&p).unwrap(), &hardhat().pubkey_hash(), NET).unwrap_err(), PsbtError::MissingUtxo(1));
+    assert_eq!(review(&reparse(&p).unwrap(), &OurKeys::first_only(hardhat().pubkey_hash()), NET).unwrap_err(), PsbtError::MissingUtxo(1));
     // witness_utxo lowered (and no full prev tx to contradict it): outputs exceed inputs
     let mut p = Psbt::parse(&bytes).unwrap();
     for i in 0..2 {
@@ -168,7 +168,7 @@ fn tampering_is_refused() {
         let e = p.input_entries_mut(i).iter_mut().find(|(k, _)| k == &vec![0x01]).unwrap();
         e.1[..8].copy_from_slice(&1000u64.to_le_bytes());
     }
-    assert_eq!(review(&reparse(&p).unwrap(), &hardhat().pubkey_hash(), NET).unwrap_err(), PsbtError::NegativeFee);
+    assert_eq!(review(&reparse(&p).unwrap(), &OurKeys::first_only(hardhat().pubkey_hash()), NET).unwrap_err(), PsbtError::NegativeFee);
 }
 
 #[test]
@@ -182,8 +182,8 @@ fn unknown_fields_survive() {
     let mut p = Psbt::parse(&bytes).unwrap();
     assert_eq!(p.serialize(), bytes);
     let s = hardhat();
-    let rv = review(&p, &s.pubkey_hash(), NET).unwrap();
-    let signed = sign(&mut p, &rv, &s, true).unwrap();
+    let rv = review(&p, &OurKeys::first_only(s.pubkey_hash()), NET).unwrap();
+    let signed = sign(&mut p, &rv, &|_, _| Ok(hardhat()), true).unwrap();
     let mut back = Psbt::parse(&signed.psbt).unwrap();
     assert!(back.global_entries_mut().contains(&prop));
     assert!(back.input_entries_mut(0).contains(&prop), "finalizer keeps unknown entries");
@@ -194,10 +194,89 @@ fn unknown_fields_survive() {
 fn no_finalize_keeps_partial_sigs() {
     let mut p = Psbt::parse(&fixture("all_ours.b64")).unwrap();
     let s = hardhat();
-    let rv = review(&p, &s.pubkey_hash(), NET).unwrap();
-    let signed = sign(&mut p, &rv, &s, false).unwrap();
+    let rv = review(&p, &OurKeys::first_only(s.pubkey_hash()), NET).unwrap();
+    let signed = sign(&mut p, &rv, &|_, _| Ok(hardhat()), false).unwrap();
     assert!(signed.tx_hex.is_none());
     verify_with_rust_bitcoin(&signed.psbt, &s, &[0, 1]);
     let bp = bitcoin::psbt::Psbt::deserialize(&signed.psbt).unwrap();
     assert!(bp.inputs.iter().all(|i| i.partial_sigs.len() == 1 && i.final_script_witness.is_none()));
+}
+
+/// Keys of the Hardhat regtest account 0 as the device holds them (public).
+fn hardhat_account() -> OurKeys {
+    use vault_crypto_tests::crypto::btc::xpub::Xpub;
+    let seed = bip39::Mnemonic::parse("test test test test test test test test test test test junk").unwrap().to_seed("");
+    let master = ExtendedKey::from_seed(&seed, KeyDerivationType::Secp256k1).unwrap();
+    let xpub = Xpub::from_private(&master.derive_path("m/84'/1'/0'").unwrap()).unwrap();
+    OurKeys {
+        first_pkh: xpub.derive_pubkey_hash(0, 0).unwrap(),
+        master_fingerprint: master.fingerprint().unwrap(),
+        coin_type: 1,
+        account: 0,
+        account_xpub: Some(xpub),
+    }
+}
+
+fn hardhat_key(chain: u32, index: u32) -> BtcSigner {
+    let seed = bip39::Mnemonic::parse("test test test test test test test test test test test junk").unwrap().to_seed("");
+    let master = ExtendedKey::from_seed(&seed, KeyDerivationType::Secp256k1).unwrap();
+    BtcSigner::new(&master.derive_path(&format!("m/84'/1'/0'/{}/{}", chain, index)).unwrap()).unwrap()
+}
+
+/// Bitcoin Core watch-only descriptor wallet (account tpub): inputs at
+/// receive #1 and #3, change to change #0, bip32_derivation on all of them.
+#[test]
+fn multi_index_from_descriptor_wallet() {
+    let bytes = fixture("multi_index.b64");
+    let mut p = Psbt::parse(&bytes).unwrap();
+    assert_eq!(p.serialize(), bytes, "byte-exact round trip");
+    // Without the xpub only /0/0 is recognised: nothing here is ours.
+    assert_eq!(review(&p, &OurKeys::first_only(hardhat().pubkey_hash()), NET).unwrap_err(), PsbtError::NoInputsOurs);
+    let keys = hardhat_account();
+    let rv = review(&p, &keys, NET).unwrap();
+    assert_eq!(rv.to_sign.len(), 2);
+    let mut paths: Vec<_> = rv.inputs.iter().map(|i| i.path.unwrap()).collect();
+    paths.sort();
+    assert_eq!(paths, vec![(0, 1), (0, 3)]);
+    let change: Vec<_> = rv.outputs.iter().filter(|o| o.change).collect();
+    assert_eq!(change.len(), 1);
+    assert_eq!(change[0].path, Some((1, 0)));
+    assert_eq!(rv.total_in, 50_000_000);
+    assert_eq!(rv.send, 45_000_000);
+    assert_eq!(rv.fee, 418, "Core's decodepsbt fee 0.00000418");
+    assert!(rv.warnings.is_empty(), "{:?}", rv.warnings);
+    let text = render(&rv, NET);
+    println!("---- review ----\n{}----", text);
+    assert!(text.contains("back to you (change address #0)"));
+    assert!(text.contains("yours, address #1") && text.contains("yours, address #3"));
+    assert_eq!(
+        rv.outputs.iter().find(|o| !o.change).unwrap().address.as_deref(),
+        fixture_text("multi_index.dest.txt").as_deref()
+    );
+
+    // A fingerprint or account that isn't ours is not trusted.
+    let mut wrong = hardhat_account();
+    wrong.master_fingerprint = [0, 0, 0, 0];
+    assert_eq!(review(&p, &wrong, NET).unwrap_err(), PsbtError::NoInputsOurs);
+    let mut wrong = hardhat_account();
+    wrong.account = 1;
+    assert_eq!(review(&p, &wrong, NET).unwrap_err(), PsbtError::NoInputsOurs);
+
+    let signed = sign(&mut p, &rv, &|c, i| Ok(hardhat_key(c, i)), true).unwrap();
+    let tx_hex = signed.tx_hex.clone().expect("finalized");
+    println!("MULTI_TX_HEX {}", tx_hex);
+    println!("MULTI_PSBT {}", Base64::encode_string(&signed.psbt));
+    // Every input signed with its own key (unfinalized copy keeps partial sigs).
+    let mut unfinal = Psbt::parse(&bytes).unwrap();
+    let s2 = sign(&mut unfinal, &rv, &|c, i| Ok(hardhat_key(c, i)), false).unwrap();
+    for (i, inp) in rv.inputs.iter().enumerate() {
+        let (c, idx) = inp.path.unwrap();
+        verify_with_rust_bitcoin(&s2.psbt, &hardhat_key(c, idx), &[i]);
+    }
+    // A key for the wrong index is refused rather than producing a bad signature.
+    let mut q = Psbt::parse(&bytes).unwrap();
+    assert!(sign(&mut q, &rv, &|_, _| Ok(hardhat_key(0, 2)), true).is_err());
+    if let Some(expected) = fixture_text("multi_index.final_tx.hex") {
+        assert_eq!(tx_hex, expected, "Bitcoin Core accepted this exact tx");
+    }
 }

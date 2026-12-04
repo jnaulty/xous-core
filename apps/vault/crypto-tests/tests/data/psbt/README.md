@@ -13,6 +13,8 @@ the foreign input and the destination.
 | `foreign.b64` | our 0.5 input + a 0.4 input from "psbtfix" (`combinepsbt` of both wallets' `walletprocesspsbt`); pay 0.85, change 0.04996, fee 4000 sat |
 | `foreign.signed.b64` | our partial signature on input 0. "psbtfix" then signed input 1, `finalizepsbt` completed, `testmempoolaccept`: allowed (txid 6ad32f03…) |
 | `dest.txt` | the destination address |
+| `multi_index.b64` | from a watch-only **descriptor** wallet holding only the account xpub (`wpkh([16a93ed0/84h/1h/0h]tpubDCTawRj1…/0/*)#wm44xmnk` + `/1/*#l0s5mwrw`): inputs at receive #1 (0.3) and #3 (0.2), pay 0.45 to `multi_index.dest.txt`, change to change #0; `walletcreatefundedpsbt` added `bip32_derivs` (fee 418 sat) |
+| `multi_index.final_tx.hex` | our finalized tx (each input signed with its own derived key). Core's `finalizepsbt` of our PSBT gives the same hex; `testmempoolaccept`: allowed (txid 1f19ac5b…, 209 vB) |
 
 Signatures are RFC 6979 (deterministic), so the expected outputs are byte-exact.
 The SIGHASH_SINGLE, v2, duplicate-key, bad-`non_witness_utxo` and unknown-field
