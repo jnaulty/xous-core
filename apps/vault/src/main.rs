@@ -59,7 +59,7 @@ fn handle_wallet_vendor(
     use vault::ctap::hid::{CtapHidCommand, Message, send::HidPacketIterator};
     let payload = match msg.cmd {
         CtapHidCommand::WalletRequest => wallet_bridge_request(&msg.payload, actions_conn),
-        CtapHidCommand::WalletPoll => wallet_bridge().lock().unwrap().poll(&msg.payload),
+        CtapHidCommand::WalletPoll => wallet_bridge().lock().unwrap_or_else(|e| e.into_inner()).poll(&msg.payload),
         _ => return None,
     };
     HidPacketIterator::new(Message { cid: msg.cid, cmd: msg.cmd, payload })
@@ -75,9 +75,9 @@ fn wallet_bridge_request(payload: &[u8], actions_conn: xous::CID) -> Vec<u8> {
         Ok(req) => match req.method {
             Method::GetInfo => bridge::info_response(),
             Method::BlobPut { name, offset, total, data } => {
-                wallet_bridge().lock().unwrap().blob_put(name, offset, total, &data)
+                wallet_bridge().lock().unwrap_or_else(|e| e.into_inner()).blob_put(name, offset, total, &data)
             }
-            _ => match wallet_bridge().lock().unwrap().submit(req) {
+            _ => match wallet_bridge().lock().unwrap_or_else(|e| e.into_inner()).submit(req) {
                 Ok((_id, resp)) => {
                     xous::send_message(
                         actions_conn,
@@ -137,6 +137,9 @@ fn spawn_bridge_socket(actions_conn: xous::CID) {
             let (cmd, payload) = match sf::read_request(&mut s) {
                 Ok(Some(f)) => f,
                 Ok(None) => return,
+                Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+                    return; // idle: let the next client in
+                }
                 Err(e) => {
                     log::warn!("wallet bridge socket: dropping connection: {:?}", e);
                     return;
@@ -144,7 +147,7 @@ fn spawn_bridge_socket(actions_conn: xous::CID) {
             };
             let resp = match cmd {
                 sf::CMD_WALLET_REQUEST => wallet_bridge_request(&payload, actions_conn),
-                sf::CMD_WALLET_POLL => wallet_bridge().lock().unwrap().poll(&payload),
+                sf::CMD_WALLET_POLL => wallet_bridge().lock().unwrap_or_else(|e| e.into_inner()).poll(&payload),
                 _ => error_response("bad_command"),
             };
             if sf::write_response(&mut s, &resp).is_err() {
@@ -152,11 +155,17 @@ fn spawn_bridge_socket(actions_conn: xous::CID) {
             }
         }
     }
+    // One connection at a time, on one thread: the hosted runtime does not
+    // reclaim thread IDs, so a thread per connection ran out after a few
+    // hundred connections. A connection idle for 2 s is closed; clients
+    // reconnect (the native host does), and the bridge serves one request at
+    // a time anyway.
     thread::spawn(move || {
         for conn in listener.incoming() {
             match conn {
                 Ok(s) => {
-                    thread::spawn(move || serve(s, actions_conn));
+                    s.set_read_timeout(Some(std::time::Duration::from_secs(2))).ok();
+                    serve(s, actions_conn);
                 }
                 Err(e) => log::warn!("wallet bridge socket: accept failed: {:?}", e),
             }

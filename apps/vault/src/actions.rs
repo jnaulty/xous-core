@@ -3847,7 +3847,7 @@ impl<'a> ActionManager<'a> {
     /// Process the queued wallet-bridge request (if any) and record its outcome.
     #[cfg(feature = "crypto-wallet")]
     pub(crate) fn handle_bridge_request(&mut self) {
-        let (id, req) = match crate::wallet_bridge().lock().unwrap().take() {
+        let (id, req) = match crate::wallet_bridge().lock().unwrap_or_else(|e| e.into_inner()).take() {
             Some(x) => x,
             None => return,
         };
@@ -3855,7 +3855,7 @@ impl<'a> ActionManager<'a> {
         self.bridge_id.set(id);
         let outcome = self.bridge_outcome(&req);
         let signed = matches!(outcome, crate::crypto::bridge::Outcome::Ok(_));
-        let delivered = crate::wallet_bridge().lock().unwrap().complete(id, outcome);
+        let delivered = crate::wallet_bridge().lock().unwrap_or_else(|e| e.into_inner()).complete(id, outcome);
         let note = if delivered {
             self.bridge_note.take()
         } else if signed {
@@ -3871,7 +3871,7 @@ impl<'a> ActionManager<'a> {
     /// `Err(outcome)` if the host cancelled the current request or it expired.
     #[cfg(feature = "crypto-wallet")]
     fn bridge_live(&self) -> Result<(), crate::crypto::bridge::Outcome> {
-        match crate::wallet_bridge().lock().unwrap().live(self.bridge_id.get()) {
+        match crate::wallet_bridge().lock().unwrap_or_else(|e| e.into_inner()).live(self.bridge_id.get()) {
             Ok(()) => Ok(()),
             Err(why) => {
                 self.bridge_note(if why == "expired" {
@@ -4819,7 +4819,7 @@ networks.", name));
                 use sha2::{Digest, Sha256};
                 let bytes = include_bytes!("../crypto-tests/tests/data/packs/fluid-test.bcs");
                 let name: [u8; 32] = Sha256::digest(bytes).into();
-                let mut bridge = crate::wallet_bridge().lock().unwrap();
+                let mut bridge = crate::wallet_bridge().lock().unwrap_or_else(|e| e.into_inner());
                 for (i, chunk) in bytes.chunks(4096).enumerate() {
                     let r = bridge.blob_put(name, i * 4096, bytes.len(), chunk);
                     log::info!("self-test blob_put: {}", String::from_utf8_lossy(&r));
@@ -4889,7 +4889,7 @@ networks.", name));
                 return;
             }
         };
-        let id = match crate::wallet_bridge().lock().unwrap().submit(req) {
+        let id = match crate::wallet_bridge().lock().unwrap_or_else(|e| e.into_inner()).submit(req) {
             Ok((id, _)) => id,
             Err(resp) => {
                 self.report_err(&String::from_utf8_lossy(&resp), None::<std::io::Error>);
@@ -4897,7 +4897,7 @@ networks.", name));
             }
         };
         self.handle_bridge_request();
-        let polled = crate::wallet_bridge().lock().unwrap().poll(format!(r#"{{"request":{}}}"#, id).as_bytes());
+        let polled = crate::wallet_bridge().lock().unwrap_or_else(|e| e.into_inner()).poll(format!(r#"{{"request":{}}}"#, id).as_bytes());
         let text = String::from_utf8_lossy(&polled).to_string();
         log::info!("bridge self-test poll result: {}", text);
         self.modals.show_notification(&format!("Bridge self-test result:\n\n{}", text), None).ok();
