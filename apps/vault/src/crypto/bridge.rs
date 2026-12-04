@@ -31,6 +31,9 @@
 //! answers error "wrong_account" without signing. The review always names the
 //! wallet that will sign.
 //!
+//! `get_xpub {chain:"btc", account?}` (v2): the BIP-84 account xpub, master
+//! fingerprint and receive/change descriptors, after a Yes/No on the device.
+//!
 //! `show_address {chain, address}` (no password) shows one of the device's
 //! own addresses with its QR code, path and public key and asks whether it
 //! matches the computer's; yes -> `{.., "matches": true}`, no -> "rejected",
@@ -169,7 +172,11 @@ pub enum Method {
     GetAccounts { chain: Chain },
     /// Show one of the device's own addresses (params.address, required) with
     /// its public key and path, so the user can compare it with the computer.
-    ShowAddress { chain: Chain },
+    /// Bitcoin only: `index` (and `change`) name an address below the account
+    /// (m/84'/c'/a'/{0|1}/index); without it, the first receive address.
+    ShowAddress { chain: Chain, index: Option<u32>, change: bool },
+    /// The BIP-84 account xpub and output descriptors (watch-only export).
+    GetXpub { account: Option<u32> },
     SignMessage { chain: Chain, message: Vec<u8>, btc_format: BtcFormat },
     SignTypedData { typed: TypedData },
     /// Immediate: handled on the USB thread by `BridgeState::blob_put`.
@@ -191,6 +198,7 @@ impl Method {
             Method::GetInfo => "get_info",
             Method::GetAccounts { .. } => "get_accounts",
             Method::ShowAddress { .. } => "show_address",
+            Method::GetXpub { .. } => "get_xpub",
             Method::SignMessage { .. } => "sign_message",
             Method::SignTypedData { .. } => "sign_typed_data",
             Method::BlobPut { .. } => "blob_put",
@@ -230,7 +238,7 @@ pub fn info_response() -> Vec<u8> {
             "protocol": PROTOCOL_VERSION,
             "protocols": [1, 2],
             "methods": [
-                "get_info", "get_accounts", "show_address", "sign_message", "sign_typed_data", "blob_put", "sign_transaction", "sign_psbt",
+                "get_info", "get_accounts", "show_address", "get_xpub", "sign_message", "sign_typed_data", "blob_put", "sign_transaction", "sign_psbt",
                 "pack_install", "pack_list", "pack_remove", "signer_add", "signer_remove"
             ],
             "chains": ["eth", "btc", "sui"],
@@ -290,7 +298,20 @@ pub fn parse_request(payload: &[u8]) -> Result<Request, String> {
             if account.is_none() {
                 return Err("bad_address".into());
             }
-            Method::ShowAddress { chain: chain()? }
+            let chain = chain()?;
+            let index = match params.get("index") {
+                None | Some(Value::Null) => None,
+                Some(v) => match v.as_u64() {
+                    Some(i) if chain == Chain::Btc && i < super::btc::xpub::MAX_INDEX as u64 => Some(i as u32),
+                    _ => return Err("bad_params".into()),
+                },
+            };
+            let change = match params.get("change") {
+                None | Some(Value::Null) => false,
+                Some(Value::Bool(b)) if index.is_some() || !*b => *b,
+                _ => return Err("bad_params".into()),
+            };
+            Method::ShowAddress { chain, index, change }
         }
         "sign_message" => {
             let chain = chain()?;
@@ -319,11 +340,24 @@ pub fn parse_request(payload: &[u8]) -> Result<Request, String> {
             typed.signing_hash().map_err(|e| format!("bad_typed_data: {:?}", e))?;
             Method::SignTypedData { typed }
         }
-        "blob_put" | "sign_transaction" | "sign_psbt" | "pack_install" | "pack_list" | "pack_remove" | "signer_add"
+        "blob_put" | "sign_transaction" | "sign_psbt" | "get_xpub" | "pack_install" | "pack_list" | "pack_remove" | "signer_add"
         | "signer_remove"
             if version < 2 =>
         {
             return Err("unsupported_version".into());
+        }
+        "get_xpub" => {
+            if chain()? != Chain::Btc {
+                return Err("bad_chain".into());
+            }
+            let account = match params.get("account") {
+                None | Some(Value::Null) => None,
+                Some(v) => match v.as_u64() {
+                    Some(a) if a < 0x8000_0000 => Some(a as u32),
+                    _ => return Err("bad_params".into()),
+                },
+            };
+            Method::GetXpub { account }
         }
         "sign_psbt" => {
             if chain()? != Chain::Btc {
@@ -500,13 +534,19 @@ pub fn split_objects_blob(mut b: &[u8]) -> Result<Vec<Vec<u8>>, String> {
 /// `get_accounts` result. `public_key_hex` (Sui: 32-byte Ed25519; Eth/Btc:
 /// 33-byte compressed secp256k1) is added as `public_keys`, parallel to
 /// `accounts`, only when known; older clients ignore the extra field.
-pub fn accounts_result(chain: Chain, btc_network: Option<&str>, address: &str, public_key_hex: Option<&str>) -> Value {
+pub fn accounts_result(
+    chain: Chain,
+    btc_network: Option<&str>,
+    address: &str,
+    public_key_hex: Option<&str>,
+    account: u32,
+) -> Value {
     let name = match chain {
         Chain::Eth => "eth",
         Chain::Btc => "btc",
         Chain::Sui => "sui",
     };
-    let mut v = json!({"chain": name, "accounts": [address]});
+    let mut v = json!({"chain": name, "accounts": [address], "account": account});
     if let (Chain::Btc, Some(net)) = (chain, btc_network) {
         v["network"] = json!(net);
     }
@@ -926,11 +966,11 @@ mod tests {
 
     #[test]
     fn test_accounts_result() {
-        let v = accounts_result(Chain::Sui, None, "0xabc", Some("11"));
-        assert_eq!(v, json!({"chain": "sui", "accounts": ["0xabc"], "public_keys": ["11"]}));
-        let v = accounts_result(Chain::Btc, Some("testnet"), "tb1q", None);
-        assert_eq!(v, json!({"chain": "btc", "network": "testnet", "accounts": ["tb1q"]}));
-        assert!(accounts_result(Chain::Eth, None, "0x1", None).get("public_keys").is_none());
+        let v = accounts_result(Chain::Sui, None, "0xabc", Some("11"), 0);
+        assert_eq!(v, json!({"chain": "sui", "accounts": ["0xabc"], "public_keys": ["11"], "account": 0}));
+        let v = accounts_result(Chain::Btc, Some("testnet"), "tb1q", None, 2);
+        assert_eq!(v, json!({"chain": "btc", "network": "testnet", "accounts": ["tb1q"], "account": 2}));
+        assert!(accounts_result(Chain::Eth, None, "0x1", None, 0).get("public_keys").is_none());
     }
 
     #[test]
@@ -1091,7 +1131,19 @@ mod tests {
     fn test_show_address() {
         let r = req(r#"{"v":1,"method":"show_address","params":{"chain":"eth","address":"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}}"#)
             .unwrap();
-        assert!(matches!(r.method, Method::ShowAddress { chain: Chain::Eth }));
+        assert!(matches!(r.method, Method::ShowAddress { chain: Chain::Eth, index: None, change: false }));
+        // Indexes: Bitcoin only, below MAX_INDEX; change needs an index.
+        let b = req(r#"{"v":2,"method":"show_address","params":{"chain":"btc","address":"bcrt1qquv9lg5g2r4jkr0ahun0ddfg5xntxjelwjpnuw","index":7,"change":true}}"#).unwrap();
+        assert!(matches!(b.method, Method::ShowAddress { chain: Chain::Btc, index: Some(7), change: true }));
+        assert_eq!(req(r#"{"v":2,"method":"show_address","params":{"chain":"eth","address":"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266","index":1}}"#).unwrap_err(), "bad_params");
+        assert_eq!(req(r#"{"v":2,"method":"show_address","params":{"chain":"btc","address":"bcrt1qquv9lg5g2r4jkr0ahun0ddfg5xntxjelwjpnuw","change":true}}"#).unwrap_err(), "bad_params");
+        assert_eq!(req(r#"{"v":2,"method":"show_address","params":{"chain":"btc","address":"bcrt1qquv9lg5g2r4jkr0ahun0ddfg5xntxjelwjpnuw","index":1000000}}"#).unwrap_err(), "bad_params");
+        // get_xpub: v2, btc only.
+        assert!(matches!(req(r#"{"v":2,"method":"get_xpub","params":{"chain":"btc"}}"#).unwrap().method, Method::GetXpub { account: None }));
+        assert!(matches!(req(r#"{"v":2,"method":"get_xpub","params":{"chain":"btc","account":3}}"#).unwrap().method, Method::GetXpub { account: Some(3) }));
+        assert_eq!(req(r#"{"v":2,"method":"get_xpub","params":{"chain":"eth"}}"#).unwrap_err(), "bad_chain");
+        assert_eq!(req(r#"{"v":1,"method":"get_xpub","params":{"chain":"btc"}}"#).unwrap_err(), "unsupported_version");
+        assert!(String::from_utf8(info_response()).unwrap().contains("get_xpub"));
         assert_eq!(r.account.as_deref(), Some("0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"));
         // The address is required, and must look like one.
         assert_eq!(req(r#"{"v":1,"method":"show_address","params":{"chain":"sui"}}"#).unwrap_err(), "bad_address");

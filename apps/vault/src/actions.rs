@@ -39,6 +39,14 @@ const ADDR_PREF_PREFIX: &str = "crypto.addr.";
 /// Pref-key prefix for the public keys behind those addresses.
 #[cfg(feature = "crypto-wallet")]
 const PUB_PREF_PREFIX: &str = "crypto.pub.";
+/// Pref-key prefix for cached BIP-84 account xpubs (public data, like the
+/// addresses: lets Receive, show_address and PSBT reviews work before the
+/// password).
+#[cfg(feature = "crypto-wallet")]
+const XPUB_PREF_PREFIX: &str = "crypto.xpub.";
+/// Pref-key prefix for the Bitcoin receive index Receive shows.
+#[cfg(feature = "crypto-wallet")]
+const BTC_INDEX_PREF_PREFIX: &str = "crypto.btcidx.";
 #[cfg(feature = "vaultperf")]
 const FILE_ID_APPS_VAULT_SRC_ACTIONS: u32 = 1;
 
@@ -2395,37 +2403,92 @@ impl<'a> ActionManager<'a> {
                 }
             }
         };
-        if self.get_pref(&Self::addr_pref_key(&record, &key)).is_none() {
-            // Not cached yet: unlocking derives and caches every address.
-            if self.unlock_bip39_seed(&record, &entry.description).is_none() {
-                return;
+        let mut record = record;
+        let is_btc = key == self.btc_addr_chain();
+        loop {
+            let need_unlock = self.get_pref(&Self::addr_pref_key(&record, &key)).is_none()
+                || (is_btc && self.btc_account_xpub(&record, record.default_account).is_none());
+            if need_unlock {
+                // Not cached yet: unlocking derives and caches every address.
+                if self.unlock_bip39_seed(&record, &entry.description).is_none() {
+                    return;
+                }
             }
-        }
-        let address = match self.get_pref(&Self::addr_pref_key(&record, &key)) {
-            Some(a) => a,
-            None => {
-                self.report_err("Could not derive the address", None::<std::io::Error>);
-                return;
+            let index = if is_btc {
+                self.get_pref(&Self::btc_index_pref_key(&record, &key)).and_then(|v| v.parse::<u32>().ok()).unwrap_or(0)
+            } else {
+                0
+            };
+            let address = if is_btc {
+                self.btc_derived_address(&record, 0, index).map(|(a, _)| a)
+            } else {
+                self.get_pref(&Self::addr_pref_key(&record, &key))
+            };
+            let address = match address {
+                Some(a) => a,
+                None => {
+                    self.report_err("Could not derive the address", None::<std::io::Error>);
+                    return;
+                }
+            };
+            let title = if is_btc {
+                format!("Receive {}, address #{}\n(account {})", label, index, record.default_account)
+            } else {
+                format!("Receive {} (account {})", label, record.default_account)
+            };
+            // Text and QR on separate screens: together they don't fit.
+            self.modals
+                .show_notification(
+                    &format!(
+                        "{}\n\n{}\n\nCompare it group by group.\nNext: the same address as a\nQR code.",
+                        title,
+                        crate::crypto::display::group4(&address)
+                    ),
+                    None,
+                )
+                .ok();
+            self.modals.show_notification(&format!("{} address", label), Some(&address)).ok();
+            const NEXT: &str = "Next address";
+            const XPUB: &str = "Show xpub (watch-only)";
+            const DETAILS: &str = "Show path and public key";
+            const DONE: &str = "Done";
+            let account_item = format!("Account: {} (change)", record.default_account);
+            loop {
+                let mut items: Vec<&str> = Vec::new();
+                if is_btc {
+                    items.push(NEXT);
+                    items.push(XPUB);
+                }
+                items.push(DETAILS);
+                items.push(account_item.as_str());
+                items.push(DONE);
+                self.modals.add_list(items).expect("couldn't build list");
+                let choice = match self.modals.get_radiobutton(&format!("Receive {}", label)) {
+                    Ok(c) => c,
+                    Err(_) => return,
+                };
+                match choice.as_str() {
+                    NEXT => {
+                        let next = index.saturating_add(1).min(crate::crypto::btc::xpub::MAX_INDEX - 1);
+                        self.set_pref(&Self::btc_index_pref_key(&record, &key), &next.to_string()).ok();
+                        break;
+                    }
+                    XPUB => self.show_btc_xpub(&record),
+                    DETAILS => {
+                        let text = if is_btc {
+                            self.btc_address_details(&record, &label, 0, index).unwrap_or_default()
+                        } else {
+                            self.address_details(&record, &key, &label, &address)
+                        };
+                        self.show_paged("Address details", &text);
+                    }
+                    c if c == account_item => {
+                        self.change_wallet_account(&entry, &mut record);
+                        break;
+                    }
+                    _ => return,
+                }
             }
-        };
-        // Text and QR on separate screens: together they don't fit.
-        self.modals
-            .show_notification(
-                &format!(
-                    "Receive {} (account {})\n\n{}\n\nCompare it group by group.\nNext: the same address as a\nQR code.",
-                    label,
-                    record.default_account,
-                    crate::crypto::display::group4(&address)
-                ),
-                None,
-            )
-            .ok();
-        self.modals.show_notification(&format!("{} address", label), Some(&address)).ok();
-        const DETAILS: &str = "Show path and public key";
-        const DONE: &str = "Done";
-        self.modals.add_list(vec![DETAILS, DONE]).expect("couldn't build list");
-        if self.modals.get_radiobutton(&format!("Receive {}", label)).as_deref() == Ok(DETAILS) {
-            self.show_paged("Address details", &self.address_details(&record, &key, &label, &address));
         }
     }
 
@@ -2482,9 +2545,14 @@ impl<'a> ActionManager<'a> {
         chain: crate::crypto::bridge::Chain,
         header: &str,
         address: &str,
+        index: Option<u32>,
+        change: bool,
     ) -> crate::crypto::bridge::Outcome {
         use crate::crypto::bridge::{Chain as BChain, Outcome};
         use crate::crypto::display::group4;
+        if let (BChain::Btc, Some(index)) = (chain, index) {
+            return self.bridge_show_btc_index(header, address, if change { 1 } else { 0 }, index);
+        }
         let key = if chain == BChain::Btc { self.btc_addr_chain() } else { chain.key().to_string() };
         let label = self.receive_chains().into_iter().find(|(_, k)| *k == key).map(|(l, _)| l).unwrap_or_default();
         let records = match self.bridge_wallets_for(&key) {
@@ -2542,6 +2610,234 @@ impl<'a> ActionManager<'a> {
                 Outcome::Rejected
             }
         }
+    }
+
+    /// `show_address` for a Bitcoin address below the account
+    /// (m/84'/c'/a'/chain/index): derived from the cached account xpub (no
+    /// password) and compared with the computer's.
+    #[cfg(feature = "crypto-wallet")]
+    fn bridge_show_btc_index(&self, header: &str, address: &str, chain: u32, index: u32) -> crate::crypto::bridge::Outcome {
+        use crate::crypto::bridge::Outcome;
+        use crate::crypto::btc::xpub::address_path;
+        use crate::crypto::display::group4;
+        let key = self.btc_addr_chain();
+        let label = self.receive_chains().into_iter().find(|(_, k)| *k == key).map(|(l, _)| l).unwrap_or_default();
+        let records = match self.bridge_wallets_for(&key) {
+            Ok(r) if r.is_empty() => return Outcome::Error("no_wallet".into()),
+            Ok(r) => r,
+            Err(o) => return o,
+        };
+        let want = address.trim().to_ascii_lowercase();
+        let found = records.iter().find_map(|r| match self.btc_derived_address(r, chain, index) {
+            Some((a, pk)) if a.to_ascii_lowercase() == want => Some((r, a, pk)),
+            _ => None,
+        });
+        let (record, shown, pk) = match found {
+            Some(x) => x,
+            None => {
+                let unchecked: Vec<&str> = records
+                    .iter()
+                    .filter(|r| self.btc_account_xpub(r, r.default_account).is_none())
+                    .map(|r| r.name.as_str())
+                    .collect();
+                self.bridge_note(&format!(
+                    "WARNING\n\nThe computer shows this\n{} address as {} #{}:\n{}\n\nIt is NOT that address of this\nPrecursor. Don't use it.{}",
+                    label,
+                    if chain == 0 { "address" } else { "change address" },
+                    index,
+                    group4(address.trim()),
+                    if unchecked.is_empty() {
+                        String::new()
+                    } else {
+                        format!("\n\nNot checked (not unlocked since\nthe last update): {}.", unchecked.join(", "))
+                    }
+                ));
+                return Outcome::Error("wrong_account".into());
+            }
+        };
+        let path = address_path(self.get_btc_network(), record.default_account, chain, index);
+        self.modals.show_notification(&format!("Verify: {} address #{}", label, index), Some(&shown)).ok();
+        let details = self.btc_address_details(record, &label, chain, index).unwrap_or_default();
+        self.show_paged("Verify address", &format!("{}{}", header, details));
+        if let Err(o) = self.bridge_live() {
+            return o;
+        }
+        const YES: &str = "Yes, it matches";
+        const NO: &str = "No, it's different";
+        self.modals.add_list(vec![YES, NO]).expect("couldn't build list");
+        match self.modals.get_radiobutton("Does it match the address\non your computer screen?").as_deref() {
+            Ok(YES) => Outcome::Ok(serde_json::json!({
+                "chain": "btc",
+                "address": shown,
+                "public_key": hex::encode(pk),
+                "path": path,
+                "index": index,
+                "change": chain == 1,
+                "account": record.default_account,
+                "wallet": record.name,
+                "matches": true,
+            })),
+            _ => {
+                self.bridge_note("You said the addresses differ.\nDon't use the address the\ncomputer shows: it may be\ncompromised.");
+                Outcome::Rejected
+            }
+        }
+    }
+
+    /// Bridge `get_xpub`: the BIP-84 account xpub and output descriptors for
+    /// a watch-only wallet. Public data, but it reveals every address of the
+    /// account, so the user approves it.
+    #[cfg(feature = "crypto-wallet")]
+    fn bridge_get_xpub(&self, account: Option<u32>, header: &str, hint: Option<&str>) -> crate::crypto::bridge::Outcome {
+        use crate::crypto::bridge::Outcome;
+        use crate::crypto::btc::xpub::{account_path, descriptor};
+        let network = self.get_btc_network();
+        let key = self.btc_addr_chain();
+        let (record, header) = match self.bridge_wallet(header, &key, hint) {
+            Ok(x) => x,
+            Err(o) => return o,
+        };
+        let header = header.replace("Signing with wallet:", "Wallet:");
+        let acct = account.unwrap_or(record.default_account);
+        let xpub = match self.btc_account_xpub(&record, acct) {
+            Some(x) => x,
+            None => {
+                let seed = match self.bridge_unlock(&record) {
+                    Ok(s) => s,
+                    Err(o) => return o,
+                };
+                match self.cache_btc_xpub(&record, &seed[..], acct) {
+                    Some(x) => x,
+                    None => return Outcome::Error("key_derivation".into()),
+                }
+            }
+        };
+        let enc = xpub.encode_for(network);
+        let fp = hex::encode(record.fingerprint);
+        let path = account_path(network, acct);
+        self.show_paged(
+            "Share xpub",
+            &format!(
+                "{}Share extended public key?\n\nNetwork: {}\nAccount {}, path {}\nFingerprint: {}\n\n{}\n\n!! Anyone with it can see every\naddress and balance of this\naccount, past and future.\nIt cannot spend.",
+                header,
+                network.name(),
+                acct,
+                path,
+                fp,
+                enc
+            ),
+        );
+        if let Err(o) = self.bridge_live() {
+            return o;
+        }
+        if !self.yes_no_approval("Share this extended\npublic key?") {
+            return Outcome::Rejected;
+        }
+        Outcome::Ok(serde_json::json!({
+            "xpub": enc,
+            "fingerprint": fp,
+            "path": path,
+            "account": acct,
+            "network": network.name(),
+            "descriptors": {
+                "receive": descriptor(record.fingerprint, network, acct, &xpub, 0),
+                "change": descriptor(record.fingerprint, network, acct, &xpub, 1),
+            },
+        }))
+    }
+
+    /// Receive > Bitcoin > "Show xpub (watch-only)": the account xpub as text,
+    /// then the receive descriptor (or the bare xpub if the descriptor is too
+    /// long for a readable QR) as a QR code.
+    #[cfg(feature = "crypto-wallet")]
+    fn show_btc_xpub(&self, record: &storage::CryptoSeedRecord) {
+        use crate::crypto::btc::xpub::{account_path, descriptor};
+        let network = self.get_btc_network();
+        let acct = record.default_account;
+        let xpub = match self.btc_account_xpub(record, acct) {
+            Some(x) => x,
+            None => {
+                self.report_err("The xpub is not cached yet:\nunlock the wallet once.", None::<std::io::Error>);
+                return;
+            }
+        };
+        let enc = xpub.encode_for(network);
+        let desc = descriptor(record.fingerprint, network, acct, &xpub, 0);
+        self.show_paged(
+            "Watch-only export",
+            &format!(
+                "Wallet: {}\nNetwork: {}\nAccount {}, path {}\nFingerprint: {}\n\nExtended public key:\n{}\n\nReceive descriptor:\n{}\n\n!! Anyone with it can see every\naddress and balance of this\naccount, past and future.\nIt cannot spend.\n\nNext: as a QR code.",
+                record.name,
+                network.name(),
+                acct,
+                account_path(network, acct),
+                hex::encode(record.fingerprint),
+                enc,
+                desc
+            ),
+        );
+        // A long descriptor makes a QR too dense for this screen.
+        if desc.len() <= 160 {
+            self.modals.show_notification("Receive descriptor (watch-only)", Some(&desc)).ok();
+        } else {
+            self.modals.show_notification("Extended public key (watch-only)", Some(&enc)).ok();
+        }
+    }
+
+    /// Receive > "Account: N (change)": pick the account (BIP-44/84 `a'`)
+    /// every address of this wallet uses, save it, and unlock once so the new
+    /// account's addresses and xpub are cached. True if it changed.
+    #[cfg(feature = "crypto-wallet")]
+    fn change_wallet_account(&mut self, entry: &SelectedEntry, record: &mut storage::CryptoSeedRecord) -> bool {
+        const OTHER: &str = "Other (type a number)";
+        const BACK: &str = "Back";
+        let labels: Vec<String> = (0..10)
+            .map(|a| if a == record.default_account { format!("{} (current)", a) } else { a.to_string() })
+            .collect();
+        let mut items: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();
+        items.push(OTHER);
+        items.push(BACK);
+        self.modals.add_list(items).expect("couldn't build list");
+        let choice = match self.modals.get_radiobutton("Account for this wallet?\n(all its coins use it)") {
+            Ok(c) => c,
+            Err(_) => return false,
+        };
+        let n: u32 = match choice.as_str() {
+            BACK => return false,
+            OTHER => {
+                let typed = match self.modals.alert_builder("Account number (0-99):").field(None, None).build() {
+                    Ok(t) => t.content()[0].content.trim().to_string(),
+                    Err(_) => return false,
+                };
+                match typed.parse::<u32>() {
+                    Ok(n) if n <= 99 => n,
+                    _ => {
+                        self.modals.show_notification("Not a number from 0 to 99.", None).ok();
+                        return false;
+                    }
+                }
+            }
+            c => match c.split(' ').next().and_then(|d| d.parse().ok()) {
+                Some(n) => n,
+                None => return false,
+            },
+        };
+        if n == record.default_account {
+            return false;
+        }
+        let old = record.default_account;
+        record.default_account = n;
+        let ret = self.storage.borrow_mut().update(&storage::ContentKind::CryptoSeed, entry.key_guid.as_str(), record);
+        if let Err(e) = ret {
+            record.default_account = old;
+            self.report_err("Failed to save the account", Some(e));
+            return false;
+        }
+        let li = make_crypto_item_from_record(&storage::hex(record.hash()), record);
+        self.item_lists.lock().unwrap().insert_unique(self.mode_cache, li);
+        // Cache the new account's addresses and xpub now.
+        self.unlock_bip39_seed(record, &entry.description);
+        true
     }
 
     #[cfg(feature = "crypto-wallet")]
@@ -3393,6 +3689,79 @@ impl<'a> ActionManager<'a> {
                 }
             }
         }
+        self.cache_btc_xpub(record, seed, acct);
+    }
+
+    /// Pref key for a wallet's cached account xpub on Bitcoin chain key `chain`.
+    #[cfg(feature = "crypto-wallet")]
+    fn xpub_pref_key(record: &storage::CryptoSeedRecord, account: u32, chain: &str) -> String {
+        format!("{}{}.{}.{}", XPUB_PREF_PREFIX, hex::encode(record.fingerprint), account, chain)
+    }
+
+    /// Pref key for the receive index Receive shows (per wallet, account, network).
+    #[cfg(feature = "crypto-wallet")]
+    fn btc_index_pref_key(record: &storage::CryptoSeedRecord, chain: &str) -> String {
+        format!("{}{}.{}.{}", BTC_INDEX_PREF_PREFIX, hex::encode(record.fingerprint), record.default_account, chain)
+    }
+
+    /// The cached account xpub for the current Bitcoin network.
+    #[cfg(feature = "crypto-wallet")]
+    fn btc_account_xpub(&self, record: &storage::CryptoSeedRecord, account: u32) -> Option<crate::crypto::btc::xpub::Xpub> {
+        let v = self.get_pref(&Self::xpub_pref_key(record, account, &self.btc_addr_chain()))?;
+        crate::crypto::btc::xpub::Xpub::decode(&v).ok().map(|(_, x)| x)
+    }
+
+    /// Derive the account xpub (m/84'/c'/a') from the seed and cache it.
+    #[cfg(feature = "crypto-wallet")]
+    fn cache_btc_xpub(
+        &self,
+        record: &storage::CryptoSeedRecord,
+        seed: &[u8],
+        account: u32,
+    ) -> Option<crate::crypto::btc::xpub::Xpub> {
+        use crate::crypto::btc::xpub::{account_path, Xpub};
+        use crate::crypto::{ExtendedKey, KeyDerivationType};
+        let net = self.get_btc_network();
+        let k = ExtendedKey::from_seed(seed, KeyDerivationType::Secp256k1)
+            .and_then(|m| m.derive_path(&account_path(net, account)))
+            .ok()?;
+        let x = Xpub::from_private(&k).ok()?;
+        let key = Self::xpub_pref_key(record, account, &self.btc_addr_chain());
+        let enc = x.encode_for(net);
+        if self.get_pref(&key).as_deref() != Some(enc.as_str()) {
+            self.set_pref(&key, &enc).ok();
+        }
+        Some(x)
+    }
+
+    /// Receive (`chain` 0) or change (1) address `index` of the wallet's
+    /// current account, from the cached xpub.
+    #[cfg(feature = "crypto-wallet")]
+    fn btc_derived_address(&self, record: &storage::CryptoSeedRecord, chain: u32, index: u32) -> Option<(String, [u8; 33])> {
+        let x = self.btc_account_xpub(record, record.default_account)?;
+        let pk = x.derive_address_key(chain, index).ok()?;
+        let pkh = x.derive_pubkey_hash(chain, index).ok()?;
+        let a = crate::crypto::btc::address::encode_segwit(self.get_btc_network(), 0, &pkh).ok()?;
+        Some((a, pk))
+    }
+
+    /// Details page for a derived Bitcoin address.
+    #[cfg(feature = "crypto-wallet")]
+    fn btc_address_details(&self, record: &storage::CryptoSeedRecord, label: &str, chain: u32, index: u32) -> Option<String> {
+        use crate::crypto::btc::xpub::address_path;
+        use crate::crypto::display::group4;
+        let (address, pk) = self.btc_derived_address(record, chain, index)?;
+        Some(format!(
+            "Wallet: {}\n{}, account {}, {} #{}\nPath: {}\n\nAddress:\n{}\n\nPublic key:\n{}",
+            record.name,
+            label,
+            record.default_account,
+            if chain == 0 { "address" } else { "change address" },
+            index,
+            address_path(self.get_btc_network(), record.default_account, chain, index),
+            group4(&address),
+            group4(&hex::encode(pk))
+        ))
     }
 
     /// Pref key for the public key behind a cached address (FB-3). A separate
@@ -3746,8 +4115,11 @@ networks.", name));
             Method::SignTypedData { typed } => {
                 return self.bridge_sign_typed_data(typed, &header, req.account.as_deref());
             }
-            Method::ShowAddress { chain } => {
-                return self.bridge_show_address(*chain, &header, req.account.as_deref().unwrap_or(""));
+            Method::ShowAddress { chain, index, change } => {
+                return self.bridge_show_address(*chain, &header, req.account.as_deref().unwrap_or(""), *index, *change);
+            }
+            Method::GetXpub { account } => {
+                return self.bridge_get_xpub(*account, &header, req.account.as_deref());
             }
             Method::GetAccounts { chain } => match self.bridge_cached_accounts(*chain, &header) {
                 Ok(o) => return o,
@@ -3840,6 +4212,7 @@ networks.", name));
                         None,
                         &address,
                         Some(&hex::encode(s.public_key_compressed())),
+                        acct,
                     ),
                     Method::SignMessage { message, .. } => {
                         json!({"address": address, "signature": format!("0x{}", hex::encode(s.sign_personal_message(message)?))})
@@ -3863,6 +4236,7 @@ networks.", name));
                         Some(btc_net.name()),
                         &address,
                         Some(&hex::encode(s.public_key())),
+                        acct,
                     ),
                 })
             }
@@ -3878,6 +4252,7 @@ networks.", name));
                         None,
                         &address,
                         Some(&hex::encode(s.ed25519_public_key().inner())),
+                        acct,
                     ),
                 })
             }
@@ -3973,7 +4348,7 @@ networks.", name));
             return Ok(Outcome::Rejected);
         }
         let net = self.get_btc_network();
-        Ok(Outcome::Ok(accounts_result(chain, Some(net.name()), &addr, pubkey.as_deref())))
+        Ok(Outcome::Ok(accounts_result(chain, Some(net.name()), &addr, pubkey.as_deref(), record.default_account)))
     }
 
     /// EIP-712 through the clear-signing recognisers.
@@ -4049,7 +4424,7 @@ networks.", name));
     ) -> crate::crypto::bridge::Outcome {
         use crate::crypto::bridge::{Outcome, Payload};
         use crate::crypto::btc::psbt::{self as psbt_mod, Psbt};
-        use crate::crypto::btc::{parse_address, BtcSigner};
+        use crate::crypto::btc::BtcSigner;
         use crate::crypto::{ExtendedKey, KeyDerivationType};
         use serde_json::json;
         let bytes = match psbt {
@@ -4066,41 +4441,41 @@ networks.", name));
             Ok(x) => x,
             Err(o) => return o,
         };
-        let derive_signer = |seed: &[u8]| {
+        let acct = record.default_account;
+        let derive_signer = |seed: &[u8], chain: u32, index: u32| {
             ExtendedKey::from_seed(seed, KeyDerivationType::Secp256k1)
-                .and_then(|m| m.derive_path(&network.bip84_path(record.default_account, 0)))
+                .and_then(|m| m.derive_path(&crate::crypto::btc::xpub::address_path(network, acct, chain, index)))
                 .and_then(|k| BtcSigner::new(&k))
         };
-        // Our key hash from the address cache (public data), so the review comes
-        // before the password; without a cache entry, unlock first.
-        let cached_pkh: Option<[u8; 20]> = self
-            .get_pref(&Self::addr_pref_key(&record, &key))
-            .and_then(|a| parse_address(&a, network).ok())
-            .filter(|spk| spk.len() == 22 && spk[0] == 0x00 && spk[1] == 0x14)
-            .map(|spk| {
-                let mut h = [0u8; 20];
-                h.copy_from_slice(&spk[2..]);
-                h
-            });
-        let mut early_signer = None;
-        let pkh = match cached_pkh {
-            Some(h) => h,
+        // Our keys from the cached account xpub (public data), so the review
+        // comes before the password; without it, unlock first.
+        let mut early_seed = None;
+        let xpub = match self.btc_account_xpub(&record, acct) {
+            Some(x) => x,
             None => {
                 let seed = match self.bridge_unlock(&record) {
                     Ok(s) => s,
                     Err(o) => return o,
                 };
-                match derive_signer(&seed[..]) {
-                    Ok(s) => {
-                        let h = s.pubkey_hash();
-                        early_signer = Some(s);
-                        h
-                    }
-                    Err(e) => return Outcome::Error(format!("{:?}", e)),
-                }
+                let x = match self.cache_btc_xpub(&record, &seed[..], acct) {
+                    Some(x) => x,
+                    None => return Outcome::Error("key_derivation".into()),
+                };
+                early_seed = Some(seed);
+                x
             }
         };
-        let rv = match psbt_mod::review(&p, &pkh, network) {
+        let keys = match xpub.derive_pubkey_hash(0, 0) {
+            Ok(first_pkh) => psbt_mod::OurKeys {
+                first_pkh,
+                master_fingerprint: record.fingerprint,
+                coin_type: network.coin_type(),
+                account: acct,
+                account_xpub: Some(xpub.clone()),
+            },
+            Err(_) => return Outcome::Error("key_derivation".into()),
+        };
+        let rv = match psbt_mod::review(&p, &keys, network) {
             Ok(r) => r,
             Err(e) => {
                 let why = match &e {
@@ -4127,28 +4502,23 @@ networks.", name));
         if !approved {
             return Outcome::Rejected;
         }
-        let signer = match early_signer {
+        let seed = match early_seed {
             Some(s) => s,
-            None => {
-                let seed = match self.bridge_unlock(&record) {
-                    Ok(s) => s,
-                    Err(o) => return o,
-                };
-                match derive_signer(&seed[..]) {
-                    Ok(s) => s,
-                    Err(e) => return Outcome::Error(format!("{:?}", e)),
-                }
-            }
+            None => match self.bridge_unlock(&record) {
+                Ok(s) => s,
+                Err(o) => return o,
+            },
         };
-        // The review was computed for the cached key: it must be this key.
-        if signer.pubkey_hash() != pkh {
+        // The review was computed from the cached xpub: it must be this key's.
+        if self.cache_btc_xpub(&record, &seed[..], acct).as_ref() != Some(&xpub) {
             self.bridge_note("Not signed: this wallet's key is not\nthe one the review was shown for.");
             return Outcome::Error("wrong_account".into());
         }
         if let Err(o) = self.bridge_live() {
             return o;
         }
-        match psbt_mod::sign(&mut p, &rv, &signer, finalize) {
+        let key_for = |chain: u32, index: u32| derive_signer(&seed[..], chain, index);
+        match psbt_mod::sign(&mut p, &rv, &key_for, finalize) {
             Ok(signed) => {
                 use base64ct::{Base64, Encoding};
                 let mut out = json!({

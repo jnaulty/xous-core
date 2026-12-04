@@ -153,9 +153,14 @@ class WalletBridge:
     def get_accounts(self, chain, **kw):
         return self.request("get_accounts", {"chain": chain}, **kw)
 
-    def show_address(self, chain, address, **kw):
-        """Ask the device to show one of its own addresses for comparison."""
-        return self.request("show_address", {"chain": chain, "address": address}, **kw)
+    def show_address(self, chain, address, index=None, change=False, **kw):
+        """Ask the device to show one of its own addresses for comparison
+        (Bitcoin: optionally receive/change address `index` of the account)."""
+        params = {"chain": chain, "address": address}
+        if index is not None:
+            params["index"] = index
+            params["change"] = change
+        return self.request("show_address", params, **kw)
 
     def sign_message(self, chain, message: bytes, fmt=None, **kw):
         params = {"chain": chain, "message_hex": "0x" + message.hex()}
@@ -198,6 +203,15 @@ class WalletBridge:
                 packed = b"".join(len(o).to_bytes(4, "little") + o for o in objects)
                 params["objects_blob"] = self.put_blob(packed)
         return self.request("sign_transaction", params, **kw)
+
+    def get_xpub(self, account=None, address=None, **kw):
+        """BIP-84 account xpub + descriptors (shown and approved on the device)."""
+        params = {"chain": "btc"}
+        if account is not None:
+            params["account"] = account
+        if address:
+            params["address"] = address
+        return self.request("get_xpub", params, **kw)
 
     def sign_psbt(self, psbt: bytes, finalize=True, address=None, **kw):
         """BIP-174 v0 PSBT: the device signs the inputs that pay to its P2WPKH
@@ -253,7 +267,12 @@ def main(argv=None):
     a.add_argument("--chain", required=True, choices=["eth", "btc", "sui"])
     sa_ = sub.add_parser("show-address", help="show one of the device's addresses on its screen to compare")
     sa_.add_argument("--chain", required=True, choices=["eth", "btc", "sui"])
+    sa_.add_argument("--index", type=int, help="btc: address index below the account")
+    sa_.add_argument("--change", action="store_true", help="btc: change address (with --index)")
     sa_.add_argument("address")
+    xp = sub.add_parser("xpub", help="export the BIP-84 account xpub and descriptors (approve on the device)")
+    xp.add_argument("--account", type=int)
+    xp.add_argument("--address", help="pick the wallet by its address")
     m = sub.add_parser("sign-message")
     m.add_argument("--chain", required=True, choices=["eth", "btc", "sui"])
     m.add_argument("--format", choices=["bip322", "legacy"])
@@ -297,7 +316,9 @@ def main(argv=None):
         elif args.cmd == "accounts":
             out = bridge.get_accounts(args.chain, **kw)
         elif args.cmd == "show-address":
-            out = bridge.show_address(args.chain, args.address, **kw)
+            out = bridge.show_address(args.chain, args.address, args.index, args.change, **kw)
+        elif args.cmd == "xpub":
+            out = bridge.get_xpub(args.account, args.address, **kw)
         elif args.cmd == "sign-message":
             msg = bytes.fromhex(args.message.removeprefix("0x")) if args.hex else args.message.encode()
             out = bridge.sign_message(args.chain, msg, args.format, **kw)
