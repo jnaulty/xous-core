@@ -72,6 +72,12 @@ fn all_ours_review_sign_finalize() {
     assert!(text.contains("You send: 0.4 BTC"));
     assert!(text.contains("Change back to you: 0.09997 BTC"));
     assert!(text.contains("change: back to you"));
+    // An output the device recognises (e.g. its Hashi deposit address) is labelled.
+    let mut labelled = rv.clone();
+    let dest = p.tx.outputs[0].script_pubkey.clone();
+    assert_eq!(vault_crypto_tests::crypto::btc::psbt::label_outputs(&mut labelled, &dest, "HASHI-LABEL"), 1);
+    assert!(render(&labelled, NET).contains("HASHI-LABEL"));
+    assert!(!text.contains("HASHI-LABEL"));
 
     let signed = sign(&mut p, &rv, &|_, _| Ok(hardhat()), true).unwrap();
     assert_eq!(signed.signed_inputs, vec![0, 1]);

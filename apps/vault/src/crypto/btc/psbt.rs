@@ -516,6 +516,21 @@ pub struct OutputView {
     pub change: bool,
     /// (chain, index) when it pays to one of our keys.
     pub path: Option<(u32, u32)>,
+    /// What the device recognised this output as (e.g. a Hashi deposit for
+    /// the wallet's own Sui address), set by the caller after `review`.
+    pub label: Option<String>,
+}
+
+/// Label every output paying to `script` (e.g. the wallet's Hashi deposit
+/// address). Returns how many outputs matched.
+pub fn label_outputs(r: &mut PsbtReview, script: &[u8], label: &str) -> usize {
+    let want = hex::encode(script);
+    let mut n = 0;
+    for o in r.outputs.iter_mut().filter(|o| o.script_hex == want) {
+        o.label = Some(label.to_string());
+        n += 1;
+    }
+    n
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -593,6 +608,7 @@ pub fn review(p: &Psbt, keys: &OurKeys, network: BtcNetwork) -> std::result::Res
             value: o.value,
             change: is_change,
             path,
+            label: None,
         });
     }
     let fee = total_in.checked_sub(total_out).ok_or(PsbtError::NegativeFee)?;
@@ -650,6 +666,9 @@ pub fn render(r: &PsbtReview, network: BtcNetwork) -> String {
             Some((0, 0)) => s.push_str("change: back to you\n"),
             Some(p) => s.push_str(&format!("back to you ({})\n", path_label(p))),
             None => {}
+        }
+        if let Some(l) = &o.label {
+            s.push_str(&format!("{}\n", l));
         }
     }
     s.push_str(&format!("\nInputs ({}):\n", r.inputs.len()));

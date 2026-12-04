@@ -177,6 +177,10 @@ pub enum Method {
     ShowAddress { chain: Chain, index: Option<u32>, change: bool },
     /// The BIP-84 account xpub and output descriptors (watch-only export).
     GetXpub { account: Option<u32> },
+    /// The wallet's Hashi (hBTC) deposit address, derived on the device from
+    /// a signed pack's Hashi keys and the wallet's own Sui address.
+    /// `network`: the Bitcoin network the host expects (must be the device's).
+    HashiDepositAddress { network: Option<String> },
     SignMessage { chain: Chain, message: Vec<u8>, btc_format: BtcFormat },
     SignTypedData { typed: TypedData },
     /// Immediate: handled on the USB thread by `BridgeState::blob_put`.
@@ -199,6 +203,7 @@ impl Method {
             Method::GetAccounts { .. } => "get_accounts",
             Method::ShowAddress { .. } => "show_address",
             Method::GetXpub { .. } => "get_xpub",
+            Method::HashiDepositAddress { .. } => "hashi_deposit_address",
             Method::SignMessage { .. } => "sign_message",
             Method::SignTypedData { .. } => "sign_typed_data",
             Method::BlobPut { .. } => "blob_put",
@@ -238,7 +243,7 @@ pub fn info_response() -> Vec<u8> {
             "protocol": PROTOCOL_VERSION,
             "protocols": [1, 2],
             "methods": [
-                "get_info", "get_accounts", "show_address", "get_xpub", "sign_message", "sign_typed_data", "blob_put", "sign_transaction", "sign_psbt",
+                "get_info", "get_accounts", "show_address", "get_xpub", "hashi_deposit_address", "sign_message", "sign_typed_data", "blob_put", "sign_transaction", "sign_psbt",
                 "pack_install", "pack_list", "pack_remove", "signer_add", "signer_remove"
             ],
             "chains": ["eth", "btc", "sui"],
@@ -340,7 +345,7 @@ pub fn parse_request(payload: &[u8]) -> Result<Request, String> {
             typed.signing_hash().map_err(|e| format!("bad_typed_data: {:?}", e))?;
             Method::SignTypedData { typed }
         }
-        "blob_put" | "sign_transaction" | "sign_psbt" | "get_xpub" | "pack_install" | "pack_list" | "pack_remove" | "signer_add"
+        "blob_put" | "sign_transaction" | "sign_psbt" | "get_xpub" | "hashi_deposit_address" | "pack_install" | "pack_list" | "pack_remove" | "signer_add"
         | "signer_remove"
             if version < 2 =>
         {
@@ -358,6 +363,14 @@ pub fn parse_request(payload: &[u8]) -> Result<Request, String> {
                 },
             };
             Method::GetXpub { account }
+        }
+        "hashi_deposit_address" => {
+            let network = match params.get("network") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(n)) if !n.is_empty() && n.len() <= 16 => Some(n.clone()),
+                Some(_) => return Err("bad_params".into()),
+            };
+            Method::HashiDepositAddress { network }
         }
         "sign_psbt" => {
             if chain()? != Chain::Btc {
@@ -1144,6 +1157,15 @@ mod tests {
         assert_eq!(req(r#"{"v":2,"method":"get_xpub","params":{"chain":"eth"}}"#).unwrap_err(), "bad_chain");
         assert_eq!(req(r#"{"v":1,"method":"get_xpub","params":{"chain":"btc"}}"#).unwrap_err(), "unsupported_version");
         assert!(String::from_utf8(info_response()).unwrap().contains("get_xpub"));
+        // hashi_deposit_address: v2, optional network name.
+        assert!(matches!(req(r#"{"v":2,"method":"hashi_deposit_address","params":{}}"#).unwrap().method, Method::HashiDepositAddress { network: None }));
+        match req(r#"{"v":2,"method":"hashi_deposit_address","params":{"network":"Signet"}}"#).unwrap().method {
+            Method::HashiDepositAddress { network } => assert_eq!(network.as_deref(), Some("Signet")),
+            m => panic!("{:?}", m.name()),
+        }
+        assert_eq!(req(r#"{"v":2,"method":"hashi_deposit_address","params":{"network":3}}"#).unwrap_err(), "bad_params");
+        assert_eq!(req(r#"{"v":1,"method":"hashi_deposit_address","params":{}}"#).unwrap_err(), "unsupported_version");
+        assert!(String::from_utf8(info_response()).unwrap().contains("hashi_deposit_address"));
         assert_eq!(r.account.as_deref(), Some("0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"));
         // The address is required, and must look like one.
         assert_eq!(req(r#"{"v":1,"method":"show_address","params":{"chain":"sui"}}"#).unwrap_err(), "bad_address");
