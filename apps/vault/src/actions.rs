@@ -2739,7 +2739,7 @@ impl<'a> ActionManager<'a> {
 
         log::debug!("***CRYPTO*** Showing signature result");
         // Render the signature as a scannable QR alongside the text.
-        self.modals.show_notification(&result_message, Some(&signature_hex)).ok();
+        self.text_then_qr(&result_message, "Signature as a QR code", &signature_hex);
         log::debug!("***CRYPTO*** Sign Message completed!");
     }
 
@@ -3272,7 +3272,7 @@ impl<'a> ActionManager<'a> {
                         amount_sui, recipient_display, digest,
                     );
                     // QR of the explorer URL: scan with a phone to view the tx.
-                    self.modals.show_notification(&msg, Some(&explorer)).ok();
+                    self.text_then_qr(&msg, "Explorer link as a QR code", &explorer);
                 } else {
                     self.modals
                         .show_notification(
@@ -3462,7 +3462,7 @@ impl<'a> ActionManager<'a> {
             sig_hex,
             signer.address_checksum()
         );
-        self.modals.show_notification(&result, Some(&sig_hex)).ok();
+        self.text_then_qr(&result, "Signature as a QR code", &sig_hex);
     }
 
     /// Show `text` as one or more notifications that each fit the screen.
@@ -4146,6 +4146,13 @@ networks.", name));
         }
     }
 
+    /// Long text and a QR code don't fit on one screen (the QR runs off the
+    /// bottom), so show the text, then the QR on its own screen.
+    fn text_then_qr(&self, text: &str, qr_caption: &str, qr: &str) {
+        self.modals.show_notification(text, None).ok();
+        self.modals.show_notification(qr_caption, Some(qr)).ok();
+    }
+
     /// "Wallet settings..." in the item menu: the settings that don't fit on
     /// the top-level menu.
     #[cfg(feature = "crypto-wallet")]
@@ -4482,7 +4489,7 @@ networks.", name));
             message,
             signature
         );
-        self.modals.show_notification(&result, Some(&signature)).ok();
+        self.text_then_qr(&result, "Signature as a QR code", &signature);
     }
 
     /// Send ETH: EIP-1559 value transfer, signed on-device and broadcast.
@@ -4735,7 +4742,7 @@ networks.", name));
                     recipient_display,
                     local_hash
                 );
-                self.modals.show_notification(&msg, Some(&explorer)).ok();
+                self.text_then_qr(&msg, "Explorer link as a QR code", &explorer);
             }
             Err(e) => self.report_err(
                 "Broadcast failed. The transaction was signed but NOT accepted by the node; no funds moved. Please retry.",
@@ -4981,7 +4988,7 @@ networks.", name));
                     recipient_str,
                     signed.txid
                 );
-                self.modals.show_notification(&msg, Some(&network.explorer_tx_url(&signed.txid))).ok();
+                self.text_then_qr(&msg, "Explorer link as a QR code", &network.explorer_tx_url(&signed.txid));
             }
             Err(e) => self.report_err(
                 "Broadcast failed. The transaction was signed but NOT accepted; no funds moved. Please retry.",
@@ -5097,7 +5104,7 @@ networks.", name));
                 let current = self.get_btc_network();
                 self.modals.add_list(BtcNetwork::all_names()).expect("couldn't build network list");
                 let prompt = format!(
-                    "Select Bitcoin Network\n\nCurrent: {}\nAPI: {}\n\nTest networks use different keys (m/84'/1'/...) and tb1 addresses.",
+                    "Select Bitcoin Network\n\nCurrent: {}\nAPI: {}\n\nTest networks use different keys (m/84'/1'/...) and tb1 addresses (bcrt1 on Regtest).",
                     current.name(),
                     current.esplora_base()
                 );
