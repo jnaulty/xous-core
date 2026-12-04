@@ -108,6 +108,9 @@ pub enum Binding {
     /// A named Sui package (any version) or object.
     SuiName { address: [u8; 32] },
     EvmName { chain_id: u64, address: [u8; 20] },
+    /// Hashi's deposit keys for one Bitcoin network (`btc::hashi::network_code`:
+    /// 0 mainnet, 1 Signet = Hashi testnet, 2 regtest). Appended variant.
+    HashiDeposit { btc_network: u8 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -230,6 +233,11 @@ pub enum EntryBody {
     Constructor { tag: String, params: Vec<ParamType>, fields: Vec<FieldFmt> },
     Token { symbol: String, decimals: u8, name: String },
     Name { name: String },
+    /// Keys the device derives Hashi deposit addresses from (docs/hashi-deposit.md):
+    /// the Hashi package, the committee's MPC public key exactly as stored on
+    /// chain (arkworks compressed, 33 bytes) and the guardian's x-only BTC key.
+    /// Both keys are fixed for a deployment. Appended variant.
+    HashiDepositKeys { package: [u8; 32], mpc_key: Vec<u8>, guardian_key: [u8; 32] },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -637,7 +645,15 @@ pub fn validate_entry(e: &Entry) -> Result<(), PackError> {
                 Err(bad("token text"))
             }
         }
-        (Binding::SuiName { .. }, _) | (Binding::SuiCoin { .. }, _) => Err(bad("binding/body mismatch")),
+        (Binding::HashiDeposit { btc_network }, EntryBody::HashiDepositKeys { mpc_key, guardian_key, .. }) => {
+            if *btc_network > 2 {
+                return Err(bad("hashi network"));
+            }
+            crate::crypto::btc::hashi::check_keys(mpc_key, guardian_key).map_err(|_| bad("hashi keys"))
+        }
+        (Binding::SuiName { .. }, _) | (Binding::SuiCoin { .. }, _) | (Binding::HashiDeposit { .. }, _) => {
+            Err(bad("binding/body mismatch"))
+        }
         _ => Err(PackError::Unsupported("EVM entries arrive in a later release".into())),
     }
 }
@@ -802,6 +818,7 @@ pub struct Changes {
 fn chain_of(b: &Binding) -> &'static str {
     match b {
         Binding::SuiCall { .. } | Binding::SuiCoin { .. } | Binding::SuiName { .. } => "Sui",
+        Binding::HashiDeposit { .. } => "Bitcoin",
         _ => "Ethereum",
     }
 }

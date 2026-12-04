@@ -8,6 +8,7 @@
 
 pub mod address;
 pub mod esplora;
+pub mod hashi;
 pub mod message;
 pub mod psbt;
 pub mod tx;
