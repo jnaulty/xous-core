@@ -508,6 +508,8 @@ RPC: JSON-RPC is being retired on Foundation full nodes (disabled the week of 20
 
 Device today: addresses (P2WPKH, single address) + BIP-322 / BIP-137 message signing. Owner D8: **PSBT (BIP-174) signing will be supported**, delivered with the extension's Bitcoin phase. Dapps that matter for BTC (swaps, Hashi deposit UIs, ordinals) all need PSBT signing.
 
+> **Built 2026-12-04:** popup Bitcoin account (share, grouped address, Verify on Precursor), "Sign a PSBT" card (paste/file, result PSBT + txid), dapp provider in `window.btc_providers` and `window.wbip_providers` with Sats Connect `getAddresses`/`getAccounts`, `signMessage` (BIP322/ECDSA), `signPsbt` (`broadcast:false` only, returns the unfinalized signed PSBT). Device `sign_psbt` (P2WPKH key, review of inputs/outputs/change/fee, typed yes for foreign inputs or high fees; result must fit one bridge message, about 4.4 KB PSBT with two inputs). Verified on the emulator against Bitcoin Core regtest (finalize, testmempoolaccept, broadcast). Not yet: `sendTransfer`, broadcast from the extension, multisig.
+
 **Plan.**
 
 | Phase | BTC scope |

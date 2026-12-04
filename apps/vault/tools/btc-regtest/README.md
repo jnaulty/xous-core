@@ -29,3 +29,13 @@ is mined `--auto-mine` seconds later. Coins on this chain have no value.
 For recordings, start the emulator with `XOUS_FIXED_WINDOW=1` (a 1:1 window: on
 Xephyr the default stretch mode draws the screen larger than the window, so the
 right side and bottom are cut off, QR codes included).
+
+## PSBTs for the device (`sign_psbt`)
+
+`make_psbt.py <pubkey_hex> <bcrt1 address>` makes the node watch the device's
+address (public-key descriptor only), funds it from the faucet if needed and
+prints an unsigned PSBT paying 0.1 BTC to a fresh address, with change back to
+the device. Sign it with the extension's "Sign a PSBT" card or
+`precursor_wallet.py sign-psbt`, then `bitcoin-cli finalizepsbt` and
+`sendrawtransaction` (the e2e test `chelon/e2e/playwright/tests/bitcoin.spec.ts`
+does all of this with `BTC_BCLI` set).
