@@ -3737,6 +3737,9 @@ networks.", name));
         let mut preselected: Option<storage::CryptoSeedRecord> = None;
         let mut header = header;
         match &req.method {
+            Method::SignPsbt { psbt, finalize } => {
+                return self.bridge_sign_psbt(psbt, *finalize, &header, req.account.as_deref());
+            }
             Method::SignTransaction { chain, tx, objects, .. } => {
                 return self.bridge_sign_transaction(*chain, tx, objects, &header, req.account.as_deref());
             }
@@ -4031,6 +4034,140 @@ networks.", name));
             BChain::Eth => self.bridge_sign_eth_tx(bytes, header, account),
             BChain::Sui => self.bridge_sign_sui_tx(bytes, objects, header),
             BChain::Btc => Outcome::Error("bad_chain".into()),
+        }
+    }
+
+    /// Bridge `sign_psbt` (owner D8): review a BIP-174 PSBT, sign the inputs
+    /// that pay to this wallet's P2WPKH key, finalize when all inputs are ours.
+    #[cfg(feature = "crypto-wallet")]
+    fn bridge_sign_psbt(
+        &self,
+        psbt: &crate::crypto::bridge::Payload,
+        finalize: bool,
+        header: &str,
+        account: Option<&str>,
+    ) -> crate::crypto::bridge::Outcome {
+        use crate::crypto::bridge::{Outcome, Payload};
+        use crate::crypto::btc::psbt::{self as psbt_mod, Psbt};
+        use crate::crypto::btc::{parse_address, BtcSigner};
+        use crate::crypto::{ExtendedKey, KeyDerivationType};
+        use serde_json::json;
+        let bytes = match psbt {
+            Payload::Inline(b) => b,
+            Payload::Blob(_) => return Outcome::Error("unknown_blob".into()),
+        };
+        let mut p = match Psbt::parse(bytes) {
+            Ok(p) => p,
+            Err(e) => return Outcome::Error(e.code().into()),
+        };
+        let network = self.get_btc_network();
+        let key = self.btc_addr_chain();
+        let (record, header) = match self.bridge_wallet(header, &key, account) {
+            Ok(x) => x,
+            Err(o) => return o,
+        };
+        let derive_signer = |seed: &[u8]| {
+            ExtendedKey::from_seed(seed, KeyDerivationType::Secp256k1)
+                .and_then(|m| m.derive_path(&network.bip84_path(record.default_account, 0)))
+                .and_then(|k| BtcSigner::new(&k))
+        };
+        // Our key hash from the address cache (public data), so the review comes
+        // before the password; without a cache entry, unlock first.
+        let cached_pkh: Option<[u8; 20]> = self
+            .get_pref(&Self::addr_pref_key(&record, &key))
+            .and_then(|a| parse_address(&a, network).ok())
+            .filter(|spk| spk.len() == 22 && spk[0] == 0x00 && spk[1] == 0x14)
+            .map(|spk| {
+                let mut h = [0u8; 20];
+                h.copy_from_slice(&spk[2..]);
+                h
+            });
+        let mut early_signer = None;
+        let pkh = match cached_pkh {
+            Some(h) => h,
+            None => {
+                let seed = match self.bridge_unlock(&record) {
+                    Ok(s) => s,
+                    Err(o) => return o,
+                };
+                match derive_signer(&seed[..]) {
+                    Ok(s) => {
+                        let h = s.pubkey_hash();
+                        early_signer = Some(s);
+                        h
+                    }
+                    Err(e) => return Outcome::Error(format!("{:?}", e)),
+                }
+            }
+        };
+        let rv = match psbt_mod::review(&p, &pkh, network) {
+            Ok(r) => r,
+            Err(e) => {
+                let why = match &e {
+                    psbt_mod::PsbtError::NoInputsOurs => "none of its inputs belong to\nthis wallet".to_string(),
+                    psbt_mod::PsbtError::MissingUtxo(i) => format!("input #{} has no amount\n(witness_utxo missing)", i),
+                    psbt_mod::PsbtError::BadUtxo(i) => format!("input #{}'s previous transaction\ndoesn't match its amount", i),
+                    psbt_mod::PsbtError::UnsupportedSighash(i) => format!("input #{} asks for a sighash\ntype other than ALL", i),
+                    psbt_mod::PsbtError::NegativeFee => "outputs exceed inputs".to_string(),
+                    _ => "it is malformed".to_string(),
+                };
+                self.bridge_note(&format!("Not signed: the PSBT was refused:\n{}.", why));
+                return Outcome::Error(e.code().into());
+            }
+        };
+        self.show_paged(
+            "Sign PSBT",
+            &format!("{}Sign a Bitcoin transaction (PSBT)\n\n{}", header, psbt_mod::render(&rv, network)),
+        );
+        let approved = if rv.warnings.is_empty() {
+            self.yes_no_approval("Sign this transaction?")
+        } else {
+            self.typed_confirmation("yes")
+        };
+        if !approved {
+            return Outcome::Rejected;
+        }
+        let signer = match early_signer {
+            Some(s) => s,
+            None => {
+                let seed = match self.bridge_unlock(&record) {
+                    Ok(s) => s,
+                    Err(o) => return o,
+                };
+                match derive_signer(&seed[..]) {
+                    Ok(s) => s,
+                    Err(e) => return Outcome::Error(format!("{:?}", e)),
+                }
+            }
+        };
+        // The review was computed for the cached key: it must be this key.
+        if signer.pubkey_hash() != pkh {
+            self.bridge_note("Not signed: this wallet's key is not\nthe one the review was shown for.");
+            return Outcome::Error("wrong_account".into());
+        }
+        if let Err(o) = self.bridge_live() {
+            return o;
+        }
+        match psbt_mod::sign(&mut p, &rv, &signer, finalize) {
+            Ok(signed) => {
+                use base64ct::{Base64, Encoding};
+                let mut out = json!({
+                    "psbt_b64": Base64::encode_string(&signed.psbt),
+                    "signed_inputs": signed.signed_inputs,
+                });
+                if let (Some(txid), Some(tx_hex)) = (&signed.txid, &signed.tx_hex) {
+                    out["txid"] = json!(txid);
+                    out["tx_hex"] = json!(tx_hex);
+                    self.bridge_note("Signed and finalized. The transaction\nwas sent to the host (the device\ndoes not broadcast it).");
+                } else {
+                    self.bridge_note("Signed. The PSBT was sent to the host.");
+                }
+                Outcome::Ok(out)
+            }
+            Err(e) => {
+                self.bridge_note(&format!("Request failed:\n{:?}", e));
+                Outcome::Error("signing_failed".into())
+            }
         }
     }
 

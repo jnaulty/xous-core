@@ -77,9 +77,10 @@ unverified* — the device cannot check it.
 | `blob_put` (v2) | `blob` (SHA-256 hex of the whole payload), `offset`, `total`, `data_b64` | `{received}` (immediate, no approval) |
 | `sign_transaction` (v2) | eth: `chain`, `tx_hex` (unsigned EIP-1559 payload `0x02 ‖ rlp(...)`) or `blob` | `{address, raw_tx, tx_hash}` (signed, **not** broadcast) |
 | | sui: `chain`, `tx_b64` (TransactionData BCS) or `blob`; optional `objects_b64: [...]` or `objects_blob` (owned objects the tx uses, so amounts can be shown and checked against the tx's digests) | `{address, signature, digest}` |
+| `sign_psbt` (v2) | `chain: "btc"`, `psbt_b64` (BIP-174 **v0**) or `blob`; `finalize`? (default true); `address`? | `{psbt_b64, signed_inputs: [i], txid?, tx_hex?}`. Signs (SIGHASH_ALL, BIP-143) every input whose `witness_utxo` pays to the wallet's P2WPKH key at the configured network's BIP-84 path (`m/84'/c'/a'/0/0`). `txid`/`tx_hex` (network tx, **not** broadcast) only when `finalize` and every input was the wallet's. Review: each input (amount, prevout, "yours" or "NOT yours"), each output (address, amount, "change: back to you"), you send / fee / ~fee rate / change; typed `yes` when any input isn't the wallet's, the fee is over 10% of the amount sent, or over 0.002 BTC |
 
-Version: requests carry `"v":1` or `"v":2`; `blob_put` and `sign_transaction`
-need `"v":2`. `get_info` lists `"protocols":[1,2]` and the accepted EVM chain ids
+Version: requests carry `"v":1` or `"v":2`; `blob_put`, `sign_transaction` and
+`sign_psbt` need `"v":2`. `get_info` lists `"protocols":[1,2]` and the accepted EVM chain ids
 (Ethereum 1, Base 8453, Sepolia 11155111, Base Sepolia 84532).
 
 Large payloads: one CTAPHID message holds 7609 bytes. Upload anything bigger
@@ -136,7 +137,15 @@ Errors: `bad_json`, `unsupported_version`, `unknown_method`, `bad_chain`,
 signed), `unsupported_contract_creation`, `unsupported_chain`, `non_canonical`,
 `fee_too_high` (max fee above 500 gwei), `bad_fees`, `too_complex`,
 `chain_mismatch`, `object_mismatch`, `sender_mismatch`, `unsupported_tx_kind`,
-`malformed`, `blind_sign_disabled`; packs: `bad_pack`, `pack_malformed`,
+`malformed`, `blind_sign_disabled`; PSBT: `bad_psbt` (not a well-formed v0 PSBT:
+encoding, counts, duplicate keys, trailing bytes), `psbt_v2_unsupported`,
+`psbt_missing_utxo` (an input has no `witness_utxo`), `psbt_bad_utxo`
+(`non_witness_utxo` doesn't hash to the prevout or disagrees with
+`witness_utxo`), `psbt_unsupported_sighash` (only ALL), `psbt_no_inputs_ours`,
+`psbt_bad_fee` (outputs exceed inputs), `psbt_too_large` (the signed result
+must fit one bridge message, 7,609 bytes of JSON: a PSBT up to about 4.4 KB
+with two inputs, 3.1 KB with five, under 1 KB with ten; a typical 2-in/2-out
+PSBT from Bitcoin Core is ~670 bytes); packs: `bad_pack`, `pack_malformed`,
 `pack_bad_sig`, `pack_unknown_signer`, `pack_rollback`, `pack_expired`,
 `pack_clock`, `pack_bad_proof`, `pack_builtin_collision`, `pack_unsupported`,
 `pack_full`, `bad_name`, `bad_key`, `bad_params`.

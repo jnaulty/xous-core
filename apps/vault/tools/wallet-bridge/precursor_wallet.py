@@ -199,6 +199,19 @@ class WalletBridge:
                 params["objects_blob"] = self.put_blob(packed)
         return self.request("sign_transaction", params, **kw)
 
+    def sign_psbt(self, psbt: bytes, finalize=True, address=None, **kw):
+        """BIP-174 v0 PSBT: the device signs the inputs that pay to its P2WPKH
+        key and, if every input is its own, finalizes (tx_hex/txid)."""
+        params = {"chain": "btc", "psbt_b64": base64.b64encode(psbt).decode()}
+        if not finalize:
+            params["finalize"] = False
+        if address:
+            params["address"] = address
+        if len(_encode({"v": PROTOCOL_VERSION, "method": "sign_psbt", "params": params, "origin": kw.get("origin") or ""})) > MAX_MESSAGE:
+            params = {k: v for k, v in params.items() if k != "psbt_b64"}
+            params["blob"] = self.put_blob(psbt)
+        return self.request("sign_psbt", params, **kw)
+
     # --- display packs (clear-signing spec §2.6) ---------------------------
 
     def pack_install(self, pack: bytes, **kw):
@@ -252,6 +265,10 @@ def main(argv=None):
     x.add_argument("--chain", required=True, choices=["eth", "sui"])
     x.add_argument("tx", help="eth: 0x-hex unsigned EIP-1559 payload; sui: base64 TransactionData")
     x.add_argument("--object", action="append", default=[], help="sui: base64 object BCS (repeatable)")
+    sp = sub.add_parser("sign-psbt", help="sign a BIP-174 PSBT (file: binary or base64; or a base64 string)")
+    sp.add_argument("psbt", help="PSBT file (binary or base64 text) or a base64 string")
+    sp.add_argument("--no-finalize", action="store_true", help="return partial signatures only")
+    sp.add_argument("--address", help="the wallet's BTC address (picks the wallet)")
     pi = sub.add_parser("pack-install", help="install a display pack (.bcs from build_pack.py)")
     pi.add_argument("file")
     sub.add_parser("pack-list")
@@ -288,6 +305,13 @@ def main(argv=None):
             tx = bytes.fromhex(args.tx.removeprefix("0x")) if args.chain == "eth" else base64.b64decode(args.tx)
             objs = [base64.b64decode(o) for o in args.object]
             out = bridge.sign_transaction(args.chain, tx, objs, **kw)
+        elif args.cmd == "sign-psbt":
+            if os.path.exists(args.psbt):
+                raw = open(args.psbt, "rb").read()
+                psbt = raw if raw.startswith(b"psbt\xff") else base64.b64decode(raw.strip())
+            else:
+                psbt = base64.b64decode(args.psbt)
+            out = bridge.sign_psbt(psbt, finalize=not args.no_finalize, address=args.address, **kw)
         elif args.cmd == "pack-install":
             out = bridge.pack_install(open(args.file, "rb").read(), **kw)
         elif args.cmd == "pack-list":

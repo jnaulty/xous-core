@@ -66,6 +66,18 @@
 //!                         TransactionData BCS (+ the owned objects it uses,
 //!                         for amounts) -> {address, signature, digest}
 //!                    objects_blob = concatenation of (u32 LE length || object BCS).
+//!   sign_psbt        {chain:"btc", psbt_b64 | blob, finalize?:bool (default true), address?}
+//!                    BIP-174 v0 PSBT. Signs (SIGHASH_ALL, BIP-143) every input whose
+//!                    witness_utxo pays to the wallet's P2WPKH key at the current
+//!                    network's BIP-84 path; every input needs witness_utxo, and a
+//!                    non_witness_utxo must match it. Review lists inputs (yours or
+//!                    not), outputs (change marked), fee and fee rate; typed "yes" if
+//!                    any input isn't ours, fee > 10% of the amount sent or > 0.002 BTC.
+//!                    -> {psbt_b64, signed_inputs:[i], txid?, tx_hex?} (txid/tx_hex
+//!                    when finalize and every input was ours). Errors: bad_psbt,
+//!                    psbt_v2_unsupported, psbt_missing_utxo, psbt_bad_utxo,
+//!                    psbt_unsupported_sighash, psbt_no_inputs_ours, psbt_bad_fee,
+//!                    psbt_too_large (the result must fit one bridge message).
 //!
 //! Display packs (protocol v2, clear-signing spec §2.6):
 //!   pack_install     {pack_b64 | blob}   BCS PackBundle -> {installed, replaced, removed, seq}
@@ -163,6 +175,8 @@ pub enum Method {
     /// Immediate: handled on the USB thread by `BridgeState::blob_put`.
     BlobPut { name: [u8; 32], offset: usize, total: usize, data: Vec<u8> },
     SignTransaction { chain: Chain, tx: Payload, objects: Vec<Vec<u8>>, objects_blob: Option<[u8; 32]> },
+    /// BIP-174 v0 PSBT for the wallet's P2WPKH key (owner D8).
+    SignPsbt { psbt: Payload, finalize: bool },
     PackInstall { pack: Payload },
     PackList,
     /// None = remove everything.
@@ -181,6 +195,7 @@ impl Method {
             Method::SignTypedData { .. } => "sign_typed_data",
             Method::BlobPut { .. } => "blob_put",
             Method::SignTransaction { .. } => "sign_transaction",
+            Method::SignPsbt { .. } => "sign_psbt",
             Method::PackInstall { .. } => "pack_install",
             Method::PackList => "pack_list",
             Method::PackRemove { .. } => "pack_remove",
@@ -215,7 +230,7 @@ pub fn info_response() -> Vec<u8> {
             "protocol": PROTOCOL_VERSION,
             "protocols": [1, 2],
             "methods": [
-                "get_info", "get_accounts", "show_address", "sign_message", "sign_typed_data", "blob_put", "sign_transaction",
+                "get_info", "get_accounts", "show_address", "sign_message", "sign_typed_data", "blob_put", "sign_transaction", "sign_psbt",
                 "pack_install", "pack_list", "pack_remove", "signer_add", "signer_remove"
             ],
             "chains": ["eth", "btc", "sui"],
@@ -304,11 +319,30 @@ pub fn parse_request(payload: &[u8]) -> Result<Request, String> {
             typed.signing_hash().map_err(|e| format!("bad_typed_data: {:?}", e))?;
             Method::SignTypedData { typed }
         }
-        "blob_put" | "sign_transaction" | "pack_install" | "pack_list" | "pack_remove" | "signer_add"
+        "blob_put" | "sign_transaction" | "sign_psbt" | "pack_install" | "pack_list" | "pack_remove" | "signer_add"
         | "signer_remove"
             if version < 2 =>
         {
             return Err("unsupported_version".into());
+        }
+        "sign_psbt" => {
+            if chain()? != Chain::Btc {
+                return Err("bad_chain".into());
+            }
+            let psbt = match (params.get("psbt_b64").and_then(|t| t.as_str()), params.get("blob")) {
+                (Some(t), None) => Payload::Inline(base64_decode(t).ok_or("bad_psbt")?),
+                (None, Some(b)) => Payload::Blob(blob_name(Some(b)).ok_or("bad_blob")?),
+                _ => return Err("bad_psbt".into()),
+            };
+            if let Payload::Inline(bytes) = &psbt {
+                precheck_psbt(bytes)?;
+            }
+            let finalize = match params.get("finalize") {
+                None | Some(Value::Null) => true,
+                Some(Value::Bool(b)) => *b,
+                _ => return Err("bad_params".into()),
+            };
+            Method::SignPsbt { psbt, finalize }
         }
         "pack_install" => {
             let pack = match (params.get("pack_b64").and_then(|t| t.as_str()), params.get("blob")) {
@@ -398,6 +432,17 @@ pub fn parse_request(payload: &[u8]) -> Result<Request, String> {
         _ => return Err("unknown_method".into()),
     };
     Ok(Request { method, origin, account })
+}
+
+/// Reject PSBTs that are malformed, or whose signed result could not be
+/// returned in one bridge message (USB: MAX_MESSAGE_BYTES).
+pub fn precheck_psbt(bytes: &[u8]) -> Result<(), String> {
+    use super::btc::psbt::{result_size_upper_bound, Psbt};
+    let p = Psbt::parse(bytes).map_err(|e| e.code().to_string())?;
+    if result_size_upper_bound(&p, bytes.len()) > MAX_MESSAGE_BYTES {
+        return Err("psbt_too_large".into());
+    }
+    Ok(())
 }
 
 /// Reject ETH payloads the review would refuse anyway (type, encoding, chain).
@@ -659,6 +704,13 @@ impl BridgeState {
             if let Some(name) = objects_blob.take() {
                 let bytes = self.take_blob(&name)?;
                 *objects = split_objects_blob(&bytes).map_err(|e| error_response(&e))?;
+            }
+        }
+        if let Method::SignPsbt { psbt, .. } = &mut request.method {
+            if let Payload::Blob(name) = psbt {
+                let bytes = self.take_blob(&name.clone())?;
+                precheck_psbt(&bytes).map_err(|e| error_response(&e))?;
+                *psbt = Payload::Inline(bytes);
             }
         }
         if let Method::PackInstall { pack } = &mut request.method {
@@ -994,6 +1046,45 @@ mod tests {
         }
         assert_eq!(split_objects_blob(&b).unwrap(), vec![b"ab".to_vec(), vec![], b"xyz".to_vec()]);
         assert!(split_objects_blob(&b[..b.len() - 1]).is_err());
+    }
+
+    #[test]
+    fn test_sign_psbt_parse() {
+        let b64 = include_str!("../../crypto-tests/tests/data/psbt/all_ours.b64").trim();
+        let req = |v: u64, p: Value| parse_request(json!({"v": v, "method": "sign_psbt", "params": p}).to_string().as_bytes());
+        match req(2, json!({"chain": "btc", "psbt_b64": b64})).unwrap().method {
+            Method::SignPsbt { psbt: Payload::Inline(b), finalize } => {
+                assert!(finalize, "finalize defaults to true");
+                assert!(b.starts_with(b"psbt\xff"));
+            }
+            m => panic!("{:?}", m),
+        }
+        assert!(matches!(
+            req(2, json!({"chain": "btc", "psbt_b64": b64, "finalize": false})).unwrap().method,
+            Method::SignPsbt { finalize: false, .. }
+        ));
+        assert_eq!(req(1, json!({"chain": "btc", "psbt_b64": b64})).unwrap_err(), "unsupported_version");
+        assert_eq!(req(2, json!({"chain": "eth", "psbt_b64": b64})).unwrap_err(), "bad_chain");
+        assert_eq!(req(2, json!({"chain": "btc", "psbt_b64": "not base64!"})).unwrap_err(), "bad_psbt");
+        assert_eq!(req(2, json!({"chain": "btc", "psbt_b64": "cHNidP8A"})).unwrap_err(), "bad_psbt");
+        assert!(matches!(
+            req(2, json!({"chain": "btc", "blob": "00".repeat(32)})).unwrap().method,
+            Method::SignPsbt { psbt: Payload::Blob(_), .. }
+        ));
+        assert!(String::from_utf8(info_response()).unwrap().contains("sign_psbt"));
+    }
+
+    #[test]
+    fn test_psbt_too_large_for_one_message() {
+        use crate::crypto::btc::psbt::Psbt;
+        use base64ct::{Base64, Encoding};
+        // The fixture plus a big unknown field: still valid, but its signed
+        // result could not come back in one bridge message.
+        let bytes = Base64::decode_vec(include_str!("../../crypto-tests/tests/data/psbt/all_ours.b64").trim()).unwrap();
+        assert!(precheck_psbt(&bytes).is_ok());
+        let mut p = Psbt::parse(&bytes).unwrap();
+        p.global_entries_mut().push((vec![0xfc, 0x00], vec![0u8; 6000]));
+        assert_eq!(precheck_psbt(&p.serialize()).unwrap_err(), "psbt_too_large");
     }
 
     #[test]
