@@ -62,6 +62,11 @@ impl TypedData {
             v.get("primaryType").and_then(|p| p.as_str()).ok_or_else(|| err("missing primaryType"))?.to_string();
         let domain = v.get("domain").cloned().ok_or_else(|| err("missing domain"))?;
         let message = v.get("message").cloned().unwrap_or(Value::Object(Default::default()));
+        // primaryType EIP712Domain signs only the domain: a message would be
+        // shown on the device but not signed.
+        if primary_type == "EIP712Domain" && !(message.is_null() || message.as_object().map_or(false, |m| m.is_empty())) {
+            return Err(err("primaryType EIP712Domain with a message (it would not be signed)"));
+        }
 
         // Derive the domain type from present keys if the request omits it.
         if !types.contains_key("EIP712Domain") {
@@ -88,6 +93,11 @@ impl TypedData {
             }
             let mut seen = BTreeSet::new();
             for f in fields {
+                // Field names are shown on the review: identifiers only (no
+                // newlines or look-alike text that could fake review lines).
+                if !is_identifier(&f.name) {
+                    return Err(err(format!("bad field name in {}", name)));
+                }
                 if !seen.insert(&f.name) {
                     return Err(err(format!("duplicate field {}.{}", name, f.name)));
                 }
@@ -192,17 +202,48 @@ impl TypedData {
         })
     }
 
-    /// Flattened `path = value` lines of the message (and domain), for review.
+    /// Flattened `path = value` lines of the message, for review, in the
+    /// type's field order. Values are made safe to show: string-typed values
+    /// are quoted, and newlines / non-printing / non-ASCII characters are
+    /// escaped (`\n`, `\u{200b}`), so host text cannot fake review lines.
     pub fn display_lines(&self) -> Vec<(String, String)> {
         let mut out = Vec::new();
-        flatten("", &self.message, &mut out);
+        if self.primary_type != "EIP712Domain" {
+            self.flatten_typed("", &self.primary_type, &self.message, &mut out);
+        }
         out
     }
 
     pub fn domain_lines(&self) -> Vec<(String, String)> {
         let mut out = Vec::new();
-        flatten("", &self.domain, &mut out);
+        self.flatten_typed("", "EIP712Domain", &self.domain, &mut out);
         out
+    }
+
+    fn flatten_typed(&self, prefix: &str, ty: &str, v: &Value, out: &mut Vec<(String, String)>) {
+        let join = |k: &str| if prefix.is_empty() { k.to_string() } else { format!("{}.{}", prefix, k) };
+        if let Ok(Some((elem, _))) = split_array(ty) {
+            if let Some(a) = v.as_array() {
+                for (i, val) in a.iter().enumerate() {
+                    self.flatten_typed(&format!("{}[{}]", prefix, i), elem, val, out);
+                }
+                return;
+            }
+        } else if let (Some(fields), Some(obj)) = (self.types.get(ty), v.as_object()) {
+            for f in fields {
+                if let Some(val) = obj.get(&f.name) {
+                    self.flatten_typed(&join(&f.name), &f.ty, val, out);
+                }
+            }
+            return;
+        } else if ty == "string" {
+            if let Some(s) = v.as_str() {
+                out.push((prefix.to_string(), format!("\"{}\"", show_value(s))));
+                return;
+            }
+        }
+        // Shape the hasher would have refused; show it raw (escaped).
+        flatten(prefix, v, out);
     }
 
     /// Warnings for well-known dangerous message shapes (token approvals).
@@ -249,10 +290,13 @@ fn flatten(prefix: &str, v: &Value, out: &mut Vec<(String, String)>) {
                 flatten(&format!("{}[{}]", prefix, i), val, out);
             }
         }
-        Value::String(s) => out.push((prefix.to_string(), s.clone())),
-        other => out.push((prefix.to_string(), other.to_string())),
+        Value::String(s) => out.push((show_value(prefix), show_value(s))),
+        other => out.push((show_value(prefix), show_value(&other.to_string()))),
     }
 }
+
+/// Host text for the review: one line, printable ASCII, the rest escaped.
+fn show_value(s: &str) -> String { crate::crypto::display::escape_text(s, false) }
 
 fn is_identifier(s: &str) -> bool {
     !s.is_empty()

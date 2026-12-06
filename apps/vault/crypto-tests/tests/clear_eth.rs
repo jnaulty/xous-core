@@ -16,7 +16,7 @@ use vault_crypto_tests::crypto::clear::eth_712::{self, review_typed_data};
 use vault_crypto_tests::crypto::clear::eth_calls::{self, EthCtx};
 use vault_crypto_tests::crypto::clear::eth_tx::review_eth_tx;
 use vault_crypto_tests::crypto::clear::{pages, policy, render, tokens, Badge, Coverage, Review, U256};
-use vault_crypto_tests::crypto::display::{ROWS_PER_PAGE, WRAP_CHARS};
+use vault_crypto_tests::crypto::display::{line_px, ROWS_PER_PAGE, TEXT_WIDTH_PX};
 use vault_crypto_tests::crypto::eth::eip712::TypedData;
 use vault_crypto_tests::crypto::eth::Eip1559Tx;
 
@@ -136,7 +136,7 @@ fn assert_fits(r: &Review) {
         let lines: Vec<&str> = p.lines().collect();
         assert!(lines.len() <= ROWS_PER_PAGE + 1, "page too long:\n{}", p);
         for l in &lines[1..] {
-            assert!(l.chars().count() <= WRAP_CHARS, "line too wide: {:?}", l);
+            assert!(line_px(l) <= TEXT_WIDTH_PX, "line too wide: {:?}", l);
         }
     }
 }

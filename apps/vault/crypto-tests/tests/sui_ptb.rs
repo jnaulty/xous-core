@@ -11,7 +11,7 @@ use vault_crypto_tests::crypto::clear::sui_ptb::{
     review_sui_tx, SuiClearError, SuiContext, MAINNET_CHAIN_ID, MAX_COMMANDS,
 };
 use vault_crypto_tests::crypto::clear::{self, Badge, Coverage, Review};
-use vault_crypto_tests::crypto::display::{ROWS_PER_PAGE, WRAP_CHARS};
+use vault_crypto_tests::crypto::display::{line_px, ROWS_PER_PAGE, TEXT_WIDTH_PX, WRAP_CHARS};
 
 const ME: Address = Address::new([0x11; 32]);
 const ME2: Address = Address::new([0x12; 32]);
@@ -78,7 +78,7 @@ fn check_pages(r: &Review) {
         let lines: Vec<&str> = p.lines().collect();
         assert!(lines.len() <= ROWS_PER_PAGE + 1, "page too long: {}", p);
         for l in &lines[1..] {
-            assert!(l.chars().count() <= WRAP_CHARS, "line too wide: {:?}", l);
+            assert!(line_px(l) <= TEXT_WIDTH_PX, "line too wide: {:?}", l);
         }
         assert!(lines[0].chars().count() <= WRAP_CHARS, "title too wide");
     }

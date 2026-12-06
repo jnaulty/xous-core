@@ -276,15 +276,28 @@ pub struct Psbt {
     outputs: Vec<Map>,
 }
 
-fn read_map(r: &mut Reader) -> std::result::Result<Map, PsbtError> {
+/// Most key-value entries in one PSBT map.
+pub const MAX_MAP_ENTRIES: usize = 1000;
+/// Most key-value entries in a whole PSBT (all maps together).
+pub const MAX_TOTAL_ENTRIES: usize = 4000;
+
+/// Read one map. `budget` is what is left of MAX_TOTAL_ENTRIES. Duplicate
+/// keys are found with a set (O(n log n)), so a hostile PSBT cannot make
+/// parsing quadratic.
+fn read_map(r: &mut Reader, budget: &mut usize) -> std::result::Result<Map, PsbtError> {
     let mut m: Map = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
     loop {
         let key = r.var_bytes()?;
         if key.is_empty() {
             return Ok(m);
         }
         let val = r.var_bytes()?;
-        if m.iter().any(|(k, _)| k.as_slice() == key) {
+        if m.len() >= MAX_MAP_ENTRIES || *budget == 0 {
+            return Err(PsbtError::Malformed("too many entries"));
+        }
+        *budget -= 1;
+        if !seen.insert(key) {
             return Err(PsbtError::Malformed("duplicate key"));
         }
         m.push((key.to_vec(), val.to_vec()));
@@ -321,7 +334,8 @@ impl Psbt {
             return Err(PsbtError::Malformed("bad magic"));
         }
         let mut r = Reader { b: bytes, p: 5 };
-        let global = read_map(&mut r)?;
+        let mut budget = MAX_TOTAL_ENTRIES;
+        let global = read_map(&mut r, &mut budget)?;
         if let Some(v) = get(&global, &[GLOBAL_VERSION]) {
             if v != [0, 0, 0, 0] {
                 return Err(PsbtError::Version2);
@@ -344,11 +358,11 @@ impl Psbt {
         }
         let mut inputs = Vec::new();
         for _ in 0..tx.inputs.len() {
-            inputs.push(read_map(&mut r)?);
+            inputs.push(read_map(&mut r, &mut budget)?);
         }
         let mut outputs = Vec::new();
         for _ in 0..tx.outputs.len() {
-            outputs.push(read_map(&mut r)?);
+            outputs.push(read_map(&mut r, &mut budget)?);
         }
         if !r.done() {
             return Err(PsbtError::Malformed("trailing bytes"));

@@ -18,7 +18,7 @@ use vault_crypto_tests::crypto::clear::eth_calls::EthCtx;
 use vault_crypto_tests::crypto::clear::eth_tx::review_eth_tx;
 use vault_crypto_tests::crypto::clear::uniswap::{self, action as A, command as C};
 use vault_crypto_tests::crypto::clear::{Badge, Coverage, Review, pages, policy, render};
-use vault_crypto_tests::crypto::display::{ROWS_PER_PAGE, WRAP_CHARS};
+use vault_crypto_tests::crypto::display::{line_px, ROWS_PER_PAGE, TEXT_WIDTH_PX};
 
 sol! {
     interface IUniversalRouter {
@@ -136,7 +136,7 @@ fn assert_fits(r: &Review) {
         let lines: Vec<&str> = p.lines().collect();
         assert!(lines.len() <= ROWS_PER_PAGE + 1, "page too long:\n{}", p);
         for l in &lines[1..] {
-            assert!(l.chars().count() <= WRAP_CHARS, "line too wide: {:?}", l);
+            assert!(line_px(l) <= TEXT_WIDTH_PX, "line too wide: {:?}", l);
         }
     }
 }

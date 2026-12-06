@@ -62,6 +62,9 @@ fn handle_wallet_vendor(
         CtapHidCommand::WalletPoll => wallet_bridge().lock().unwrap_or_else(|e| e.into_inner()).poll(&msg.payload),
         _ => return None,
     };
+    // A reply too big for one CTAPHID message would make the splitter return
+    // None, and the command would fall through to the TOTP vendor handler.
+    let payload = crypto::bridge::cap_reply(payload);
     HidPacketIterator::new(Message { cid: msg.cid, cmd: msg.cmd, payload })
 }
 
@@ -120,15 +123,33 @@ fn spawn_bridge_socket(actions_conn: xous::CID) {
             return;
         }
     }
-    let listener = match UnixListener::bind(&path) {
+    // Bind inside a fresh private (0700) directory, restrict the socket to
+    // 0600, then move it into place: no window in which another user can
+    // connect to a socket that is still world-accessible.
+    let private_dir = format!("{}.d{}", path, std::process::id());
+    let _ = std::fs::remove_dir_all(&private_dir);
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        if let Err(e) = std::fs::DirBuilder::new().mode(0o700).create(&private_dir) {
+            log::error!("wallet bridge socket: can't create {}: {:?}", private_dir, e);
+            return;
+        }
+    }
+    let staged = format!("{}/s", private_dir);
+    let listener = match UnixListener::bind(&staged) {
         Ok(l) => l,
         Err(e) => {
-            log::error!("wallet bridge socket: can't bind {}: {:?}", path, e);
+            log::error!("wallet bridge socket: can't bind {}: {:?}", staged, e);
+            let _ = std::fs::remove_dir(&private_dir);
             return;
         }
     };
-    if let Err(e) = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)) {
-        log::error!("wallet bridge socket: can't restrict {}: {:?}", path, e);
+    let placed = std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o600))
+        .and_then(|_| std::fs::rename(&staged, &path));
+    let _ = std::fs::remove_file(&staged);
+    let _ = std::fs::remove_dir(&private_dir);
+    if let Err(e) = placed {
+        log::error!("wallet bridge socket: can't place {}: {:?}", path, e);
         return;
     }
     log::info!("wallet bridge socket listening on {}", path);
@@ -150,6 +171,8 @@ fn spawn_bridge_socket(actions_conn: xous::CID) {
                 sf::CMD_WALLET_POLL => wallet_bridge().lock().unwrap_or_else(|e| e.into_inner()).poll(&payload),
                 _ => error_response("bad_command"),
             };
+            // Same size limit as USB, so the emulator behaves like the device.
+            let resp = crypto::bridge::cap_reply(resp);
             if sf::write_response(&mut s, &resp).is_err() {
                 return;
             }
@@ -573,7 +596,7 @@ fn main() -> ! {
                     match ctap.env().main_hid_connection().u2f_wait_incoming() {
                         Ok(msg) => {
                             ctap.update_timeouts(Instant::now());
-                            let mutex = opensk_mutex.lock().unwrap();
+                            let mut mutex = Some(opensk_mutex.lock().unwrap());
                             log::trace!("Received U2F packet");
                             let typed_reply =
                                 ctap.process_hid_packet(&msg.packet, Transport::MainHid, Instant::now());
@@ -595,7 +618,15 @@ fn main() -> ! {
                                 }
                                 HidIterType::Vendor(msg) => {
                                     #[cfg(feature = "crypto-wallet")]
-                                    let bridge_reply = handle_wallet_vendor(&msg, actions_conn);
+                                    let bridge_reply = {
+                                        use vault::ctap::hid::CtapHidCommand;
+                                        if matches!(msg.cmd, CtapHidCommand::WalletRequest | CtapHidCommand::WalletPoll) {
+                                            // The wallet bridge never touches OpenSK state: don't
+                                            // hold the FIDO lock while parsing host payloads.
+                                            drop(mutex.take());
+                                        }
+                                        handle_wallet_vendor(&msg, actions_conn)
+                                    };
                                     #[cfg(not(feature = "crypto-wallet"))]
                                     let bridge_reply: Option<vault::ctap::hid::send::HidPacketIterator> = None;
                                     let reply = if let Some(r) = bridge_reply { r } else { match vendor_commands::handle_vendor_data(
