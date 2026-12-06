@@ -2,12 +2,13 @@
 //
 // Supports Bitcoin (SegWit), Ethereum (EIP-55), Solana (base58), and Sui (Blake2b)
 
-use crate::crypto::error::{CryptoError, Result};
-use crate::crypto::bip32::{ExtendedKey, KeyDerivationType};
 use k256::PublicKey as K256PublicKey;
 use k256::elliptic_curve::sec1::ToEncodedPoint;
-use sha2::{Sha256, Digest as ShaDigest};
-use ripemd::{Ripemd160, Digest as RipemdDigest};
+use ripemd::{Digest as RipemdDigest, Ripemd160};
+use sha2::{Digest as ShaDigest, Sha256};
+
+use crate::crypto::bip32::{ExtendedKey, KeyDerivationType};
+use crate::crypto::error::{CryptoError, Result};
 
 /// Supported blockchain networks
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,11 +61,7 @@ pub struct Address {
 
 impl Address {
     pub fn new(network: Network, address: String, derivation_path: String) -> Self {
-        Address {
-            network,
-            address,
-            derivation_path,
-        }
+        Address { network, address, derivation_path }
     }
 }
 
@@ -111,7 +108,7 @@ impl AddressGenerator {
 
     /// Generate Ethereum EIP-55 checksum address
     fn ethereum_address(public_key: &[u8]) -> Result<String> {
-        use sha3::{Keccak256, Digest};
+        use sha3::{Digest, Keccak256};
 
         // Verify it's a valid compressed secp256k1 public key
         if public_key.len() != 33 {
@@ -137,11 +134,7 @@ impl AddressGenerator {
                 checksummed.push(ch);
             } else {
                 let hash_byte = checksum_hash[i / 2];
-                let nibble = if i % 2 == 0 {
-                    hash_byte >> 4
-                } else {
-                    hash_byte & 0x0f
-                };
+                let nibble = if i % 2 == 0 { hash_byte >> 4 } else { hash_byte & 0x0f };
                 if nibble >= 8 {
                     checksummed.push(ch.to_ascii_uppercase());
                 } else {
@@ -189,9 +182,7 @@ trait ToBase32 {
 }
 
 impl ToBase32 for Vec<u8> {
-    fn to_base32(&self) -> Vec<bech32::u5> {
-        bech32::ToBase32::to_base32(self)
-    }
+    fn to_base32(&self) -> Vec<bech32::u5> { bech32::ToBase32::to_base32(self) }
 }
 
 #[cfg(test)]

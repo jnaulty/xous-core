@@ -39,7 +39,8 @@ pub const MAX_BRIDGE_PAGES: usize = 40;
 /// for ASCII 0x20..=0x7e, from libs/blitstr2/src/fonts/tall.rs.
 pub const TALL_ASCII_WIDTHS: [u8; 95] = [
     5, 1, 3, 7, 5, 8, 8, 1, 3, 3, 5, 7, 2, 4, 1, 3, 5, 3, 6, 6, 7, 6, 6, 6, 6, 6, 1, 2, 6, 6, 6, 6, //
-    11, 9, 7, 8, 8, 7, 7, 8, 8, 1, 5, 8, 6, 9, 8, 8, 7, 8, 8, 7, 7, 8, 7, 13, 9, 9, 7, 2, 3, 2, 5, 11, //
+    11, 9, 7, 8, 8, 7, 7, 8, 8, 1, 5, 8, 6, 9, 8, 8, 7, 8, 8, 7, 7, 8, 7, 13, 9, 9, 7, 2, 3, 2, 5,
+    11, //
     2, 7, 6, 5, 6, 6, 4, 6, 6, 1, 2, 5, 1, 11, 6, 6, 6, 6, 4, 5, 3, 6, 5, 9, 5, 7, 6, 3, 1, 3, 6,
 ];
 /// Kerning the renderer adds after every glyph but the space.
@@ -125,7 +126,8 @@ pub fn paginate(title: &str, text: &str) -> Vec<String> {
     if rows.is_empty() {
         rows.push(String::new());
     }
-    let head = |i: usize, n: usize| if n > 1 { format!("{} ({}/{})", title, i, n) } else { title.to_string() };
+    let head =
+        |i: usize, n: usize| if n > 1 { format!("{} ({}/{})", title, i, n) } else { title.to_string() };
     // A long title takes more than one row; the page count can change the
     // header's width, so settle it (converges in a couple of rounds).
     let mut n = 1;
@@ -225,7 +227,9 @@ mod tests {
     #[test]
     fn test_every_page_fits_and_nothing_is_lost() {
         let addr = "0xCcCCccccCCCCcCCCCCCcCcCccCcCCCcCcccccccC";
-        let mut text = String::from("WALLET REQUEST (USB)\nFrom (reported by host, unverified):\nhttps://app.example.org\n\n");
+        let mut text = String::from(
+            "WALLET REQUEST (USB)\nFrom (reported by host, unverified):\nhttps://app.example.org\n\n",
+        );
         for i in 0..20 {
             text.push_str(&format!("field{}.wallet: {}\n", i, addr));
         }
@@ -260,7 +264,11 @@ mod tests {
         wrap_line(&"a".repeat(80), TEXT_WIDTH_PX, &mut out);
         assert_eq!(out.iter().map(|s| s.len()).collect::<Vec<_>>(), vec![35, 35, 10]);
         let mut out = Vec::new();
-        wrap_line("the quick brown fox jumps over the lazy dog again and again and again", TEXT_WIDTH_PX, &mut out);
+        wrap_line(
+            "the quick brown fox jumps over the lazy dog again and again and again",
+            TEXT_WIDTH_PX,
+            &mut out,
+        );
         assert!(out.len() > 1);
         assert!(out.iter().all(|l| line_px(l) <= TEXT_WIDTH_PX && !l.starts_with(' ')));
         // Wide glyphs wrap sooner: 'W' is 13 px + 1.
@@ -276,7 +284,10 @@ mod tests {
     /// The width table must match the font the device renders with.
     #[test]
     fn test_ascii_widths_match_tall_font() {
-        let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../libs/blitstr2/src/fonts/tall.rs"));
+        let src = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../libs/blitstr2/src/fonts/tall.rs"
+        ));
         let src = match src {
             Ok(s) => s,
             Err(_) => return, // font source not in this checkout
@@ -287,13 +298,20 @@ mod tests {
             let body = &body[body.find("= [").unwrap() + 3..body.find("];").unwrap()];
             body.split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect()
         };
-        let cps: Vec<u32> =
-            block("pub const CODEPOINTS").iter().map(|t| u32::from_str_radix(t.trim_start_matches("0x"), 16).unwrap()).collect();
+        let cps: Vec<u32> = block("pub const CODEPOINTS")
+            .iter()
+            .map(|t| u32::from_str_radix(t.trim_start_matches("0x"), 16).unwrap())
+            .collect();
         let ws: Vec<u8> = block("pub const WIDTHS").iter().map(|t| t.parse().unwrap()).collect();
         assert_eq!(cps.len(), ws.len());
         for c in 0x20u32..0x7f {
             let i = cps.iter().position(|&x| x == c).expect("ASCII glyph in Tall font");
-            assert_eq!(ws[i], TALL_ASCII_WIDTHS[(c - 0x20) as usize], "width of {:?}", char::from_u32(c).unwrap());
+            assert_eq!(
+                ws[i],
+                TALL_ASCII_WIDTHS[(c - 0x20) as usize],
+                "width of {:?}",
+                char::from_u32(c).unwrap()
+            );
         }
         // No glyph of the Tall font is wider than our non-ASCII bound.
         assert!(ws.iter().all(|&w| w as usize + KERN_PX <= WIDE_GLYPH_PX));

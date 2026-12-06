@@ -3,17 +3,17 @@
 // This module provides hierarchical deterministic wallet functionality
 // supporting Bitcoin, Ethereum, Solana, and Sui networks.
 
-pub mod error;
-pub mod bip32;
 pub mod addresses;
-pub mod seed_encryption;
+pub mod bip32;
+pub mod error;
 pub mod secret;
+pub mod seed_encryption;
 #[cfg(test)]
 pub mod test_vectors;
 
 // New modules for signing and blockchain-specific functionality
-pub mod signing;
 pub mod qr;
+pub mod signing;
 
 #[cfg(feature = "crypto-wallet")]
 pub mod sui;
@@ -33,24 +33,21 @@ pub mod clear;
 pub mod display;
 
 // Re-export main types
+pub use addresses::{Address, AddressGenerator, Network};
+pub use bip32::{DerivationPath, ExtendedKey, KeyDerivationType, KeyType};
 pub use error::{CryptoError, Result};
-pub use bip32::{ExtendedKey, KeyType, KeyDerivationType, DerivationPath};
-pub use addresses::{Network, Address, AddressGenerator};
-pub use seed_encryption::{SeedEncryption, EncryptedSeed};
-
-// Re-export signing trait
-pub use signing::Signer;
-
 // Re-export QR functions
 pub use qr::{generate_qr, generate_qr_ascii};
-
+pub use seed_encryption::{EncryptedSeed, SeedEncryption};
+// Re-export signing trait
+pub use signing::Signer;
+#[cfg(feature = "crypto-wallet")]
+pub use sui::rpc::{SuiNetwork, SuiRpcClient};
 // Re-export Sui types (when feature is enabled)
 #[cfg(feature = "crypto-wallet")]
 pub use sui::signer::SuiEd25519Signer;
 #[cfg(feature = "crypto-wallet")]
-pub use sui::rpc::{SuiRpcClient, SuiNetwork};
-#[cfg(feature = "crypto-wallet")]
-pub use sui::transaction::{sign_transaction, build_transfer_transaction};
+pub use sui::transaction::{build_transfer_transaction, sign_transaction};
 
 /// Supported blockchain networks
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,9 +61,7 @@ pub enum Chain {
 
 impl Chain {
     /// Get the BIP44 coin type for this chain
-    pub fn coin_type(&self) -> u32 {
-        *self as u32
-    }
+    pub fn coin_type(&self) -> u32 { *self as u32 }
 
     /// Get the standard derivation path for this chain
     pub fn standard_path(&self, account: u32, change: u32, index: u32) -> String {

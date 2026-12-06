@@ -1,11 +1,11 @@
 //! Ethereum secp256k1 signer: recoverable ECDSA over keccak256 digests.
 
-use crate::crypto::bip32::{ExtendedKey, KeyDerivationType};
-use crate::crypto::error::{CryptoError, Result};
 use k256::ecdsa::{RecoveryId, Signature, SigningKey};
 use sha3::{Digest, Keccak256};
 
 use super::address::{address_from_public_key, to_checksum};
+use crate::crypto::bip32::{ExtendedKey, KeyDerivationType};
+use crate::crypto::error::{CryptoError, Result};
 
 /// A recoverable signature: (r, s, y_parity). `s` is always low-S (EIP-2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

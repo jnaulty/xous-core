@@ -10,15 +10,19 @@ use serde_json::Value;
 
 use super::chains::evm_chain_label;
 use super::digest::hex0x;
-use super::eth_calls::{addr_value, approval, deadline, owner_field, recipient, token_amount, token_field, DecodedCall, EthCtx};
+use super::eth_calls::{
+    DecodedCall, EthCtx, addr_value, approval, deadline, owner_field, recipient, token_amount, token_field,
+};
 use super::eth_tx::EthClearError;
-use super::tokens::{evm_token, is_permit2, is_usdc, EVM_TOKENS, PERMIT2};
+use super::tokens::{EVM_TOKENS, PERMIT2, evm_token, is_permit2, is_usdc};
 use super::u256::U256;
 use super::{Badge, Coverage, Field, Review};
-use crate::crypto::eth::eip712::{encode_atomic, parse_uint, TypedData};
+use crate::crypto::eth::eip712::{TypedData, encode_atomic, parse_uint};
 
-pub const T_PERMIT_2612: &str = "Permit(address owner,address spender,uint256 value,uint256 nonce,uint256 deadline)";
-pub const T_PERMIT_DAI: &str = "Permit(address holder,address spender,uint256 nonce,uint256 expiry,bool allowed)";
+pub const T_PERMIT_2612: &str =
+    "Permit(address owner,address spender,uint256 value,uint256 nonce,uint256 deadline)";
+pub const T_PERMIT_DAI: &str =
+    "Permit(address holder,address spender,uint256 nonce,uint256 expiry,bool allowed)";
 const T_PERMIT_DETAILS: &str = "PermitDetails(address token,uint160 amount,uint48 expiration,uint48 nonce)";
 const T_TOKEN_PERMISSIONS: &str = "TokenPermissions(address token,uint256 amount)";
 pub const T_TWA: &str = "TransferWithAuthorization(address from,address to,uint256 value,uint256 validAfter,uint256 validBefore,bytes32 nonce)";
@@ -92,7 +96,8 @@ pub fn review_typed_data(td: &TypedData, ctx: &EthCtx) -> Result<Review, EthClea
             let mut r = Review::new(d.title.clone(), chain_label);
             r.sections.push((String::new(), d.fields));
             if let (Some(c), Some(vc)) = (chain_id, vc) {
-                r.sections.push((String::new(), vec![Field::new("Verifying contract", addr_value(c, &vc, false))]));
+                r.sections
+                    .push((String::new(), vec![Field::new("Verifying contract", addr_value(c, &vc, false))]));
             }
             for b in d.badges {
                 r.badge(b);
@@ -134,10 +139,17 @@ fn generic(td: &TypedData, chain_label: String, chain_id: Option<u64>, vc: Optio
     r
 }
 
-fn recognise(td: &TypedData, enc: &str, chain_id: u64, vc: &[u8; 20], ctx: &EthCtx) -> Option<(DecodedCall, Coverage)> {
+fn recognise(
+    td: &TypedData,
+    enc: &str,
+    chain_id: u64,
+    vc: &[u8; 20],
+    ctx: &EthCtx,
+) -> Option<(DecodedCall, Coverage)> {
     let m = &td.message;
     let mut d = DecodedCall::new("");
-    let permit2_domain = is_permit2(chain_id, vc) && td.domain.get("name").and_then(|n| n.as_str()) == Some("Permit2");
+    let permit2_domain =
+        is_permit2(chain_id, vc) && td.domain.get("name").and_then(|n| n.as_str()) == Some("Permit2");
 
     if enc == T_PERMIT_2612 {
         d.title = "Permit signature".into();
@@ -197,7 +209,11 @@ fn recognise(td: &TypedData, enc: &str, chain_id: u64, vc: &[u8; 20], ctx: &EthC
             let tok = jaddr(g(det, "token"))?;
             approval(chain_id, ctx, &tok, &spender, &juint(g(det, "amount"))?, 160, &mut d);
             let exp = juint(g(det, "expiration"))?;
-            let e = if exp.is_zero() { "end of the block it's used in".to_string() } else { deadline(ctx, &exp, &mut d) };
+            let e = if exp.is_zero() {
+                "end of the block it's used in".to_string()
+            } else {
+                deadline(ctx, &exp, &mut d)
+            };
             d.fields.push(Field::new("Expires", e));
             d.fields.push(Field::new("Nonce", juint(g(det, "nonce"))?.to_decimal()));
         }

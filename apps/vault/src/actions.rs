@@ -7,8 +7,6 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-#[cfg(feature = "crypto-wallet")]
-use crate::storage::VAULT_CRYPTOSEED_DICT;
 use gam::TextEntryPayload;
 use locales::t;
 use num_traits::*;
@@ -24,6 +22,8 @@ use vault::{
 };
 use xous::{Message, send_message};
 
+#[cfg(feature = "crypto-wallet")]
+use crate::storage::VAULT_CRYPTOSEED_DICT;
 use crate::storage::{self, PasswordRecord, StorageContent};
 use crate::totp::TotpAlgorithm;
 use crate::{ItemLists, SelectedEntry, VaultMode};
@@ -1318,14 +1318,22 @@ impl<'a> ActionManager<'a> {
                 // On a Bitcoin test network, also show the address Send BTC uses
                 // there (coin type 1 => different keys, tb1 prefix).
                 let btc_net = self.get_btc_network();
-                if btc_net != crate::crypto::btc::BtcNetwork::Mainnet && record.networks.iter().any(|n| n == "Bitcoin") {
+                if btc_net != crate::crypto::btc::BtcNetwork::Mainnet
+                    && record.networks.iter().any(|n| n == "Bitcoin")
+                {
                     let path = btc_net.bip84_path(record.default_account, 0);
-                    if let Ok(addr) = ExtendedKey::from_seed(&seed[..], crate::crypto::KeyDerivationType::Secp256k1)
-                        .and_then(|m| m.derive_path(&path))
-                        .and_then(|k| crate::crypto::btc::BtcSigner::new(&k))
-                        .and_then(|s| s.address_for(btc_net))
+                    if let Ok(addr) =
+                        ExtendedKey::from_seed(&seed[..], crate::crypto::KeyDerivationType::Secp256k1)
+                            .and_then(|m| m.derive_path(&path))
+                            .and_then(|k| crate::crypto::btc::BtcSigner::new(&k))
+                            .and_then(|s| s.address_for(btc_net))
                     {
-                        address_info.push_str(&format!("Bitcoin {}: {}\nPath: {}\n\n", btc_net.name(), addr, path));
+                        address_info.push_str(&format!(
+                            "Bitcoin {}: {}\nPath: {}\n\n",
+                            btc_net.name(),
+                            addr,
+                            path
+                        ));
                     }
                 }
 
@@ -1456,9 +1464,7 @@ impl<'a> ActionManager<'a> {
                 return None;
             }
         };
-        self.modals
-            .show_bip39(Some("Check every word against\nyour written copy:"), &entropy.to_vec())
-            .ok();
+        self.modals.show_bip39(Some("Check every word against\nyour written copy:"), &entropy.to_vec()).ok();
         if !self.yes_no_approval("Are all the words correct,\nin the right order?") {
             self.modals.show_notification("Import cancelled. Nothing was\nsaved.", None).ok();
             return None;
@@ -1534,7 +1540,12 @@ impl<'a> ActionManager<'a> {
                 continue;
             }
             if let Some(a) = self.get_pref(&Self::addr_pref_key(record, &key)) {
-                text.push_str(&format!("\n{} ({}):\n{}\n", label, self.first_address_path(record, &key), group4(&a)));
+                text.push_str(&format!(
+                    "\n{} ({}):\n{}\n",
+                    label,
+                    self.first_address_path(record, &key),
+                    group4(&a)
+                ));
             }
         }
         if imported {
@@ -2375,14 +2386,17 @@ impl<'a> ActionManager<'a> {
             self.report_err("Invalid entry type", None::<std::io::Error>);
             return;
         }
-        let record: storage::CryptoSeedRecord =
-            match self.storage.borrow_mut().get_record(&storage::ContentKind::CryptoSeed, entry.key_guid.as_str()) {
-                Ok(r) => r,
-                Err(e) => {
-                    self.report_err("Failed to load wallet", Some(e));
-                    return;
-                }
-            };
+        let record: storage::CryptoSeedRecord = match self
+            .storage
+            .borrow_mut()
+            .get_record(&storage::ContentKind::CryptoSeed, entry.key_guid.as_str())
+        {
+            Ok(r) => r,
+            Err(e) => {
+                self.report_err("Failed to load wallet", Some(e));
+                return;
+            }
+        };
         let options: Vec<(String, String)> = self
             .receive_chains()
             .into_iter()
@@ -2423,7 +2437,9 @@ impl<'a> ActionManager<'a> {
                 }
             }
             let index = if is_btc {
-                self.get_pref(&Self::btc_index_pref_key(&record, &key)).and_then(|v| v.parse::<u32>().ok()).unwrap_or(0)
+                self.get_pref(&Self::btc_index_pref_key(&record, &key))
+                    .and_then(|v| v.parse::<u32>().ok())
+                    .unwrap_or(0)
             } else {
                 0
             };
@@ -2529,7 +2545,13 @@ impl<'a> ActionManager<'a> {
 
     /// Wallet, path, address and public key, grouped for comparing by eye.
     #[cfg(feature = "crypto-wallet")]
-    fn address_details(&self, record: &storage::CryptoSeedRecord, key: &str, label: &str, address: &str) -> String {
+    fn address_details(
+        &self,
+        record: &storage::CryptoSeedRecord,
+        key: &str,
+        label: &str,
+        address: &str,
+    ) -> String {
         use crate::crypto::display::group4;
         let pubkey = match self.get_pref(&Self::pub_pref_key(record, key)) {
             Some(p) => group4(&p),
@@ -2565,7 +2587,8 @@ impl<'a> ActionManager<'a> {
             return self.bridge_show_btc_index(header, address, if change { 1 } else { 0 }, index);
         }
         let key = if chain == BChain::Btc { self.btc_addr_chain() } else { chain.key().to_string() };
-        let label = self.receive_chains().into_iter().find(|(_, k)| *k == key).map(|(l, _)| l).unwrap_or_default();
+        let label =
+            self.receive_chains().into_iter().find(|(_, k)| *k == key).map(|(l, _)| l).unwrap_or_default();
         let records = match self.bridge_wallets_for(&key) {
             Ok(r) if r.is_empty() => return Outcome::Error("no_wallet".into()),
             Ok(r) => r,
@@ -2629,12 +2652,19 @@ impl<'a> ActionManager<'a> {
     /// (m/84'/c'/a'/chain/index): derived from the cached account xpub (no
     /// password) and compared with the computer's.
     #[cfg(feature = "crypto-wallet")]
-    fn bridge_show_btc_index(&self, header: &str, address: &str, chain: u32, index: u32) -> crate::crypto::bridge::Outcome {
+    fn bridge_show_btc_index(
+        &self,
+        header: &str,
+        address: &str,
+        chain: u32,
+        index: u32,
+    ) -> crate::crypto::bridge::Outcome {
         use crate::crypto::bridge::Outcome;
         use crate::crypto::btc::xpub::address_path;
         use crate::crypto::display::group4;
         let key = self.btc_addr_chain();
-        let label = self.receive_chains().into_iter().find(|(_, k)| *k == key).map(|(l, _)| l).unwrap_or_default();
+        let label =
+            self.receive_chains().into_iter().find(|(_, k)| *k == key).map(|(l, _)| l).unwrap_or_default();
         let records = match self.bridge_wallets_for(&key) {
             Ok(r) if r.is_empty() => return Outcome::Error("no_wallet".into()),
             Ok(r) => r,
@@ -2703,7 +2733,12 @@ impl<'a> ActionManager<'a> {
     /// derived here, shown on the screen (so the user can compare it with
     /// what the computer displays) and returned after a Yes.
     #[cfg(feature = "crypto-wallet")]
-    fn bridge_hashi_deposit(&self, want_net: Option<&str>, header: &str, hint: Option<&str>) -> crate::crypto::bridge::Outcome {
+    fn bridge_hashi_deposit(
+        &self,
+        want_net: Option<&str>,
+        header: &str,
+        hint: Option<&str>,
+    ) -> crate::crypto::bridge::Outcome {
         use crate::crypto::bridge::Outcome;
         use crate::crypto::display::group4;
         let network = self.get_btc_network();
@@ -2771,7 +2806,12 @@ impl<'a> ActionManager<'a> {
     /// a watch-only wallet. Public data, but it reveals every address of the
     /// account, so the user approves it.
     #[cfg(feature = "crypto-wallet")]
-    fn bridge_get_xpub(&self, account: Option<u32>, header: &str, hint: Option<&str>) -> crate::crypto::bridge::Outcome {
+    fn bridge_get_xpub(
+        &self,
+        account: Option<u32>,
+        header: &str,
+        hint: Option<&str>,
+    ) -> crate::crypto::bridge::Outcome {
         use crate::crypto::bridge::Outcome;
         use crate::crypto::btc::xpub::{account_path, descriptor};
         let network = self.get_btc_network();
@@ -2849,8 +2889,9 @@ impl<'a> ActionManager<'a> {
         use crate::crypto::btc::hashi;
         use crate::crypto::clear::pack::{self, Binding, EntryBody, Freshness, PackLookup};
         let net = self.get_btc_network();
-        let code = hashi::network_code(net)
-            .ok_or_else(|| format!("Hashi does not run on Bitcoin\n{}. Use Mainnet or Signet\n(Hashi testnet).", net.name()))?;
+        let code = hashi::network_code(net).ok_or_else(|| {
+            format!("Hashi does not run on Bitcoin\n{}. Use Mainnet or Signet\n(Hashi testnet).", net.name())
+        })?;
         let binding = Binding::HashiDeposit { btc_network: code };
         let se = packs::PddbPacks(self)
             .get(&pack::binding_id(&binding))
@@ -2872,15 +2913,18 @@ impl<'a> ActionManager<'a> {
         let EntryBody::HashiDepositKeys { mpc_key, guardian_key, package } = &se.entry.body else {
             return Err("The Hashi pack entry is malformed.".into());
         };
-        let sui = self
-            .get_pref(&Self::addr_pref_key(record, "sui"))
-            .ok_or_else(|| "Open Receive > Sui on this wallet\nonce, so its Sui address is\nknown, then try again.".to_string())?;
+        let sui = self.get_pref(&Self::addr_pref_key(record, "sui")).ok_or_else(|| {
+            "Open Receive > Sui on this wallet\nonce, so its Sui address is\nknown, then try again."
+                .to_string()
+        })?;
         let sui_bytes: [u8; 32] = hex::decode(sui.trim_start_matches("0x"))
             .ok()
             .and_then(|v| std::convert::TryInto::<[u8; 32]>::try_into(v).ok())
             .ok_or_else(|| "Cached Sui address is malformed.".to_string())?;
-        let address = hashi::deposit_address(mpc_key, guardian_key, &sui_bytes, net).map_err(|e| format!("{}", e))?;
-        let script = hashi::deposit_script(mpc_key, guardian_key, &sui_bytes).map_err(|e| format!("{}", e))?;
+        let address =
+            hashi::deposit_address(mpc_key, guardian_key, &sui_bytes, net).map_err(|e| format!("{}", e))?;
+        let script =
+            hashi::deposit_script(mpc_key, guardian_key, &sui_bytes).map_err(|e| format!("{}", e))?;
         Ok(HashiDeposit {
             address,
             script,
@@ -2896,15 +2940,31 @@ impl<'a> ActionManager<'a> {
 
     /// A deposit record for one output paying `d`'s address.
     #[cfg(feature = "crypto-wallet")]
-    fn hashi_record(&self, d: &HashiDeposit, txid: &str, vout: u32, sats: u64) -> Option<crate::crypto::btc::hashi::DepositRecord> {
-        let sui: [u8; 32] = std::convert::TryInto::try_into(hex::decode(d.sui_address.trim_start_matches("0x")).ok()?).ok()?;
-        Some(crate::crypto::btc::hashi::DepositRecord { txid: txid.to_ascii_lowercase(), vout, sats, sui, package: d.package })
+    fn hashi_record(
+        &self,
+        d: &HashiDeposit,
+        txid: &str,
+        vout: u32,
+        sats: u64,
+    ) -> Option<crate::crypto::btc::hashi::DepositRecord> {
+        let sui: [u8; 32] =
+            std::convert::TryInto::try_into(hex::decode(d.sui_address.trim_start_matches("0x")).ok()?)
+                .ok()?;
+        Some(crate::crypto::btc::hashi::DepositRecord {
+            txid: txid.to_ascii_lowercase(),
+            vout,
+            sats,
+            sui,
+            package: d.package,
+        })
     }
 
     /// Hashi deposits this device signed (docs/hashi-deposit.md §3 Q3).
     #[cfg(feature = "crypto-wallet")]
     fn hashi_deposit_records(&self) -> Vec<crate::crypto::btc::hashi::DepositRecord> {
-        crate::crypto::btc::hashi::parse_deposit_records(&self.get_pref(HASHI_DEPOSITS_PREF).unwrap_or_default())
+        crate::crypto::btc::hashi::parse_deposit_records(
+            &self.get_pref(HASHI_DEPOSITS_PREF).unwrap_or_default(),
+        )
     }
 
     #[cfg(feature = "crypto-wallet")]
@@ -2962,7 +3022,10 @@ impl<'a> ActionManager<'a> {
         let xpub = match self.btc_account_xpub(record, acct) {
             Some(x) => x,
             None => {
-                self.report_err("The xpub is not cached yet:\nunlock the wallet once.", None::<std::io::Error>);
+                self.report_err(
+                    "The xpub is not cached yet:\nunlock the wallet once.",
+                    None::<std::io::Error>,
+                );
                 return;
             }
         };
@@ -2993,7 +3056,11 @@ impl<'a> ActionManager<'a> {
     /// every address of this wallet uses, save it, and unlock once so the new
     /// account's addresses and xpub are cached. True if it changed.
     #[cfg(feature = "crypto-wallet")]
-    fn change_wallet_account(&mut self, entry: &SelectedEntry, record: &mut storage::CryptoSeedRecord) -> bool {
+    fn change_wallet_account(
+        &mut self,
+        entry: &SelectedEntry,
+        record: &mut storage::CryptoSeedRecord,
+    ) -> bool {
         const OTHER: &str = "Other (type a number)";
         const BACK: &str = "Back";
         let labels: Vec<String> = (0..10)
@@ -3010,10 +3077,11 @@ impl<'a> ActionManager<'a> {
         let n: u32 = match choice.as_str() {
             BACK => return false,
             OTHER => {
-                let typed = match self.modals.alert_builder("Account number (0-99):").field(None, None).build() {
-                    Ok(t) => t.content()[0].content.trim().to_string(),
-                    Err(_) => return false,
-                };
+                let typed =
+                    match self.modals.alert_builder("Account number (0-99):").field(None, None).build() {
+                        Ok(t) => t.content()[0].content.trim().to_string(),
+                        Err(_) => return false,
+                    };
                 match typed.parse::<u32>() {
                     Ok(n) if n <= 99 => n,
                     _ => {
@@ -3032,7 +3100,11 @@ impl<'a> ActionManager<'a> {
         }
         let old = record.default_account;
         record.default_account = n;
-        let ret = self.storage.borrow_mut().update(&storage::ContentKind::CryptoSeed, entry.key_guid.as_str(), record);
+        let ret = self.storage.borrow_mut().update(
+            &storage::ContentKind::CryptoSeed,
+            entry.key_guid.as_str(),
+            record,
+        );
         if let Err(e) = ret {
             record.default_account = old;
             self.report_err("Failed to save the account", Some(e));
@@ -3114,7 +3186,9 @@ impl<'a> ActionManager<'a> {
         // Prompt for password to decrypt the seed
         log::debug!("***CRYPTO*** Prompting for password...");
         // Masked entry; held in Zeroizing so it is wiped on drop. Empty = cancel.
-        let password = match self.prompt_seed_password(&format!("Enter password to unlock wallet:\n{}", entry.description)) {
+        let password = match self
+            .prompt_seed_password(&format!("Enter password to unlock wallet:\n{}", entry.description))
+        {
             Some(pw) => pw,
             None => return,
         };
@@ -3281,7 +3355,9 @@ impl<'a> ActionManager<'a> {
         // Prompt for password to decrypt the seed
         log::debug!("***CRYPTO*** Prompting for password...");
         // Masked entry; held in Zeroizing so it is wiped on drop. Empty = cancel.
-        let password = match self.prompt_seed_password(&format!("Enter password to unlock wallet:\n{}", entry.description)) {
+        let password = match self
+            .prompt_seed_password(&format!("Enter password to unlock wallet:\n{}", entry.description))
+        {
             Some(pw) => pw,
             None => return,
         };
@@ -3546,7 +3622,9 @@ impl<'a> ActionManager<'a> {
         // Prompt for password to decrypt the seed
         log::debug!("***CRYPTO*** Prompting for password...");
         // Masked entry; held in Zeroizing so it is wiped on drop. Empty = cancel.
-        let password = match self.prompt_seed_password(&format!("Enter password to unlock wallet:\n{}", entry.description)) {
+        let password = match self
+            .prompt_seed_password(&format!("Enter password to unlock wallet:\n{}", entry.description))
+        {
             Some(pw) => pw,
             None => return,
         };
@@ -3650,7 +3728,8 @@ impl<'a> ActionManager<'a> {
                 return;
             }
         };
-        let gas_object = match gas_response.data.iter().find(|obj| obj.balance_u64().unwrap_or(0) > required) {
+        let gas_object = match gas_response.data.iter().find(|obj| obj.balance_u64().unwrap_or(0) > required)
+        {
             Some(obj) => obj,
             None => {
                 self.report_err("Insufficient balance in any gas object", None::<std::io::Error>);
@@ -3814,7 +3893,8 @@ impl<'a> ActionManager<'a> {
         record: &storage::CryptoSeedRecord,
         description: &str,
     ) -> Option<zeroize::Zeroizing<[u8; 64]>> {
-        let password = self.prompt_seed_password(&format!("Enter password to unlock wallet:\n{}", description))?;
+        let password =
+            self.prompt_seed_password(&format!("Enter password to unlock wallet:\n{}", description))?;
         match self.decrypt_seed(record, &password) {
             Ok(seed) => Some(seed),
             Err(SeedUnlockError::WrongPassword) => {
@@ -3856,7 +3936,13 @@ impl<'a> ActionManager<'a> {
     /// "sui" or "btc-<network>".
     #[cfg(feature = "crypto-wallet")]
     fn addr_pref_key(record: &storage::CryptoSeedRecord, chain: &str) -> String {
-        format!("{}{}.{}.{}", ADDR_PREF_PREFIX, hex::encode(record.fingerprint), record.default_account, chain)
+        format!(
+            "{}{}.{}.{}",
+            ADDR_PREF_PREFIX,
+            hex::encode(record.fingerprint),
+            record.default_account,
+            chain
+        )
     }
 
     #[cfg(feature = "crypto-wallet")]
@@ -3872,23 +3958,37 @@ impl<'a> ActionManager<'a> {
         use crate::crypto::eth::EthSigner;
         use crate::crypto::{Chain, ExtendedKey, KeyDerivationType, SuiEd25519Signer};
         let acct = record.default_account;
-        let derive = |kind: KeyDerivationType, path: &str| ExtendedKey::from_seed(seed, kind).and_then(|m| m.derive_path(path));
+        let derive = |kind: KeyDerivationType, path: &str| {
+            ExtendedKey::from_seed(seed, kind).and_then(|m| m.derive_path(path))
+        };
         let btc_net = self.get_btc_network();
         // (chain, address, public key hex)
         let mut entries = Vec::new();
-        if let Ok(s) = derive(KeyDerivationType::Secp256k1, &Chain::Ethereum.standard_path(acct, 0, 0)).and_then(|k| EthSigner::new(&k)) {
+        if let Ok(s) = derive(KeyDerivationType::Secp256k1, &Chain::Ethereum.standard_path(acct, 0, 0))
+            .and_then(|k| EthSigner::new(&k))
+        {
             entries.push(("eth".to_string(), s.address_checksum(), hex::encode(s.public_key_compressed())));
         }
-        if let Ok(s) = derive(KeyDerivationType::Ed25519, &Chain::Sui.standard_path(acct, 0, 0)).and_then(|k| SuiEd25519Signer::new(&k)) {
-            entries.push(("sui".to_string(), s.address_string(), hex::encode(s.ed25519_public_key().inner())));
+        if let Ok(s) = derive(KeyDerivationType::Ed25519, &Chain::Sui.standard_path(acct, 0, 0))
+            .and_then(|k| SuiEd25519Signer::new(&k))
+        {
+            entries.push((
+                "sui".to_string(),
+                s.address_string(),
+                hex::encode(s.ed25519_public_key().inner()),
+            ));
         }
-        if let Ok(s) = derive(KeyDerivationType::Secp256k1, &btc_net.bip84_path(acct, 0)).and_then(|k| BtcSigner::new(&k)) {
+        if let Ok(s) = derive(KeyDerivationType::Secp256k1, &btc_net.bip84_path(acct, 0))
+            .and_then(|k| BtcSigner::new(&k))
+        {
             if let Ok(a) = s.address_for(btc_net) {
                 entries.push((self.btc_addr_chain(), a, hex::encode(s.public_key())));
             }
         }
         for (chain, addr, pubkey) in entries {
-            for (key, value) in [(Self::addr_pref_key(record, &chain), addr), (Self::pub_pref_key(record, &chain), pubkey)] {
+            for (key, value) in
+                [(Self::addr_pref_key(record, &chain), addr), (Self::pub_pref_key(record, &chain), pubkey)]
+            {
                 if self.get_pref(&key).as_deref() != Some(value.as_str()) {
                     self.set_pref(&key, &value).ok();
                 }
@@ -3906,12 +4006,22 @@ impl<'a> ActionManager<'a> {
     /// Pref key for the receive index Receive shows (per wallet, account, network).
     #[cfg(feature = "crypto-wallet")]
     fn btc_index_pref_key(record: &storage::CryptoSeedRecord, chain: &str) -> String {
-        format!("{}{}.{}.{}", BTC_INDEX_PREF_PREFIX, hex::encode(record.fingerprint), record.default_account, chain)
+        format!(
+            "{}{}.{}.{}",
+            BTC_INDEX_PREF_PREFIX,
+            hex::encode(record.fingerprint),
+            record.default_account,
+            chain
+        )
     }
 
     /// The cached account xpub for the current Bitcoin network.
     #[cfg(feature = "crypto-wallet")]
-    fn btc_account_xpub(&self, record: &storage::CryptoSeedRecord, account: u32) -> Option<crate::crypto::btc::xpub::Xpub> {
+    fn btc_account_xpub(
+        &self,
+        record: &storage::CryptoSeedRecord,
+        account: u32,
+    ) -> Option<crate::crypto::btc::xpub::Xpub> {
         let v = self.get_pref(&Self::xpub_pref_key(record, account, &self.btc_addr_chain()))?;
         crate::crypto::btc::xpub::Xpub::decode(&v).ok().map(|(_, x)| x)
     }
@@ -3924,7 +4034,7 @@ impl<'a> ActionManager<'a> {
         seed: &[u8],
         account: u32,
     ) -> Option<crate::crypto::btc::xpub::Xpub> {
-        use crate::crypto::btc::xpub::{account_path, Xpub};
+        use crate::crypto::btc::xpub::{Xpub, account_path};
         use crate::crypto::{ExtendedKey, KeyDerivationType};
         let net = self.get_btc_network();
         let k = ExtendedKey::from_seed(seed, KeyDerivationType::Secp256k1)
@@ -3942,7 +4052,12 @@ impl<'a> ActionManager<'a> {
     /// Receive (`chain` 0) or change (1) address `index` of the wallet's
     /// current account, from the cached xpub.
     #[cfg(feature = "crypto-wallet")]
-    fn btc_derived_address(&self, record: &storage::CryptoSeedRecord, chain: u32, index: u32) -> Option<(String, [u8; 33])> {
+    fn btc_derived_address(
+        &self,
+        record: &storage::CryptoSeedRecord,
+        chain: u32,
+        index: u32,
+    ) -> Option<(String, [u8; 33])> {
         let x = self.btc_account_xpub(record, record.default_account)?;
         let pk = x.derive_address_key(chain, index).ok()?;
         let pkh = x.derive_pubkey_hash(chain, index).ok()?;
@@ -3952,7 +4067,13 @@ impl<'a> ActionManager<'a> {
 
     /// Details page for a derived Bitcoin address.
     #[cfg(feature = "crypto-wallet")]
-    fn btc_address_details(&self, record: &storage::CryptoSeedRecord, label: &str, chain: u32, index: u32) -> Option<String> {
+    fn btc_address_details(
+        &self,
+        record: &storage::CryptoSeedRecord,
+        label: &str,
+        chain: u32,
+        index: u32,
+    ) -> Option<String> {
         use crate::crypto::btc::xpub::address_path;
         use crate::crypto::display::group4;
         let (address, pk) = self.btc_derived_address(record, chain, index)?;
@@ -4061,7 +4182,7 @@ impl<'a> ActionManager<'a> {
     /// under hundreds of screens) and stops as soon as the host cancels.
     #[cfg(feature = "crypto-wallet")]
     fn bridge_paged(&self, title: &str, text: &str) -> Result<(), crate::crypto::bridge::Outcome> {
-        use crate::crypto::display::{paginate, MAX_BRIDGE_PAGES};
+        use crate::crypto::display::{MAX_BRIDGE_PAGES, paginate};
         let pages = paginate(title, text);
         if pages.len() > MAX_BRIDGE_PAGES {
             self.bridge_note(&format!(
@@ -4098,11 +4219,14 @@ impl<'a> ActionManager<'a> {
         let outcome = self.bridge_outcome(&req);
         self.bridge_active.set(false);
         let signed = matches!(outcome, crate::crypto::bridge::Outcome::Ok(_));
-        let delivered = crate::wallet_bridge().lock().unwrap_or_else(|e| e.into_inner()).complete(id, outcome);
+        let delivered =
+            crate::wallet_bridge().lock().unwrap_or_else(|e| e.into_inner()).complete(id, outcome);
         let note = if delivered {
             self.bridge_note.take()
         } else if signed {
-            Some("The computer cancelled this request\n(or it expired). The result was\nNOT sent.".to_string())
+            Some(
+                "The computer cancelled this request\n(or it expired). The result was\nNOT sent.".to_string(),
+            )
         } else {
             self.bridge_note.take()
         };
@@ -4187,11 +4311,16 @@ impl<'a> ActionManager<'a> {
                 Some(i) => records.into_iter().nth(i).unwrap(),
                 // One wallet whose address isn't remembered yet: checked
                 // against the key after unlocking.
-                None if records.len() == 1 && self.get_pref(&Self::addr_pref_key(&records[0], chain)).is_none() => {
+                None if records.len() == 1
+                    && self.get_pref(&Self::addr_pref_key(&records[0], chain)).is_none() =>
+                {
                     records.into_iter().next().unwrap()
                 }
                 None => {
-                    self.bridge_note(&format!("Not signed: no wallet on this\ndevice has the address\n{}", a));
+                    self.bridge_note(&format!(
+                        "Not signed: no wallet on this\ndevice has the address\n{}",
+                        a
+                    ));
                     return Err(Outcome::Error("wrong_account".into()));
                 }
             },
@@ -4226,10 +4355,17 @@ impl<'a> ActionManager<'a> {
 
     /// After unlocking: the key's address must be the one the host asked for.
     #[cfg(feature = "crypto-wallet")]
-    fn bridge_check_account(&self, hint: Option<&str>, address: &str) -> Result<(), crate::crypto::bridge::Outcome> {
+    fn bridge_check_account(
+        &self,
+        hint: Option<&str>,
+        address: &str,
+    ) -> Result<(), crate::crypto::bridge::Outcome> {
         match hint {
             Some(a) if !a.trim().eq_ignore_ascii_case(address) => {
-                self.bridge_note(&format!("Not signed: this wallet's address\n{}\nis not the one the computer\nasked for.", address));
+                self.bridge_note(&format!(
+                    "Not signed: this wallet's address\n{}\nis not the one the computer\nasked for.",
+                    address
+                ));
                 Err(crate::crypto::bridge::Outcome::Error("wrong_account".into()))
             }
             _ => Ok(()),
@@ -4301,7 +4437,9 @@ impl<'a> ActionManager<'a> {
             .iter()
             .enumerate()
             .filter(|(_, r)| {
-                self.get_pref(&Self::addr_pref_key(r, chain)).map(|a| a.to_ascii_lowercase() == want).unwrap_or(false)
+                self.get_pref(&Self::addr_pref_key(r, chain))
+                    .map(|a| a.to_ascii_lowercase() == want)
+                    .unwrap_or(false)
             })
             .map(|(i, _)| i)
             .collect();
@@ -4319,7 +4457,8 @@ impl<'a> ActionManager<'a> {
             c if c == "btc" || c.starts_with("btc-") => "Bitcoin",
             _ => return true,
         };
-        record.networks.iter().all(|n| n.trim().is_empty()) || record.networks.iter().any(|n| n.trim() == want)
+        record.networks.iter().all(|n| n.trim().is_empty())
+            || record.networks.iter().any(|n| n.trim() == want)
     }
 
     /// The wallets that may answer a bridge request for `chain`. Wallets
@@ -4342,9 +4481,12 @@ impl<'a> ActionManager<'a> {
         let matching: Vec<_> = records.into_iter().filter(|r| Self::wallet_has_chain(r, chain)).collect();
         if matching.is_empty() {
             let name = crate::crypto::bridge::Chain::parse_key(chain).map(|c| c.name()).unwrap_or(chain);
-            self.bridge_note(&format!("Not signed: no wallet on this
+            self.bridge_note(&format!(
+                "Not signed: no wallet on this
 device has {} among its
-networks.", name));
+networks.",
+                name
+            ));
             return Err(Outcome::Error("no_wallet_for_chain".into()));
         }
         Ok(matching)
@@ -4383,11 +4525,12 @@ networks.", name));
     /// Run the approval UI for a bridge request and produce its outcome.
     #[cfg(feature = "crypto-wallet")]
     fn bridge_outcome(&self, req: &crate::crypto::bridge::Request) -> crate::crypto::bridge::Outcome {
+        use serde_json::json;
+
         use crate::crypto::bridge::{BtcFormat, Chain as BChain, Method, Outcome};
         use crate::crypto::btc::BtcSigner;
         use crate::crypto::eth::EthSigner;
         use crate::crypto::{Chain, ExtendedKey, KeyDerivationType, SuiEd25519Signer};
-        use serde_json::json;
 
         let header = format!(
             "WALLET REQUEST (USB)\nFrom (reported by host, unverified):\n{}\n\n",
@@ -4407,7 +4550,13 @@ networks.", name));
                 return self.bridge_sign_typed_data(typed, &header, req.account.as_deref());
             }
             Method::ShowAddress { chain, index, change } => {
-                return self.bridge_show_address(*chain, &header, req.account.as_deref().unwrap_or(""), *index, *change);
+                return self.bridge_show_address(
+                    *chain,
+                    &header,
+                    req.account.as_deref().unwrap_or(""),
+                    *index,
+                    *change,
+                );
             }
             Method::GetXpub { account } => {
                 return self.bridge_get_xpub(*account, &header, req.account.as_deref());
@@ -4442,13 +4591,17 @@ networks.", name));
 
         // Review + approval (before unlocking anything).
         let (summary, needs_typed_yes) = match &req.method {
-            Method::GetAccounts { chain } => (format!("Share your {} address with the host?", chain.name()), false),
+            Method::GetAccounts { chain } => {
+                (format!("Share your {} address with the host?", chain.name()), false)
+            }
             Method::SignMessage { chain, message, btc_format } => {
                 crate::crypto::bridge::sign_message_review(*chain, *btc_format, message)
             }
             _ => return Outcome::Error("unexpected".into()),
         };
-        if let Err(o) = self.bridge_paged("Wallet request", &crate::crypto::display::badges_first(&header, &summary)) {
+        if let Err(o) =
+            self.bridge_paged("Wallet request", &crate::crypto::display::badges_first(&header, &summary))
+        {
             return o;
         }
         let approved = if needs_typed_yes {
@@ -4483,7 +4636,10 @@ networks.", name));
         let btc_net = self.get_btc_network();
         let result: crate::crypto::Result<serde_json::Value> = (|| match &req.method {
             Method::GetAccounts { chain: BChain::Eth } | Method::SignMessage { chain: BChain::Eth, .. } => {
-                let s = EthSigner::new(&derive(KeyDerivationType::Secp256k1, &Chain::Ethereum.standard_path(acct, 0, 0))?)?;
+                let s = EthSigner::new(&derive(
+                    KeyDerivationType::Secp256k1,
+                    &Chain::Ethereum.standard_path(acct, 0, 0),
+                )?)?;
                 let address = s.address_checksum();
                 Ok(match &req.method {
                     Method::GetAccounts { .. } => crate::crypto::bridge::accounts_result(
@@ -4520,7 +4676,10 @@ networks.", name));
                 })
             }
             Method::GetAccounts { chain: BChain::Sui } | Method::SignMessage { chain: BChain::Sui, .. } => {
-                let s = SuiEd25519Signer::new(&derive(KeyDerivationType::Ed25519, &Chain::Sui.standard_path(acct, 0, 0))?)?;
+                let s = SuiEd25519Signer::new(&derive(
+                    KeyDerivationType::Ed25519,
+                    &Chain::Sui.standard_path(acct, 0, 0),
+                )?)?;
                 let address = s.address_string();
                 Ok(match &req.method {
                     Method::SignMessage { message, .. } => {
@@ -4558,9 +4717,15 @@ networks.", name));
     /// Show a clear-signing review and get the confirmation the policy asks
     /// for. `Err` is the outcome to report (rejected / blind signing off).
     #[cfg(feature = "crypto-wallet")]
-    fn bridge_confirm(&self, header: &str, review: &crate::crypto::clear::Review) -> Result<(), crate::crypto::bridge::Outcome> {
+    fn bridge_confirm(
+        &self,
+        header: &str,
+        review: &crate::crypto::clear::Review,
+    ) -> Result<(), crate::crypto::bridge::Outcome> {
         use crate::crypto::bridge::Outcome;
-        use crate::crypto::clear::policy::{confirmation, BlindSign, Confirm, BLIND_OFF_MESSAGE, BLIND_SIGN_PREF};
+        use crate::crypto::clear::policy::{
+            BLIND_OFF_MESSAGE, BLIND_SIGN_PREF, BlindSign, Confirm, confirmation,
+        };
         let setting = BlindSign::from_pref(self.get_pref(BLIND_SIGN_PREF).as_deref());
         let confirm = confirmation(review, setting);
         if confirm == Confirm::RefuseBlindOff {
@@ -4568,7 +4733,10 @@ networks.", name));
             return Err(Outcome::Error("blind_sign_disabled".into()));
         }
         // Badges before the header: host text (origin) can't push them down.
-        self.bridge_paged(&review.title, &crate::crypto::display::badges_first(header, &crate::crypto::clear::render(review)))?;
+        self.bridge_paged(
+            &review.title,
+            &crate::crypto::display::badges_first(header, &crate::crypto::clear::render(review)),
+        )?;
         let approved = match confirm {
             Confirm::YesNo => self.yes_no_approval("Approve this request?"),
             Confirm::Typed(word) => self.typed_confirmation(word),
@@ -4622,7 +4790,13 @@ networks.", name));
             .filter(|h| hex::decode(h).map(|b| b.len() == expected_len).unwrap_or(false));
         if let Err(o) = self.bridge_paged(
             "Share address",
-            &format!("{}Wallet: {}\n\nShare your {} address with the host?\n\n{}", header, record.name, chain.name(), addr),
+            &format!(
+                "{}Wallet: {}\n\nShare your {} address with the host?\n\n{}",
+                header,
+                record.name,
+                chain.name(),
+                addr
+            ),
         ) {
             return Ok(o);
         }
@@ -4630,7 +4804,13 @@ networks.", name));
             return Ok(Outcome::Rejected);
         }
         let net = self.get_btc_network();
-        Ok(Outcome::Ok(accounts_result(chain, Some(net.name()), &addr, pubkey.as_deref(), record.default_account)))
+        Ok(Outcome::Ok(accounts_result(
+            chain,
+            Some(net.name()),
+            &addr,
+            pubkey.as_deref(),
+            record.default_account,
+        )))
     }
 
     /// EIP-712 through the clear-signing recognisers.
@@ -4641,12 +4821,16 @@ networks.", name));
         header: &str,
         account: Option<&str>,
     ) -> crate::crypto::bridge::Outcome {
+        use serde_json::json;
+
         use crate::crypto::bridge::Outcome;
         use crate::crypto::clear::eth_712::review_typed_data;
         use crate::crypto::clear::eth_calls::EthCtx;
-        use serde_json::json;
-        let own: Vec<[u8; 20]> =
-            self.cached_addresses("eth").iter().filter_map(|a| crate::crypto::eth::parse_address(a).ok()).collect();
+        let own: Vec<[u8; 20]> = self
+            .cached_addresses("eth")
+            .iter()
+            .filter_map(|a| crate::crypto::eth::parse_address(a).ok())
+            .collect();
         let review = match review_typed_data(typed, &EthCtx { own: &own, now: self.wallet_now() }) {
             Ok(r) => r,
             Err(e) => return Outcome::Error(e.code().into()),
@@ -4666,7 +4850,9 @@ networks.", name));
         match sig {
             Ok(sig) => {
                 self.bridge_note("Signed. The signature was sent to the host.");
-                Outcome::Ok(json!({"address": signer.address_checksum(), "signature": format!("0x{}", hex::encode(sig.to_rsv_bytes()))}))
+                Outcome::Ok(
+                    json!({"address": signer.address_checksum(), "signature": format!("0x{}", hex::encode(sig.to_rsv_bytes()))}),
+                )
             }
             Err(e) => Outcome::Error(format!("{:?}", e)),
         }
@@ -4704,11 +4890,12 @@ networks.", name));
         header: &str,
         account: Option<&str>,
     ) -> crate::crypto::bridge::Outcome {
-        use crate::crypto::bridge::{Outcome, Payload};
-        use crate::crypto::btc::psbt::{self as psbt_mod, Psbt};
-        use crate::crypto::btc::BtcSigner;
-        use crate::crypto::{ExtendedKey, KeyDerivationType};
         use serde_json::json;
+
+        use crate::crypto::bridge::{Outcome, Payload};
+        use crate::crypto::btc::BtcSigner;
+        use crate::crypto::btc::psbt::{self as psbt_mod, Psbt};
+        use crate::crypto::{ExtendedKey, KeyDerivationType};
         let bytes = match psbt {
             Payload::Inline(b) => b,
             Payload::Blob(_) => return Outcome::Error("unknown_blob".into()),
@@ -4726,7 +4913,9 @@ networks.", name));
         let acct = record.default_account;
         let derive_signer = |seed: &[u8], chain: u32, index: u32| {
             ExtendedKey::from_seed(seed, KeyDerivationType::Secp256k1)
-                .and_then(|m| m.derive_path(&crate::crypto::btc::xpub::address_path(network, acct, chain, index)))
+                .and_then(|m| {
+                    m.derive_path(&crate::crypto::btc::xpub::address_path(network, acct, chain, index))
+                })
                 .and_then(|k| BtcSigner::new(&k))
         };
         // Our keys from the cached account xpub (public data), so the review
@@ -4764,13 +4953,24 @@ networks.", name));
             Ok(r) => r,
             Err(e) => {
                 let why = match &e {
-                    psbt_mod::PsbtError::NoInputsOurs => "none of its inputs belong to\nthis wallet".to_string(),
-                    psbt_mod::PsbtError::MissingUtxo(i) => format!("input #{} has no amount\n(witness_utxo missing)", i),
-                    psbt_mod::PsbtError::MissingPrevTx(i) => {
-                        format!("input #{} lacks its previous\ntransaction (non_witness_utxo),\nneeded to prove its amount", i)
+                    psbt_mod::PsbtError::NoInputsOurs => {
+                        "none of its inputs belong to\nthis wallet".to_string()
                     }
-                    psbt_mod::PsbtError::BadUtxo(i) => format!("input #{}'s previous transaction\ndoesn't match its amount", i),
-                    psbt_mod::PsbtError::UnsupportedSighash(i) => format!("input #{} asks for a sighash\ntype other than ALL", i),
+                    psbt_mod::PsbtError::MissingUtxo(i) => {
+                        format!("input #{} has no amount\n(witness_utxo missing)", i)
+                    }
+                    psbt_mod::PsbtError::MissingPrevTx(i) => {
+                        format!(
+                            "input #{} lacks its previous\ntransaction (non_witness_utxo),\nneeded to prove its amount",
+                            i
+                        )
+                    }
+                    psbt_mod::PsbtError::BadUtxo(i) => {
+                        format!("input #{}'s previous transaction\ndoesn't match its amount", i)
+                    }
+                    psbt_mod::PsbtError::UnsupportedSighash(i) => {
+                        format!("input #{} asks for a sighash\ntype other than ALL", i)
+                    }
                     psbt_mod::PsbtError::NegativeFee => "outputs exceed inputs".to_string(),
                     _ => "it is malformed".to_string(),
                 };
@@ -4859,13 +5059,22 @@ networks.", name));
     }
 
     #[cfg(feature = "crypto-wallet")]
-    fn bridge_sign_eth_tx(&self, payload: &[u8], header: &str, account: Option<&str>) -> crate::crypto::bridge::Outcome {
+    fn bridge_sign_eth_tx(
+        &self,
+        payload: &[u8],
+        header: &str,
+        account: Option<&str>,
+    ) -> crate::crypto::bridge::Outcome {
+        use serde_json::json;
+
         use crate::crypto::bridge::Outcome;
         use crate::crypto::clear::eth_calls::EthCtx;
         use crate::crypto::clear::eth_tx::review_eth_tx;
-        use serde_json::json;
-        let own: Vec<[u8; 20]> =
-            self.cached_addresses("eth").iter().filter_map(|a| crate::crypto::eth::parse_address(a).ok()).collect();
+        let own: Vec<[u8; 20]> = self
+            .cached_addresses("eth")
+            .iter()
+            .filter_map(|a| crate::crypto::eth::parse_address(a).ok())
+            .collect();
         let (review, tx) = match review_eth_tx(payload, &EthCtx { own: &own, now: self.wallet_now() }) {
             Ok(x) => x,
             Err(e) => return Outcome::Error(e.code().into()),
@@ -4884,18 +5093,26 @@ networks.", name));
         match crate::crypto::eth::sign_transaction(&tx, &signer) {
             Ok(signed) => {
                 self.bridge_note("Signed. The transaction was sent to the host to broadcast.");
-                Outcome::Ok(json!({"address": signer.address_checksum(), "raw_tx": signed.raw_hex(), "tx_hash": signed.hash_hex()}))
+                Outcome::Ok(
+                    json!({"address": signer.address_checksum(), "raw_tx": signed.raw_hex(), "tx_hash": signed.hash_hex()}),
+                )
             }
             Err(e) => Outcome::Error(format!("{:?}", e)),
         }
     }
 
     #[cfg(feature = "crypto-wallet")]
-    fn bridge_sign_sui_tx(&self, tx_bcs: &[u8], objects: &[Vec<u8>], header: &str) -> crate::crypto::bridge::Outcome {
-        use crate::crypto::bridge::Outcome;
-        use crate::crypto::clear::sui_ptb::{decode_tx, review_sui_tx, SuiContext};
-        use crate::crypto::{Chain, ExtendedKey, KeyDerivationType, SuiEd25519Signer};
+    fn bridge_sign_sui_tx(
+        &self,
+        tx_bcs: &[u8],
+        objects: &[Vec<u8>],
+        header: &str,
+    ) -> crate::crypto::bridge::Outcome {
         use serde_json::json;
+
+        use crate::crypto::bridge::Outcome;
+        use crate::crypto::clear::sui_ptb::{SuiContext, decode_tx, review_sui_tx};
+        use crate::crypto::{Chain, ExtendedKey, KeyDerivationType, SuiEd25519Signer};
         let own: Vec<sui_sdk_types::Address> = self
             .cached_addresses("sui")
             .iter()
@@ -5015,7 +5232,7 @@ networks.", name));
     /// shows the blind screen and must be confirmed by typing "blind").
     #[cfg(feature = "crypto-wallet")]
     pub(crate) fn menu_blind_signing(&mut self) {
-        use crate::crypto::clear::policy::{BlindSign, BLIND_SIGN_PREF};
+        use crate::crypto::clear::policy::{BLIND_SIGN_PREF, BlindSign};
         let current = BlindSign::from_pref(self.get_pref(BLIND_SIGN_PREF).as_deref());
         match current {
             BlindSign::On => {
@@ -5044,9 +5261,9 @@ networks.", name));
     #[cfg(all(feature = "crypto-wallet", feature = "hosted"))]
     pub(crate) fn bridge_self_test(&mut self) {
         use crate::crypto::bridge;
-        use crate::crypto::clear::abi::{encode, parse_signature, selector, AbiValue};
         use crate::crypto::clear::U256;
-        use crate::crypto::eth::{parse_address, Eip1559Tx};
+        use crate::crypto::clear::abi::{AbiValue, encode, parse_signature, selector};
+        use crate::crypto::eth::{Eip1559Tx, parse_address};
 
         const MAIL: &str = "EIP-712 mail (generic)";
         const APPROVE: &str = "Unlimited USDC approve";
@@ -5063,7 +5280,8 @@ networks.", name));
         const FLUID: &str = "Fluid borrow (Sui)";
         self.modals
             .add_list(vec![
-                MAIL, APPROVE, TRANSFER, PERMIT2, BLIND, PACK, HASHI, MINE, PACKS, UNISWAP, UNI_FEE, FLUID_PACK, FLUID,
+                MAIL, APPROVE, TRANSFER, PERMIT2, BLIND, PACK, HASHI, MINE, PACKS, UNISWAP, UNI_FEE,
+                FLUID_PACK, FLUID,
             ])
             .ok();
         let choice = match self.modals.get_radiobutton("Bridge self-test sample:") {
@@ -5221,7 +5439,10 @@ networks.", name));
             }
         };
         self.handle_bridge_request();
-        let polled = crate::wallet_bridge().lock().unwrap_or_else(|e| e.into_inner()).poll(format!(r#"{{"request":{}}}"#, id).as_bytes());
+        let polled = crate::wallet_bridge()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .poll(format!(r#"{{"request":{}}}"#, id).as_bytes());
         let text = String::from_utf8_lossy(&polled).to_string();
         log::info!("bridge self-test poll result: {}", text);
         self.modals.show_notification(&format!("Bridge self-test result:\n\n{}", text), None).ok();
@@ -5237,7 +5458,8 @@ networks.", name));
         use sui_sdk_types::{Input, TransactionKind};
         let b64 = include_str!("../crypto-tests/tests/data/hashi/withdraw_2.b64").trim();
         let mut tx = crate::crypto::clear::sui_ptb::decode_tx(&Base64::decode_vec(b64).ok()?).ok()?;
-        let me = crate::crypto::sui::transaction::parse_address(self.cached_addresses("sui").first()?).ok()?;
+        let me =
+            crate::crypto::sui::transaction::parse_address(self.cached_addresses("sui").first()?).ok()?;
         let spk = crate::crypto::btc::address::parse_address(
             self.cached_addresses(&self.btc_addr_chain()).first()?,
             self.get_btc_network(),
@@ -5273,10 +5495,11 @@ networks.", name));
         const BIP322: &str = "BIP-322 (recommended)";
         const LEGACY: &str = "Legacy (Electrum/BIP-137)";
         self.modals.add_list(vec![BIP322, LEGACY]).expect("couldn't build format list");
-        let format = match self.modals.get_radiobutton("Signature format?\n\nUse whichever the verifier asks for.") {
-            Ok(f) => f,
-            Err(_) => return,
-        };
+        let format =
+            match self.modals.get_radiobutton("Signature format?\n\nUse whichever the verifier asks for.") {
+                Ok(f) => f,
+                Err(_) => return,
+            };
 
         let seed = match self.unlock_bip39_seed(record, &entry.description) {
             Some(s) => s,
@@ -5341,14 +5564,17 @@ networks.", name));
             self.report_err("Invalid entry type", None::<std::io::Error>);
             return;
         }
-        let record: storage::CryptoSeedRecord =
-            match self.storage.borrow_mut().get_record(&storage::ContentKind::CryptoSeed, entry.key_guid.as_str()) {
-                Ok(r) => r,
-                Err(e) => {
-                    self.report_err("Failed to load wallet", Some(e));
-                    return;
-                }
-            };
+        let record: storage::CryptoSeedRecord = match self
+            .storage
+            .borrow_mut()
+            .get_record(&storage::ContentKind::CryptoSeed, entry.key_guid.as_str())
+        {
+            Ok(r) => r,
+            Err(e) => {
+                self.report_err("Failed to load wallet", Some(e));
+                return;
+            }
+        };
 
         // Recipient
         let addr_prompt = self
@@ -5405,7 +5631,9 @@ networks.", name));
 
         // Chain state from the RPC node (untrusted: checked/capped below).
         let network = self.get_eth_network();
-        self.modals.dynamic_notification(Some(&format!("Contacting Ethereum {}...", network.name())), None).ok();
+        self.modals
+            .dynamic_notification(Some(&format!("Contacting Ethereum {}...", network.name())), None)
+            .ok();
         let rpc = EthRpcClient::new(network.endpoint());
         let chain_state = (|| -> crate::crypto::Result<(u64, u64, u128, u128, u128)> {
             let chain_id = rpc.chain_id()?;
@@ -5425,7 +5653,8 @@ networks.", name));
         };
         // Check funds before gas estimation: nodes reject estimateGas from an
         // underfunded sender with an opaque "OutOfFunds" error.
-        let min_needed = value.saturating_add((TRANSFER_GAS as u128).saturating_mul(base_fee.saturating_add(priority)));
+        let min_needed =
+            value.saturating_add((TRANSFER_GAS as u128).saturating_mul(base_fee.saturating_add(priority)));
         if balance < min_needed {
             self.modals.dynamic_notification_close().ok();
             self.report_err(
@@ -5587,7 +5816,8 @@ networks.", name));
     fn get_pref(&self, key: &str) -> Option<String> {
         use crate::storage::VAULT_CRYPTO_PREFS_DICT;
         let pddb = self.pddb.borrow();
-        let result = pddb.get(VAULT_CRYPTO_PREFS_DICT, key, None, false, false, None, Some(vault::basis_change));
+        let result =
+            pddb.get(VAULT_CRYPTO_PREFS_DICT, key, None, false, false, None, Some(vault::basis_change));
         let value = match result {
             Ok(mut data) => {
                 let mut s = String::new();
@@ -5604,8 +5834,15 @@ networks.", name));
         use crate::storage::VAULT_CRYPTO_PREFS_DICT;
         let pddb = self.pddb.borrow();
         pddb.delete_key(VAULT_CRYPTO_PREFS_DICT, key, None).ok();
-        let mut data =
-            pddb.get(VAULT_CRYPTO_PREFS_DICT, key, None, true, true, Some(value.len() + 16), Some(vault::basis_change))?;
+        let mut data = pddb.get(
+            VAULT_CRYPTO_PREFS_DICT,
+            key,
+            None,
+            true,
+            true,
+            Some(value.len() + 16),
+            Some(vault::basis_change),
+        )?;
         data.write_all(value.as_bytes())?;
         pddb.sync().ok();
         Ok(())
@@ -5635,14 +5872,17 @@ networks.", name));
             self.report_err("Invalid entry type", None::<std::io::Error>);
             return;
         }
-        let record: storage::CryptoSeedRecord =
-            match self.storage.borrow_mut().get_record(&storage::ContentKind::CryptoSeed, entry.key_guid.as_str()) {
-                Ok(r) => r,
-                Err(e) => {
-                    self.report_err("Failed to load wallet", Some(e));
-                    return;
-                }
-            };
+        let record: storage::CryptoSeedRecord = match self
+            .storage
+            .borrow_mut()
+            .get_record(&storage::ContentKind::CryptoSeed, entry.key_guid.as_str())
+        {
+            Ok(r) => r,
+            Err(e) => {
+                self.report_err("Failed to load wallet", Some(e));
+                return;
+            }
+        };
         let network = self.get_btc_network();
 
         let addr_prompt = self
@@ -5715,9 +5955,12 @@ networks.", name));
             }
         };
 
-        self.modals.dynamic_notification(Some(&format!("Contacting Bitcoin {}...", network.name())), None).ok();
+        self.modals
+            .dynamic_notification(Some(&format!("Contacting Bitcoin {}...", network.name())), None)
+            .ok();
         let api = EsploraClient::new(network);
-        let state = api.confirmed_utxos(&from, &signer.script_pubkey()).and_then(|u| api.fee_rates().map(|f| (u, f)));
+        let state =
+            api.confirmed_utxos(&from, &signer.script_pubkey()).and_then(|u| api.fee_rates().map(|f| (u, f)));
         self.modals.dynamic_notification_close().ok();
         let (utxos, fees) = match state {
             Ok(v) => v,
@@ -5737,7 +5980,9 @@ networks.", name));
         let fast = format!("Fast (~10 min): {} sat/vB", fees.fastest);
         let normal = format!("Normal (~30 min): {} sat/vB", fees.half_hour);
         let slow = format!("Slow (~1 h): {} sat/vB", fees.hour);
-        self.modals.add_list(vec![fast.as_str(), normal.as_str(), slow.as_str()]).expect("couldn't build fee list");
+        self.modals
+            .add_list(vec![fast.as_str(), normal.as_str(), slow.as_str()])
+            .expect("couldn't build fee list");
         let feerate = match self.modals.get_radiobutton("Network fee?") {
             Ok(c) if c == fast => fees.fastest,
             Ok(c) if c == slow => fees.hour,
@@ -5757,7 +6002,10 @@ networks.", name));
             Err(e) => {
                 let balance: u64 = utxos.iter().map(|u| u.value).sum();
                 self.report_err(
-                    &format!("Cannot build transaction.\n\nConfirmed balance: {} BTC", format_sats_as_btc(balance)),
+                    &format!(
+                        "Cannot build transaction.\n\nConfirmed balance: {} BTC",
+                        format_sats_as_btc(balance)
+                    ),
                     Some(e),
                 );
                 return;
@@ -5845,8 +6093,15 @@ networks.", name));
         use crate::crypto::eth::EthNetwork;
         use crate::storage::{VAULT_CRYPTO_ETH_NETWORK_KEY, VAULT_CRYPTO_PREFS_DICT};
         let pddb = self.pddb.borrow();
-        let result =
-            pddb.get(VAULT_CRYPTO_PREFS_DICT, VAULT_CRYPTO_ETH_NETWORK_KEY, None, false, false, None, Some(vault::basis_change));
+        let result = pddb.get(
+            VAULT_CRYPTO_PREFS_DICT,
+            VAULT_CRYPTO_ETH_NETWORK_KEY,
+            None,
+            false,
+            false,
+            None,
+            Some(vault::basis_change),
+        );
         let network = match result {
             Ok(mut data) => {
                 let mut s = String::new();
@@ -5957,7 +6212,11 @@ networks.", name));
                             Ok(_) => {
                                 self.modals
                                     .show_notification(
-                                        &format!("Bitcoin network: {}\nAPI: {}", net.name(), net.esplora_base()),
+                                        &format!(
+                                            "Bitcoin network: {}\nAPI: {}",
+                                            net.name(),
+                                            net.esplora_base()
+                                        ),
                                         None,
                                     )
                                     .ok();
@@ -6104,30 +6363,20 @@ fn parse_sui_to_mist(s: &str) -> core::result::Result<u64, &'static str> {
     if int_part.is_empty() && frac_part.is_empty() {
         return Err("Invalid amount format");
     }
-    if !int_part.chars().all(|c| c.is_ascii_digit())
-        || !frac_part.chars().all(|c| c.is_ascii_digit())
-    {
+    if !int_part.chars().all(|c| c.is_ascii_digit()) || !frac_part.chars().all(|c| c.is_ascii_digit()) {
         return Err("Invalid amount format");
     }
     if frac_part.len() > DECIMALS {
         return Err("Too many decimal places (max 9)");
     }
-    let int_val: u64 = if int_part.is_empty() {
-        0
-    } else {
-        int_part.parse().map_err(|_| "Amount too large")?
-    };
+    let int_val: u64 =
+        if int_part.is_empty() { 0 } else { int_part.parse().map_err(|_| "Amount too large")? };
     // Right-pad the fractional digits to exactly 9 places.
     let mut frac_digits = [b'0'; DECIMALS];
     frac_digits[..frac_part.len()].copy_from_slice(frac_part.as_bytes());
-    let frac_val: u64 = core::str::from_utf8(&frac_digits)
-        .unwrap()
-        .parse()
-        .map_err(|_| "Invalid amount format")?;
-    int_val
-        .checked_mul(1_000_000_000)
-        .and_then(|whole| whole.checked_add(frac_val))
-        .ok_or("Amount too large")
+    let frac_val: u64 =
+        core::str::from_utf8(&frac_digits).unwrap().parse().map_err(|_| "Invalid amount format")?;
+    int_val.checked_mul(1_000_000_000).and_then(|whole| whole.checked_add(frac_val)).ok_or("Amount too large")
 }
 
 /// Break a `0x`-prefixed hex address into 4-char groups (e.g. `0x5e93 a736 ...`)
@@ -6157,7 +6406,9 @@ fn ct_eq(a: &[u8], b: &[u8]) -> bool {
 /// so the plaintext mnemonic is wiped from memory on drop instead of lingering in
 /// a plain `String`.
 #[cfg(feature = "crypto-wallet")]
-fn utf8_to_zeroizing(bytes: &[u8]) -> core::result::Result<zeroize::Zeroizing<String>, std::string::FromUtf8Error> {
+fn utf8_to_zeroizing(
+    bytes: &[u8],
+) -> core::result::Result<zeroize::Zeroizing<String>, std::string::FromUtf8Error> {
     String::from_utf8(bytes.to_vec()).map(zeroize::Zeroizing::new)
 }
 

@@ -60,9 +60,7 @@ impl WalletSecret {
         WalletSecret::new(mnemonic, pass)
     }
 
-    pub fn has_passphrase(&self) -> bool {
-        !self.passphrase.is_empty()
-    }
+    pub fn has_passphrase(&self) -> bool { !self.passphrase.is_empty() }
 
     /// The 64-byte BIP39 seed (phrase + passphrase), wiped on drop.
     pub fn seed(&self) -> Zeroizing<[u8; 64]> {
@@ -75,7 +73,8 @@ mod tests {
     use super::*;
 
     // BIP39 reference vectors (trezor/python-mnemonic vectors.json, passphrase "TREZOR").
-    const V1: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+    const V1: &str =
+        "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
     const V1_SEED: &str = "c55257c360c07c72029aebc1b53c05ed0362ada38ead3e3e9efa3708e53495531f09a6987599d18264c1e1c92f2cf141630c7a3c4ab7c81b2f001698e7463b04";
 
     #[test]

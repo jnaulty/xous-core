@@ -5,11 +5,10 @@
 //! (`compute_taproot_descriptor`) and fastcrypto-threshold
 //! `threshold_schnorr/key_derivation.rs` (`derive_verifying_key`):
 //!
-//! - child key `h = vk + t·G`, `t = HKDF-SHA3-256(ikm = x(vk) ‖ sui_address,
-//!   salt = "", info = "", L = 64)` read big-endian and reduced mod n;
-//!   `h` is used x-only (BIP-340).
-//! - address `tr(NUMS, {multi_a(2, guardian, h), and_v(v:older(60 days), pk(h))})`,
-//!   both leaves at depth 1, NUMS = BIP-341's unspendable internal key.
+//! - child key `h = vk + t·G`, `t = HKDF-SHA3-256(ikm = x(vk) ‖ sui_address, salt = "", info = "", L = 64)`
+//!   read big-endian and reduced mod n; `h` is used x-only (BIP-340).
+//! - address `tr(NUMS, {multi_a(2, guardian, h), and_v(v:older(60 days), pk(h))})`, both leaves at depth 1,
+//!   NUMS = BIP-341's unspendable internal key.
 //!
 //! The MPC key `vk` arrives in arkworks' compressed form (33 bytes: x
 //! little-endian, then a flag byte 0x00 / 0x80 meaning y ≤ / > (p-1)/2), as
@@ -19,20 +18,20 @@
 use std::convert::TryInto;
 
 use hmac::{Hmac, Mac};
+use k256::elliptic_curve::PrimeField;
 use k256::elliptic_curve::bigint::U512;
 use k256::elliptic_curve::ops::Reduce;
 use k256::elliptic_curve::sec1::{FromEncodedPoint, ToEncodedPoint};
-use k256::elliptic_curve::PrimeField;
 use k256::{AffinePoint, EncodedPoint, FieldBytes, ProjectivePoint, Scalar};
 use sha2::{Digest, Sha256};
 
-use super::address::{encode_segwit, BtcNetwork};
+use super::address::{BtcNetwork, encode_segwit};
 use crate::crypto::error::{CryptoError, Result};
 
 /// BIP-341 "nothing up my sleeve" internal key (x-only).
 pub const NUMS: [u8; 32] = [
-    0x50, 0x92, 0x9b, 0x74, 0xc1, 0xa0, 0x49, 0x54, 0xb7, 0x8b, 0x4b, 0x60, 0x35, 0xe9, 0x7a, 0x5e, 0x07, 0x8a,
-    0x5a, 0x0f, 0x28, 0xec, 0x96, 0xd5, 0x47, 0xbf, 0xee, 0x9a, 0xce, 0x80, 0x3a, 0xc0,
+    0x50, 0x92, 0x9b, 0x74, 0xc1, 0xa0, 0x49, 0x54, 0xb7, 0x8b, 0x4b, 0x60, 0x35, 0xe9, 0x7a, 0x5e, 0x07,
+    0x8a, 0x5a, 0x0f, 0x28, 0xec, 0x96, 0xd5, 0x47, 0xbf, 0xee, 0x9a, 0xce, 0x80, 0x3a, 0xc0,
 ];
 
 /// Hashi's MPC-only recovery delay: 60 days, as a BIP-68 time-based relative
@@ -41,8 +40,8 @@ pub const RECOVERY_SEQUENCE: u32 = (1 << 22) | (60 * 24 * 60 * 60 / 512);
 
 /// (p - 1) / 2 for secp256k1's field, big-endian.
 const HALF_P: [u8; 32] = [
-    0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f, 0xff, 0xfe, 0x17,
+    0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f, 0xff, 0xfe, 0x17,
 ];
 
 /// Bitcoin networks Hashi runs on, as stored in a pack entry. Hashi's testnet
@@ -189,7 +188,12 @@ pub fn deposit_script(mpc_key: &[u8], guardian: &[u8; 32], sui_address: &[u8; 32
 }
 
 /// bech32m address (bc1p / tb1p / bcrt1p) of the Hashi deposit address.
-pub fn deposit_address(mpc_key: &[u8], guardian: &[u8; 32], sui_address: &[u8; 32], network: BtcNetwork) -> Result<String> {
+pub fn deposit_address(
+    mpc_key: &[u8],
+    guardian: &[u8; 32],
+    sui_address: &[u8; 32],
+    network: BtcNetwork,
+) -> Result<String> {
     let q = deposit_output_key(mpc_key, guardian, sui_address)?;
     encode_segwit(network, 1, &q)
 }
@@ -228,7 +232,14 @@ pub struct DepositRecord {
 
 impl DepositRecord {
     fn to_line(&self) -> String {
-        format!("{}:{}:{}:{}:{}", self.txid, self.vout, self.sats, hex::encode(self.sui), hex::encode(self.package))
+        format!(
+            "{}:{}:{}:{}:{}",
+            self.txid,
+            self.vout,
+            self.sats,
+            hex::encode(self.sui),
+            hex::encode(self.package)
+        )
     }
 
     fn from_line(l: &str) -> Option<Self> {
@@ -248,7 +259,9 @@ impl DepositRecord {
 }
 
 /// Parse the stored list (one record per line; bad lines are skipped).
-pub fn parse_deposit_records(s: &str) -> Vec<DepositRecord> { s.lines().filter_map(DepositRecord::from_line).collect() }
+pub fn parse_deposit_records(s: &str) -> Vec<DepositRecord> {
+    s.lines().filter_map(DepositRecord::from_line).collect()
+}
 
 /// Add records to a stored list, replacing any with the same outpoint and
 /// keeping the newest `MAX_DEPOSIT_RECORDS`.
@@ -272,7 +285,13 @@ mod tests {
 
     #[test]
     fn deposit_records_round_trip_and_cap() {
-        let r = |i: u32| DepositRecord { txid: format!("{:064x}", i), vout: i, sats: 1000 + i as u64, sui: [i as u8; 32], package: [7; 32] };
+        let r = |i: u32| DepositRecord {
+            txid: format!("{:064x}", i),
+            vout: i,
+            sats: 1000 + i as u64,
+            sui: [i as u8; 32],
+            package: [7; 32],
+        };
         let s = add_deposit_records("", &[r(1), r(2)]);
         assert_eq!(parse_deposit_records(&s), vec![r(1), r(2)]);
         // Same outpoint replaces; garbage lines are ignored.

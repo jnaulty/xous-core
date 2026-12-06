@@ -5,13 +5,12 @@
 //! let review = review_sui_tx(&tx_bcs, &objects_bcs, &SuiContext::new(&cached))?;
 //! let pages = clear::pages(&review);
 //! ```
-//! - `tx_bcs`: the exact `TransactionData` BCS that will be signed. It must
-//!   decode as a `ProgrammableTransaction` and re-encode byte-for-byte.
-//! - `objects_bcs`: optional host-supplied `Object` BCS for owned / receiving
-//!   inputs and gas coins; each is verified against the tx's
-//!   `ObjectReference` digest (`sui_objects`), mismatch = hard error.
-//! - `own_addresses`: the cached public addresses of this wallet (owner
-//!   decision D6), used for "you" / `NotYourAccount` / `RecipientNotSelf`.
+//! - `tx_bcs`: the exact `TransactionData` BCS that will be signed. It must decode as a
+//!   `ProgrammableTransaction` and re-encode byte-for-byte.
+//! - `objects_bcs`: optional host-supplied `Object` BCS for owned / receiving inputs and gas coins; each is
+//!   verified against the tx's `ObjectReference` digest (`sui_objects`), mismatch = hard error.
+//! - `own_addresses`: the cached public addresses of this wallet (owner decision D6), used for "you" /
+//!   `NotYourAccount` / `RecipientNotSelf`.
 //!
 //! Coin flow is tracked symbolically per `Argument`: every coin, balance,
 //! withdrawal and object the tx can touch is followed through the commands,
@@ -29,14 +28,17 @@ use std::collections::BTreeMap;
 use std::convert::{TryFrom, TryInto};
 
 use sui_sdk_types::{
-    Address, Argument, Command, Digest, Identifier, Input, MoveCall, ObjectReference, ProgrammableTransaction,
-    StructTag, Transaction, TransactionExpiration, TransactionKind, TypeTag, WithdrawFrom,
+    Address, Argument, Command, Digest, Identifier, Input, MoveCall, ObjectReference,
+    ProgrammableTransaction, StructTag, Transaction, TransactionExpiration, TransactionKind, TypeTag,
+    WithdrawFrom,
 };
 
-use super::pack::{self, Binding, EntryBody, Format, Freshness, MoveValue, PackLookup, ParamType, RefKind, Role, StoredEntry};
+use super::pack::{
+    self, Binding, EntryBody, Format, Freshness, MoveValue, PackLookup, ParamType, RefKind, Role, StoredEntry,
+};
 use super::sui_framework::{self as fw, Fw, P};
 use super::sui_objects::{self, VerifiedObject};
-use super::{tokens, Badge, Coverage, Field, Review, U256};
+use super::{Badge, Coverage, Field, Review, U256, tokens};
 
 /// Refuse PTBs with more commands than this (spec §1.8).
 pub const MAX_COMMANDS: usize = 64;
@@ -48,13 +50,13 @@ pub const MAX_PAGES: usize = 30;
 /// `checkpoint(sequenceNumber: 0) { digest }`:
 /// mainnet `4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S` (short id 35834a8a).
 pub const MAINNET_CHAIN_ID: [u8; 32] = [
-    0x35, 0x83, 0x4a, 0x8a, 0xc1, 0x7c, 0xa4, 0x8f, 0xb1, 0x4a, 0xc8, 0xf9, 0x9c, 0x17, 0xc9, 0x87, 0x47, 0xe9, 0x5d,
-    0xd0, 0x72, 0x94, 0xae, 0x41, 0xa4, 0x6b, 0x38, 0x22, 0x46, 0xa4, 0x49, 0x9b,
+    0x35, 0x83, 0x4a, 0x8a, 0xc1, 0x7c, 0xa4, 0x8f, 0xb1, 0x4a, 0xc8, 0xf9, 0x9c, 0x17, 0xc9, 0x87, 0x47,
+    0xe9, 0x5d, 0xd0, 0x72, 0x94, 0xae, 0x41, 0xa4, 0x6b, 0x38, 0x22, 0x46, 0xa4, 0x49, 0x9b,
 ];
 /// testnet `69WiPg3DAQiwdxfncX6wYQ2siKwAe6L9BZthQea3JNMD` (short id 4c78adac).
 pub const TESTNET_CHAIN_ID: [u8; 32] = [
-    0x4c, 0x78, 0xad, 0xac, 0xf2, 0xa2, 0xf5, 0xad, 0x80, 0xf2, 0x7e, 0xd7, 0xd5, 0x4a, 0xa6, 0x9d, 0x3a, 0x78, 0xf1,
-    0xca, 0x67, 0xfd, 0xef, 0x9e, 0xcf, 0x57, 0x54, 0xf5, 0xb8, 0xbb, 0x77, 0xb0,
+    0x4c, 0x78, 0xad, 0xac, 0xf2, 0xa2, 0xf5, 0xad, 0x80, 0xf2, 0x7e, 0xd7, 0xd5, 0x4a, 0xa6, 0x9d, 0x3a,
+    0x78, 0xf1, 0xca, 0x67, 0xfd, 0xef, 0x9e, 0xcf, 0x57, 0x54, 0xf5, 0xb8, 0xbb, 0x77, 0xb0,
 ];
 
 pub struct SuiContext<'a> {
@@ -137,7 +139,11 @@ fn is_hashi_utxo(protocol: &str, m: &MoveCall, params: &[ParamType]) -> bool {
             if type_tag.ends_with("::utxo::UtxoId") && **o == ParamType::MoveAddress)
 }
 
-pub fn review_sui_tx(tx_bcs: &[u8], objects_bcs: &[Vec<u8>], ctx: &SuiContext) -> Result<Review, SuiClearError> {
+pub fn review_sui_tx(
+    tx_bcs: &[u8],
+    objects_bcs: &[Vec<u8>],
+    ctx: &SuiContext,
+) -> Result<Review, SuiClearError> {
     let tx = decode_tx(tx_bcs)?;
     let ptb = match &tx.kind {
         TransactionKind::ProgrammableTransaction(p) => p,
@@ -296,19 +302,40 @@ fn units(v: u64, decimals: u8) -> String { U256::from_u128(v as u128).format_uni
 #[derive(Debug, Clone)]
 enum Kind {
     /// `ty` None: type not known on the device (unverified input).
-    Coin { ty: Option<TypeTag>, amt: Amt },
-    Balance { ty: Option<TypeTag>, amt: Amt },
-    Withdrawal { ty: TypeTag, amt: u64 },
-    Staked { principal: Option<u64> },
-    Object { ty: Option<StructTag> },
+    Coin {
+        ty: Option<TypeTag>,
+        amt: Amt,
+    },
+    Balance {
+        ty: Option<TypeTag>,
+        amt: Amt,
+    },
+    Withdrawal {
+        ty: TypeTag,
+        amt: u64,
+    },
+    Staked {
+        principal: Option<u64>,
+    },
+    Object {
+        ty: Option<StructTag>,
+    },
     Pure(Vec<u8>),
-    Shared { id: Address, mutable: bool },
+    Shared {
+        id: Address,
+        mutable: bool,
+    },
     Receiving(Address),
     Vector(Vec<Val>),
     /// Built by a pack `Constructor` call: tag + formatted fields, the
     /// first integer argument (for `Format::TaggedAmount`), and the decoded
     /// pure arguments (None for objects), for checks that need raw values.
-    Tagged { tag: String, lines: Vec<String>, amount: Option<u64>, args: Vec<Option<MoveValue>> },
+    Tagged {
+        tag: String,
+        lines: Vec<String>,
+        amount: Option<u64>,
+        args: Vec<Option<MoveValue>>,
+    },
     /// `0x1::option::Option<T>` built in the PTB (None inside = empty).
     Opt(Option<Box<Val>>),
     /// Result of a call the device does not understand.
@@ -512,7 +539,9 @@ impl<'a> Analyzer<'a> {
         let coin_type = t.to_string();
         let se = self.pack_entry(&Binding::SuiCoin { coin_type: coin_type.clone() })?;
         match se.entry.body {
-            EntryBody::Token { symbol, decimals, .. } => Some(SeenToken { symbol, decimals, coin_type, pack: true }),
+            EntryBody::Token { symbol, decimals, .. } => {
+                Some(SeenToken { symbol, decimals, coin_type, pack: true })
+            }
             _ => None,
         }
     }
@@ -849,7 +878,8 @@ impl<'a> Analyzer<'a> {
 
     fn chain_candidates(&self) -> Vec<Digest> {
         match &self.tx.expiration {
-            TransactionExpiration::ValidDuring { chain, .. } | TransactionExpiration::Validity { chain, .. } => {
+            TransactionExpiration::ValidDuring { chain, .. }
+            | TransactionExpiration::Validity { chain, .. } => {
                 vec![*chain]
             }
             _ => vec![Digest::new(MAINNET_CHAIN_ID), Digest::new(TESTNET_CHAIN_ID)],
@@ -993,10 +1023,18 @@ impl<'a> Analyzer<'a> {
                 Command::MoveCall(m) => self.move_call(k, m),
                 Command::Publish(p) => {
                     self.coverage = Coverage::Blind;
-                    let mut l = vec![format!("{} modules, not decoded", p.modules.len()), "Dependencies:".into()];
+                    let mut l =
+                        vec![format!("{} modules, not decoded", p.modules.len()), "Dependencies:".into()];
                     l.extend(p.dependencies.iter().map(|d| fmt_pkg(d)));
                     let mut cap = Val::new(
-                        Kind::Object { ty: Some(StructTag::new(Address::TWO, ident("package"), ident("UpgradeCap"), vec![])) },
+                        Kind::Object {
+                            ty: Some(StructTag::new(
+                                Address::TWO,
+                                ident("package"),
+                                ident("UpgradeCap"),
+                                vec![],
+                            )),
+                        },
                         format!("#{}.0 UpgradeCap", k + 1),
                     );
                     cap.verified = false;
@@ -1185,7 +1223,9 @@ impl<'a> Analyzer<'a> {
             P::VecU64 => self.pure_vec_u64(*a).is_ok(),
             P::OptU64 => self.pure_opt_u64(*a).is_ok(),
             P::MutSystemState => match self.get(*a).kind {
-                Kind::Shared { id, mutable } => mutable && fw::system_object_name(&id) == Some("SuiSystemState"),
+                Kind::Shared { id, mutable } => {
+                    mutable && fw::system_object_name(&id) == Some("SuiSystemState")
+                }
                 _ => false,
             },
             _ => !matches!(self.get(*a).kind, Kind::Pure(_) | Kind::Shared { .. }),
@@ -1229,7 +1269,10 @@ impl<'a> Analyzer<'a> {
                     let a = self.amount(&tt, n.map(Amt::Exact).unwrap_or(Amt::Unknown));
                     lines.push(format!("Split off {} (kept by you)", a));
                 } else {
-                    lines.push(format!("Divide into {} coins (kept by you)", n.map(|x| x.to_string()).unwrap_or("?".into())));
+                    lines.push(format!(
+                        "Divide into {} coins (kept by you)",
+                        n.map(|x| x.to_string()).unwrap_or("?".into())
+                    ));
                 }
                 self.set_res(k, vec![]);
             }
@@ -1389,7 +1432,8 @@ impl<'a> Analyzer<'a> {
                 self.set_res(k, vec![]);
             }
             Fw::AddStake | Fw::AddStakeNonEntry | Fw::AddStakeMulCoin => {
-                let (coins, validator) = if e.kind == Fw::AddStakeMulCoin { (args[1], args[3]) } else { (args[1], args[2]) };
+                let (coins, validator) =
+                    if e.kind == Fw::AddStakeMulCoin { (args[1], args[3]) } else { (args[1], args[2]) };
                 let v = self.take(coins);
                 if v.gas {
                     self.review.badge(Badge::WholeGasCoin);
@@ -1442,7 +1486,8 @@ impl<'a> Analyzer<'a> {
                     Fw::WithdrawStake => lines.push("SUI + rewards return to you".into()),
                     Fw::WithdrawStakeNonEntry => {
                         lines.push(format!("-> {}: SUI balance (+ rewards)", res_name(0)));
-                        let b = Val::new(Kind::Balance { ty: Some(sui_type()), amt: Amt::Unknown }, res_name(0));
+                        let b =
+                            Val::new(Kind::Balance { ty: Some(sui_type()), amt: Amt::Unknown }, res_name(0));
                         self.set_res(k, vec![b]);
                     }
                     Fw::ConvertToFungible => {
@@ -1462,7 +1507,8 @@ impl<'a> Analyzer<'a> {
                     }
                     _ => {
                         lines.push(format!("-> {}: SUI balance", res_name(0)));
-                        let b = Val::new(Kind::Balance { ty: Some(sui_type()), amt: Amt::Unknown }, res_name(0));
+                        let b =
+                            Val::new(Kind::Balance { ty: Some(sui_type()), amt: Amt::Unknown }, res_name(0));
                         self.set_res(k, vec![b]);
                     }
                 }
@@ -1659,7 +1705,9 @@ impl<'a> Analyzer<'a> {
                 let v = self.get(a);
                 let (ty, amt) = Self::coin_of(&v);
                 let declared = match p {
-                    ParamType::MoveStruct { type_tag, .. } => Self::pack_coin_type(type_tag, &m.type_arguments),
+                    ParamType::MoveStruct { type_tag, .. } => {
+                        Self::pack_coin_type(type_tag, &m.type_arguments)
+                    }
                     _ => None,
                 };
                 // The chain type-checks the argument, so the declared type is the real one.
@@ -1724,10 +1772,13 @@ impl<'a> Analyzer<'a> {
                 }
             }
             Kind::Staked { .. } => {
-                let staked = StructTag::new(Address::THREE, ident("staking_pool"), ident("StakedSui"), vec![]);
+                let staked =
+                    StructTag::new(Address::THREE, ident("staking_pool"), ident("StakedSui"), vec![]);
                 moves && Self::pack_type(type_tag, targs) == Some(staked)
             }
-            Kind::Object { ty: Some(actual) } if v.verified => Self::pack_type(type_tag, targs).as_ref() == Some(actual),
+            Kind::Object { ty: Some(actual) } if v.verified => {
+                Self::pack_type(type_tag, targs).as_ref() == Some(actual)
+            }
             // A party-owned coin arrives as a shared input: its amount is
             // unknown, so a coin param cannot be shown from it.
             Kind::Shared { mutable: true, .. } => !pack::is_coin_like(type_tag),
@@ -1742,9 +1793,15 @@ impl<'a> Analyzer<'a> {
     fn pack_call(&mut self, k: usize, m: &MoveCall, se: &StoredEntry) -> Option<(String, Vec<String>)> {
         let e = &se.entry;
         let (title, type_args, params, returns, fields, note, ctor) = match &e.body {
-            EntryBody::Call { intent, type_args, params, returns, fields, note } => {
-                (intent.clone(), *type_args as usize, params.clone(), returns.clone(), fields.clone(), note.clone(), false)
-            }
+            EntryBody::Call { intent, type_args, params, returns, fields, note } => (
+                intent.clone(),
+                *type_args as usize,
+                params.clone(),
+                returns.clone(),
+                fields.clone(),
+                note.clone(),
+                false,
+            ),
             EntryBody::Constructor { tag, params, fields } => {
                 (tag.clone(), 0, params.clone(), Vec::new(), fields.clone(), String::new(), true)
             }
@@ -1784,7 +1841,9 @@ impl<'a> Analyzer<'a> {
         let mut passthrough: Vec<(usize, Val)> = Vec::new();
         for (p, a) in params.iter().zip(&m.arguments) {
             if let ParamType::MoveStruct { type_tag, by: RefKind::Returned } = p {
-                let j = returns.iter().position(|r| matches!(r, ParamType::MoveStruct { type_tag: t, .. } if t == type_tag))?;
+                let j = returns
+                    .iter()
+                    .position(|r| matches!(r, ParamType::MoveStruct { type_tag: t, .. } if t == type_tag))?;
                 passthrough.push((j, self.get(*a)));
             }
         }
@@ -1799,7 +1858,9 @@ impl<'a> Analyzer<'a> {
             if f.role == Role::Recipient && other {
                 self.review.badge(Badge::RecipientNotSelf);
             }
-            let fl = if vals.len() == 1 && f.label.len() + 2 + vals[0].chars().count() <= crate::crypto::display::WRAP_CHARS {
+            let fl = if vals.len() == 1
+                && f.label.len() + 2 + vals[0].chars().count() <= crate::crypto::display::WRAP_CHARS
+            {
                 vec![format!("{}: {}", f.label, vals[0])]
             } else {
                 let mut l = vec![format!("{}:", f.label)];
@@ -1811,7 +1872,8 @@ impl<'a> Analyzer<'a> {
         if !note.is_empty() {
             lines.push(note);
         }
-        let others: Vec<usize> = (0..params.len()).filter(|i| !fields.iter().any(|f| f.param as usize == *i)).collect();
+        let others: Vec<usize> =
+            (0..params.len()).filter(|i| !fields.iter().any(|f| f.param as usize == *i)).collect();
         if !others.is_empty() {
             lines.push("Other arguments:".into());
             for i in others {
@@ -1838,7 +1900,8 @@ impl<'a> Analyzer<'a> {
                         Kind::Opt(Some(x)) => x,
                         _ => v,
                     };
-                    matches!(inner.kind, Kind::Object { .. }) && inner.origin.as_deref() == Some(e.protocol.as_str())
+                    matches!(inner.kind, Kind::Object { .. })
+                        && inner.origin.as_deref() == Some(e.protocol.as_str())
                 };
                 match by {
                     RefKind::Value => {
@@ -1894,7 +1957,10 @@ impl<'a> Analyzer<'a> {
                 MoveValue::Int(n) => n.to_u64(),
                 _ => None,
             });
-            let v = Val::new(Kind::Tagged { tag: title.clone(), lines: tagged, amount, args: decoded.clone() }, format!("#{}.0", k + 1));
+            let v = Val::new(
+                Kind::Tagged { tag: title.clone(), lines: tagged, amount, args: decoded.clone() },
+                format!("#{}.0", k + 1),
+            );
             self.set_res(k, vec![v]);
         } else {
             let mut vals = Vec::new();
@@ -1906,11 +1972,15 @@ impl<'a> Analyzer<'a> {
                 }
                 let name = format!("#{}.{} from {}", k + 1, j, e.protocol);
                 let kind = match r {
-                    ParamType::MoveStruct { type_tag, .. } => match Self::pack_coin_type(type_tag, &m.type_arguments) {
-                        Some(t) if type_tag.contains("::balance::") => Kind::Balance { ty: Some(t), amt: Amt::Unknown },
-                        Some(t) => Kind::Coin { ty: Some(t), amt: Amt::Unknown },
-                        None => Kind::Object { ty: Self::pack_type(type_tag, &m.type_arguments) },
-                    },
+                    ParamType::MoveStruct { type_tag, .. } => {
+                        match Self::pack_coin_type(type_tag, &m.type_arguments) {
+                            Some(t) if type_tag.contains("::balance::") => {
+                                Kind::Balance { ty: Some(t), amt: Amt::Unknown }
+                            }
+                            Some(t) => Kind::Coin { ty: Some(t), amt: Amt::Unknown },
+                            None => Kind::Object { ty: Self::pack_type(type_tag, &m.type_arguments) },
+                        }
+                    }
                     _ => Kind::Unknown,
                 };
                 let mut v = Val::new(kind, name);
@@ -1939,7 +2009,12 @@ impl<'a> Analyzer<'a> {
     /// entry must come from the signer of an installed `HashiDepositKeys`
     /// entry, the keys the device derived those deposit addresses from
     /// (docs/hashi-deposit.md §3).
-    fn hashi_utxo_check(&mut self, decoded: &[Option<MoveValue>], id_arg: Argument, signer: &[u8; 32]) -> Vec<String> {
+    fn hashi_utxo_check(
+        &mut self,
+        decoded: &[Option<MoveValue>],
+        id_arg: Argument,
+        signer: &[u8; 32],
+    ) -> Vec<String> {
         use crate::crypto::btc::units::format_sats_as_btc;
         let mut l = Vec::new();
         let recipient = match decoded.get(2) {
@@ -2050,7 +2125,11 @@ impl<'a> Analyzer<'a> {
             for t in &m.type_arguments {
                 match self.tok(t) {
                     Some(tok) => {
-                        lines.push(format!("{} [{}] =", tok.symbol, if tok.pack { "pack" } else { "built-in" }));
+                        lines.push(format!(
+                            "{} [{}] =",
+                            tok.symbol,
+                            if tok.pack { "pack" } else { "built-in" }
+                        ));
                         lines.push(fmt_type(t));
                     }
                     None => lines.push(fmt_type(t)),
@@ -2127,7 +2206,8 @@ impl<'a> Analyzer<'a> {
         let tx = self.tx;
         // Network
         self.review.chain = match &tx.expiration {
-            TransactionExpiration::ValidDuring { chain, .. } | TransactionExpiration::Validity { chain, .. } => {
+            TransactionExpiration::ValidDuring { chain, .. }
+            | TransactionExpiration::Validity { chain, .. } => {
                 if chain.inner() == &MAINNET_CHAIN_ID {
                     "Network: mainnet (bound in tx)".into()
                 } else if chain.inner() == &TESTNET_CHAIN_ID {
@@ -2163,11 +2243,15 @@ impl<'a> Analyzer<'a> {
         head.extend(self.header.drain(..));
         let n = self.ptb.commands.len();
         head.push(format!("{} command{}", n, if n == 1 { "" } else { "s" }));
-        self.review.sections.insert(0, (String::new(), head.into_iter().map(|l| Field::new("", l)).collect()));
+        self.review
+            .sections
+            .insert(0, (String::new(), head.into_iter().map(|l| Field::new("", l)).collect()));
 
         // Summary
         let summary = self.summary();
-        self.review.sections.push(("Summary".into(), summary.into_iter().map(|l| Field::new("", l)).collect()));
+        self.review
+            .sections
+            .push(("Summary".into(), summary.into_iter().map(|l| Field::new("", l)).collect()));
 
         // Gas
         let gp = &tx.gas_payment;
@@ -2177,7 +2261,9 @@ impl<'a> Analyzer<'a> {
         if gp.owner != tx.sender {
             self.review.badge(Badge::SponsoredGas);
             match self.own_index(&gp.owner) {
-                Some(n) => self.review.fee.push(Field::new("Gas owner", format!("SPONSOR: your account #{}", n))),
+                Some(n) => {
+                    self.review.fee.push(Field::new("Gas owner", format!("SPONSOR: your account #{}", n)))
+                }
                 None => self.review.fee.push(Field::new("Gas owner", "SPONSOR")),
             }
             self.review.fee.push(Field::new("", gp.owner.to_string()));
@@ -2213,7 +2299,9 @@ impl<'a> Analyzer<'a> {
         }
 
         self.review.digests.push(Field::new("Tx digest", tx.digest().to_base58()));
-        self.review.digests.push(Field::new("Signing digest", format!("0x{}", hex::encode(tx.signing_digest()))));
+        self.review
+            .digests
+            .push(Field::new("Signing digest", format!("0x{}", hex::encode(tx.signing_digest()))));
         if self.coverage == Coverage::Blind {
             self.review.title = "BLIND SIGNING".into();
         }
@@ -2274,7 +2362,9 @@ impl<'a> Analyzer<'a> {
             lines.push("Objects leaving:".into());
             for o in objects {
                 match (o.ty.as_ref(), o.amt) {
-                    (Some(_), Amt::Exact(v)) => lines.push(format!("  {} (principal {} SUI)", o.what, units(v, 9))),
+                    (Some(_), Amt::Exact(v)) => {
+                        lines.push(format!("  {} (principal {} SUI)", o.what, units(v, 9)))
+                    }
                     _ => lines.push(format!("  {}", o.what)),
                 }
             }
@@ -2286,7 +2376,8 @@ impl<'a> Analyzer<'a> {
         // Coin types behind the symbols used above (names never replace hex).
         let toks = self.tokens_seen.clone();
         for pack in [false, true] {
-            let these: Vec<_> = toks.iter().filter(|t| t.pack == pack && !(t.symbol == "SUI" && !t.pack)).collect();
+            let these: Vec<_> =
+                toks.iter().filter(|t| t.pack == pack && !(t.symbol == "SUI" && !t.pack)).collect();
             if !these.is_empty() {
                 lines.push(format!("Coin types [{}]:", if pack { "pack" } else { "built-in" }));
                 for t in these {
@@ -2305,7 +2396,9 @@ fn raw_move(v: &MoveValue) -> String {
         MoveValue::Int(n) => n.to_decimal(),
         MoveValue::Address(a) => Address::new(*a).to_string(),
         MoveValue::Bytes(b) => format!("0x{}", hex::encode(b)),
-        MoveValue::Vector(items) => format!("[{}]", items.iter().map(raw_move).collect::<Vec<_>>().join(", ")),
+        MoveValue::Vector(items) => {
+            format!("[{}]", items.iter().map(raw_move).collect::<Vec<_>>().join(", "))
+        }
         MoveValue::Option(None) => "none".into(),
         MoveValue::Option(Some(x)) => raw_move(x),
         MoveValue::Str(s) => format!("{:?}", s),
@@ -2341,7 +2434,9 @@ fn retype(v: &Val, t: &Option<TypeTag>, any_object: bool) -> Val {
         Kind::Object { ty: None } | Kind::Unknown if !any_object => {
             out.kind = Kind::Coin { ty: t.clone(), amt: Amt::Unknown }
         }
-        Kind::Vector(items) => out.kind = Kind::Vector(items.iter().map(|x| retype(x, t, any_object)).collect()),
+        Kind::Vector(items) => {
+            out.kind = Kind::Vector(items.iter().map(|x| retype(x, t, any_object)).collect())
+        }
         _ => {}
     }
     out

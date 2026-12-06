@@ -1,9 +1,8 @@
 //! What the user must do to approve a review (spec §1.6, owner decisions
 //! D1 and D13).
 //!
-//! - Blind signing is a persistent setting, off by default. Once enabled it
-//!   stays on (D1); every blind request still shows the blind screen and can
-//!   be rejected.
+//! - Blind signing is a persistent setting, off by default. Once enabled it stays on (D1); every blind
+//!   request still shows the blind screen and can be rejected.
 //! - The Sui generic view is allowed with blind signing off (D13).
 
 /// Pref key in `vault.prefs`.
@@ -54,8 +53,7 @@ pub fn confirmation(review: &super::Review, setting: BlindSign) -> Confirm {
 }
 
 /// Shown when a blind request arrives with the setting off.
-pub const BLIND_OFF_MESSAGE: &str =
-    "Blind signing is off.\nThis request could not be decoded, so it was refused.\nTo allow it: Crypto menu > Blind signing.";
+pub const BLIND_OFF_MESSAGE: &str = "Blind signing is off.\nThis request could not be decoded, so it was refused.\nTo allow it: Crypto menu > Blind signing.";
 
 #[cfg(test)]
 mod tests {

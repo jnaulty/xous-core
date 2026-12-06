@@ -5,10 +5,10 @@
 //! - Displaying signed transactions for external broadcast
 //! - Displaying signed messages
 
-use crate::crypto::error::{CryptoError, Result};
-
 #[cfg(feature = "crypto-wallet")]
 use qrcode::QrCode;
+
+use crate::crypto::error::{CryptoError, Result};
 
 /// Generate a QR code as a 2D boolean array
 /// Returns (data, width) where data is row-major boolean array
@@ -21,9 +21,7 @@ pub fn generate_qr(data: &str) -> Result<(Vec<bool>, usize)> {
     let width = code.width();
 
     // Convert to boolean array (true = black/dark module)
-    let bits: Vec<bool> = matrix.iter()
-        .map(|color| matches!(color, qrcode::Color::Dark))
-        .collect();
+    let bits: Vec<bool> = matrix.iter().map(|color| matches!(color, qrcode::Color::Dark)).collect();
 
     Ok((bits, width))
 }
@@ -34,10 +32,7 @@ pub fn generate_qr_ascii(data: &str) -> Result<String> {
     let code = QrCode::new(data.as_bytes())
         .map_err(|e| CryptoError::Qr(format!("Failed to generate QR code: {:?}", e)))?;
 
-    Ok(code.render::<char>()
-        .quiet_zone(false)
-        .module_dimensions(2, 1)
-        .build())
+    Ok(code.render::<char>().quiet_zone(false).module_dimensions(2, 1).build())
 }
 
 #[cfg(not(feature = "crypto-wallet"))]

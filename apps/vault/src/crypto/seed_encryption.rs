@@ -2,15 +2,17 @@
 //
 // Provides secure encryption of BIP39 seed phrases using the user's basis password
 
-use crate::crypto::error::{CryptoError, Result};
-use chacha20poly1305::{
-    aead::{Aead, KeyInit, Payload},
-    ChaCha20Poly1305, Nonce,
-};
-use argon2::{Argon2, ParamsBuilder, Version};
-use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 use std::convert::TryInto;
+
+use argon2::{Argon2, ParamsBuilder, Version};
+use chacha20poly1305::{
+    ChaCha20Poly1305, Nonce,
+    aead::{Aead, KeyInit, Payload},
+};
 use rand_core::{OsRng, RngCore};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
+
+use crate::crypto::error::{CryptoError, Result};
 
 /// Storage/format version. Bound into the AEAD associated data so it can't be
 /// silently downgraded.
@@ -58,7 +60,7 @@ pub struct Argon2Params {
 impl Default for Argon2Params {
     fn default() -> Self {
         Argon2Params {
-            memory_cost: 19456,  // 19 MiB
+            memory_cost: 19456, // 19 MiB
             time_cost: 2,
             parallelism: 1,
         }
@@ -69,7 +71,7 @@ impl Argon2Params {
     /// Low-security parameters for testing
     pub fn test() -> Self {
         Argon2Params {
-            memory_cost: 256,  // 256 KiB
+            memory_cost: 256, // 256 KiB
             time_cost: 1,
             parallelism: 1,
         }
@@ -79,8 +81,8 @@ impl Argon2Params {
     /// Uses OWASP recommendations for password hashing
     pub fn production() -> Self {
         Argon2Params {
-            memory_cost: 47104,  // 46 MiB (OWASP minimum recommendation)
-            time_cost: 3,        // 3 iterations
+            memory_cost: 47104, // 46 MiB (OWASP minimum recommendation)
+            time_cost: 3,       // 3 iterations
             parallelism: 1,
         }
     }
@@ -108,7 +110,7 @@ impl Argon2Params {
     /// fine on a host, too large for Precursor hardware.
     pub fn high_security() -> Self {
         Argon2Params {
-            memory_cost: 65536,  // 64 MiB
+            memory_cost: 65536, // 64 MiB
             time_cost: 4,
             parallelism: 1,
         }
@@ -125,11 +127,7 @@ impl SeedEncryption {
     }
 
     /// Encrypt with custom Argon2 parameters
-    pub fn encrypt_with_params(
-        seed: &[u8],
-        password: &str,
-        params: Argon2Params,
-    ) -> Result<EncryptedSeed> {
+    pub fn encrypt_with_params(seed: &[u8], password: &str, params: Argon2Params) -> Result<EncryptedSeed> {
         // Generate random salt
         let mut salt = [0u8; 16];
         OsRng.fill_bytes(&mut salt);
@@ -150,22 +148,13 @@ impl SeedEncryption {
             .encrypt(nonce, Payload { msg: seed, aad: &aad })
             .map_err(|_| CryptoError::EncryptionError)?;
 
-        Ok(EncryptedSeed {
-            salt,
-            nonce: nonce_bytes,
-            ciphertext,
-            argon2_params: params,
-        })
+        Ok(EncryptedSeed { salt, nonce: nonce_bytes, ciphertext, argon2_params: params })
     }
 
     /// Decrypt seed with password
     pub fn decrypt(encrypted: &EncryptedSeed, password: &str) -> Result<SeedBytes> {
         // Derive decryption key using stored salt and parameters
-        let key = Self::derive_key(
-            password.as_bytes(),
-            &encrypted.salt,
-            &encrypted.argon2_params,
-        )?;
+        let key = Self::derive_key(password.as_bytes(), &encrypted.salt, &encrypted.argon2_params)?;
 
         // Decrypt seed using ChaCha20-Poly1305. The AAD reconstructs the header,
         // so a tampered salt/nonce/params makes the tag check fail here.
@@ -192,11 +181,7 @@ impl SeedEncryption {
             .build()
             .map_err(|e| CryptoError::Other(format!("Argon2 params error: {:?}", e)))?;
 
-        let argon2 = Argon2::new(
-            argon2::Algorithm::Argon2id,
-            Version::V0x13,
-            argon2_params,
-        );
+        let argon2 = Argon2::new(argon2::Algorithm::Argon2id, Version::V0x13, argon2_params);
 
         let mut key = Zeroizing::new([0u8; 32]);
         argon2
@@ -219,21 +204,13 @@ pub struct SeedBytes {
 }
 
 impl SeedBytes {
-    pub fn from_vec(data: Vec<u8>) -> Self {
-        SeedBytes { data }
-    }
+    pub fn from_vec(data: Vec<u8>) -> Self { SeedBytes { data } }
 
-    pub fn as_slice(&self) -> &[u8] {
-        &self.data
-    }
+    pub fn as_slice(&self) -> &[u8] { &self.data }
 
-    pub fn len(&self) -> usize {
-        self.data.len()
-    }
+    pub fn len(&self) -> usize { self.data.len() }
 
-    pub fn is_empty(&self) -> bool {
-        self.data.is_empty()
-    }
+    pub fn is_empty(&self) -> bool { self.data.is_empty() }
 }
 
 impl core::fmt::Debug for SeedBytes {
@@ -314,11 +291,7 @@ impl EncryptedSeed {
             salt,
             nonce,
             ciphertext,
-            argon2_params: Argon2Params {
-                memory_cost,
-                time_cost,
-                parallelism,
-            },
+            argon2_params: Argon2Params { memory_cost, time_cost, parallelism },
         })
     }
 }
@@ -332,12 +305,7 @@ mod tests {
         let seed = b"test seed data that should be encrypted";
         let password = "secure_password_123";
 
-        let encrypted = SeedEncryption::encrypt_with_params(
-            seed,
-            password,
-            Argon2Params::test(),
-        )
-        .unwrap();
+        let encrypted = SeedEncryption::encrypt_with_params(seed, password, Argon2Params::test()).unwrap();
 
         let decrypted = SeedEncryption::decrypt(&encrypted, password).unwrap();
         assert_eq!(decrypted.as_slice(), seed);
@@ -348,12 +316,7 @@ mod tests {
         let seed = b"test seed";
         let password = "correct_password";
 
-        let encrypted = SeedEncryption::encrypt_with_params(
-            seed,
-            password,
-            Argon2Params::test(),
-        )
-        .unwrap();
+        let encrypted = SeedEncryption::encrypt_with_params(seed, password, Argon2Params::test()).unwrap();
 
         assert!(SeedEncryption::decrypt(&encrypted, "wrong_password").is_err());
     }
@@ -363,12 +326,7 @@ mod tests {
         let seed = b"test seed for serialization";
         let password = "password123";
 
-        let encrypted = SeedEncryption::encrypt_with_params(
-            seed,
-            password,
-            Argon2Params::test(),
-        )
-        .unwrap();
+        let encrypted = SeedEncryption::encrypt_with_params(seed, password, Argon2Params::test()).unwrap();
 
         let bytes = encrypted.to_bytes();
         let deserialized = EncryptedSeed::from_bytes(&bytes).unwrap();
@@ -411,12 +369,7 @@ mod tests {
         let seed = b"test seed";
         let password = "correct_password";
 
-        let encrypted = SeedEncryption::encrypt_with_params(
-            seed,
-            password,
-            Argon2Params::test(),
-        )
-        .unwrap();
+        let encrypted = SeedEncryption::encrypt_with_params(seed, password, Argon2Params::test()).unwrap();
 
         assert!(SeedEncryption::verify_password(&encrypted, password));
         assert!(!SeedEncryption::verify_password(&encrypted, "wrong"));

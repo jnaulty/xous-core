@@ -98,7 +98,9 @@ impl EthRpcClient {
         response.get("result").cloned().ok_or_else(|| CryptoError::RpcError(format!("{}: no result", method)))
     }
 
-    pub fn chain_id(&self) -> Result<u64> { Ok(parse_quantity(&self.call("eth_chainId", json!([]))?)? as u64) }
+    pub fn chain_id(&self) -> Result<u64> {
+        Ok(parse_quantity(&self.call("eth_chainId", json!([]))?)? as u64)
+    }
 
     /// Next nonce for `address`, counting pending transactions.
     pub fn nonce(&self, address: &str) -> Result<u64> {
@@ -115,7 +117,9 @@ impl EthRpcClient {
         parse_quantity(&block["baseFeePerGas"])
     }
 
-    pub fn max_priority_fee(&self) -> Result<u128> { parse_quantity(&self.call("eth_maxPriorityFeePerGas", json!([]))?) }
+    pub fn max_priority_fee(&self) -> Result<u128> {
+        parse_quantity(&self.call("eth_maxPriorityFeePerGas", json!([]))?)
+    }
 
     pub fn estimate_gas(&self, from: &str, to: &str, value: u128) -> Result<u64> {
         let tx = json!({ "from": from, "to": to, "value": format!("0x{:x}", value) });

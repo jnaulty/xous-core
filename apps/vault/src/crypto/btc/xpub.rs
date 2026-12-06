@@ -13,8 +13,8 @@ use sha2::Sha512;
 
 use super::address::BtcNetwork;
 use super::message::sha256d;
-use crate::crypto::error::{CryptoError, Result};
 use crate::crypto::ExtendedKey;
+use crate::crypto::error::{CryptoError, Result};
 
 /// Version bytes (BIP-32): mainnet "xpub", every test network "tpub".
 pub const VERSION_XPUB: [u8; 4] = [0x04, 0x88, 0xB2, 0x1E];
@@ -109,7 +109,8 @@ impl Xpub {
         let parent = PublicKey::from_sec1_bytes(&self.public_key).map_err(|_| CryptoError::InvalidKey)?;
         let mut cur = index;
         for _ in 0..4 {
-            let mut mac = Hmac::<Sha512>::new_from_slice(&self.chain_code).map_err(|_| CryptoError::InvalidKey)?;
+            let mut mac =
+                Hmac::<Sha512>::new_from_slice(&self.chain_code).map_err(|_| CryptoError::InvalidKey)?;
             mac.update(&self.public_key);
             mac.update(&cur.to_be_bytes());
             let r = mac.finalize().into_bytes();
@@ -182,16 +183,27 @@ pub fn descriptor(master_fp: [u8; 4], network: BtcNetwork, account: u32, xpub: &
 /// BIP-380 descriptor checksum (8 characters), None if `desc` has a
 /// character outside the descriptor character set.
 pub fn descriptor_checksum(desc: &str) -> Option<String> {
-    const INPUT: &str = "0123456789()[],'/*abcdefgh@:$%{}IJKLMNOPQRSTUVWXYZ&+-.;<=>?!^_|~ijklmnopqrstuvwxyzABCDEFGH`#\"\\ ";
+    const INPUT: &str =
+        "0123456789()[],'/*abcdefgh@:$%{}IJKLMNOPQRSTUVWXYZ&+-.;<=>?!^_|~ijklmnopqrstuvwxyzABCDEFGH`#\"\\ ";
     const CHECK: &[u8; 32] = b"qpzry9x8gf2tvdw0s3jn54khce6mua7l";
     fn polymod(c: u64, val: u64) -> u64 {
         let c0 = c >> 35;
         let mut c = ((c & 0x7_ffff_ffff) << 5) ^ val;
-        if c0 & 1 != 0 { c ^= 0xf5dee51989; }
-        if c0 & 2 != 0 { c ^= 0xa9fdca3312; }
-        if c0 & 4 != 0 { c ^= 0x1bab10e32d; }
-        if c0 & 8 != 0 { c ^= 0x3706b1677a; }
-        if c0 & 16 != 0 { c ^= 0x644d626ffd; }
+        if c0 & 1 != 0 {
+            c ^= 0xf5dee51989;
+        }
+        if c0 & 2 != 0 {
+            c ^= 0xa9fdca3312;
+        }
+        if c0 & 4 != 0 {
+            c ^= 0x1bab10e32d;
+        }
+        if c0 & 8 != 0 {
+            c ^= 0x3706b1677a;
+        }
+        if c0 & 16 != 0 {
+            c ^= 0x644d626ffd;
+        }
         c
     }
     let (mut c, mut cls, mut clscount) = (1u64, 0u64, 0);
@@ -223,10 +235,7 @@ mod tests {
     #[test]
     fn checksum_known_vector() {
         // BIP-380 example (also Bitcoin Core's descriptor_tests).
-        assert_eq!(
-            descriptor_checksum("raw(deadbeef)").as_deref(),
-            Some("89f8spxm")
-        );
+        assert_eq!(descriptor_checksum("raw(deadbeef)").as_deref(), Some("89f8spxm"));
         assert!(descriptor_checksum("wpkh(é)").is_none());
     }
 }

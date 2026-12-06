@@ -20,9 +20,9 @@
 
 use std::convert::TryInto;
 
-use super::address::{encode_segwit, BtcNetwork};
-use super::message::{sha256d, write_compact_size, write_var_bytes, BtcSigner};
-use super::xpub::{Xpub, MAX_INDEX};
+use super::address::{BtcNetwork, encode_segwit};
+use super::message::{BtcSigner, sha256d, write_compact_size, write_var_bytes};
+use super::xpub::{MAX_INDEX, Xpub};
 use crate::crypto::error::{CryptoError, Result};
 
 const MAGIC: &[u8; 5] = b"psbt\xff";
@@ -46,7 +46,8 @@ const OUT_BIP32_DERIVATION: u8 = 0x02;
 const IN_FINAL_SCRIPTSIG: u8 = 0x07;
 const IN_FINAL_SCRIPTWITNESS: u8 = 0x08;
 /// Input entries a finalizer clears (BIP-174: all but UTXOs, finals, unknowns).
-const IN_CLEARED_ON_FINALIZE: &[u8] = &[0x02, 0x03, 0x04, 0x05, 0x06, 0x0a, 0x0b, 0x0c, 0x0d, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18];
+const IN_CLEARED_ON_FINALIZE: &[u8] =
+    &[0x02, 0x03, 0x04, 0x05, 0x06, 0x0a, 0x0b, 0x0c, 0x0d, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18];
 
 /// Fee above which the review needs a typed "yes" (0.002 BTC).
 pub const FEE_TYPED_ABOVE: u64 = 200_000;
@@ -123,13 +124,17 @@ impl<'a> Reader<'a> {
         self.p = end;
         Ok(s)
     }
+
     fn u8(&mut self) -> std::result::Result<u8, PsbtError> { Ok(self.take(1)?[0]) }
+
     fn u32(&mut self) -> std::result::Result<u32, PsbtError> {
         Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()))
     }
+
     fn u64(&mut self) -> std::result::Result<u64, PsbtError> {
         Ok(u64::from_le_bytes(self.take(8)?.try_into().unwrap()))
     }
+
     /// Minimal CompactSize only.
     fn compact(&mut self) -> std::result::Result<u64, PsbtError> {
         let n = match self.u8()? {
@@ -158,6 +163,7 @@ impl<'a> Reader<'a> {
         };
         Ok(n)
     }
+
     fn var_bytes(&mut self) -> std::result::Result<&'a [u8], PsbtError> {
         let n = self.compact()?;
         if n > self.b.len() as u64 {
@@ -165,6 +171,7 @@ impl<'a> Reader<'a> {
         }
         self.take(n as usize)
     }
+
     fn done(&self) -> bool { self.p == self.b.len() }
 }
 
@@ -369,7 +376,9 @@ impl Psbt {
         }
         // Single-byte keys for the input fields we read.
         for m in &inputs {
-            for t in [IN_NON_WITNESS_UTXO, IN_WITNESS_UTXO, IN_SIGHASH, IN_FINAL_SCRIPTSIG, IN_FINAL_SCRIPTWITNESS] {
+            for t in
+                [IN_NON_WITNESS_UTXO, IN_WITNESS_UTXO, IN_SIGHASH, IN_FINAL_SCRIPTSIG, IN_FINAL_SCRIPTWITNESS]
+            {
                 if m.iter().any(|(k, _)| k.first() == Some(&t) && k.len() != 1) {
                     return Err(PsbtError::Malformed("bad input key"));
                 }
@@ -441,7 +450,9 @@ pub fn script_address(spk: &[u8], network: BtcNetwork) -> Option<String> {
         [0x00, 0x14, rest @ ..] if rest.len() == 20 => encode_segwit(network, 0, rest).ok(),
         [0x00, 0x20, rest @ ..] if rest.len() == 32 => encode_segwit(network, 0, rest).ok(),
         [0x51, 0x20, rest @ ..] if rest.len() == 32 => encode_segwit(network, 1, rest).ok(),
-        [0x76, 0xa9, 0x14, h @ .., 0x88, 0xac] if h.len() == 20 => Some(base58check(network.p2pkh_version(), h)),
+        [0x76, 0xa9, 0x14, h @ .., 0x88, 0xac] if h.len() == 20 => {
+            Some(base58check(network.p2pkh_version(), h))
+        }
         [0xa9, 0x14, h @ .., 0x87] if h.len() == 20 => Some(base58check(network.p2sh_version(), h)),
         _ => None,
     }
@@ -495,7 +506,8 @@ impl OurKeys {
             if v[..4] != self.master_fingerprint {
                 continue;
             }
-            let path: Vec<u32> = v[4..].chunks(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+            let path: Vec<u32> =
+                v[4..].chunks(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
             if path[0] != 84 | H || path[1] != self.coin_type | H || path[2] != self.account | H {
                 continue;
             }
@@ -616,7 +628,13 @@ pub fn review(p: &Psbt, keys: &OurKeys, network: BtcNetwork) -> std::result::Res
         total_in = total_in.checked_add(utxo.value).ok_or(PsbtError::Malformed("amount overflow"))?;
         let mut txid = txin.prev_txid;
         txid.reverse();
-        inputs.push(InputView { prevout: format!("{}:{}", hex::encode(txid), txin.vout), value: utxo.value, ours, already_final: final_, path });
+        inputs.push(InputView {
+            prevout: format!("{}:{}", hex::encode(txid), txin.vout),
+            value: utxo.value,
+            ours,
+            already_final: final_,
+            path,
+        });
     }
     if to_sign.is_empty() {
         return Err(PsbtError::NoInputsOurs);
@@ -653,12 +671,19 @@ pub fn review(p: &Psbt, keys: &OurKeys, network: BtcNetwork) -> std::result::Res
     if send > 0 && fee.saturating_mul(10) > send {
         warnings.push("Network fee is more than 10% of the amount sent".into());
     }
-    let far: Vec<u32> = outputs.iter().filter_map(|o| o.path).filter(|&(_, i)| i > CHANGE_INDEX_WARN).map(|(_, i)| i).collect();
+    let far: Vec<u32> = outputs
+        .iter()
+        .filter_map(|o| o.path)
+        .filter(|&(_, i)| i > CHANGE_INDEX_WARN)
+        .map(|(_, i)| i)
+        .collect();
     if let Some(i) = far.iter().max() {
-        warnings.push(format!("Change goes to address #{}, far past any used one: wallets may not find it", i));
+        warnings
+            .push(format!("Change goes to address #{}, far past any used one: wallets may not find it", i));
     }
     if fee > FEE_TYPED_ABOVE {
-        warnings.push(format!("HIGH NETWORK FEE: {}", format!("{} BTC", super::units::format_sats_as_btc(fee))));
+        warnings
+            .push(format!("HIGH NETWORK FEE: {}", format!("{} BTC", super::units::format_sats_as_btc(fee))));
     }
     Ok(PsbtReview {
         inputs,
@@ -688,7 +713,14 @@ pub fn render(r: &PsbtReview, network: BtcNetwork) -> String {
     s.push_str(&format!("Network: {}\n\n", network.name()));
     s.push_str(&format!("You send: {}\n", format_btc(r.send)));
     let rate10 = if r.vsize > 0 { r.fee.saturating_mul(10) / r.vsize } else { 0 };
-    s.push_str(&format!("Network fee: {}\n({} sats, ~{}.{} sat/vB, ~{} vB)\n", format_btc(r.fee), r.fee, rate10 / 10, rate10 % 10, r.vsize));
+    s.push_str(&format!(
+        "Network fee: {}\n({} sats, ~{}.{} sat/vB, ~{} vB)\n",
+        format_btc(r.fee),
+        r.fee,
+        rate10 / 10,
+        rate10 % 10,
+        r.vsize
+    ));
     if r.change > 0 {
         s.push_str(&format!("Change back to you: {}\n", format_btc(r.change)));
     }
@@ -778,7 +810,8 @@ pub fn sign(
 ) -> Result<Signed> {
     let mut sigs = Vec::new();
     for &i in &rv.to_sign {
-        let (chain, index) = rv.inputs[i].path.ok_or_else(|| CryptoError::Other("input without a path".into()))?;
+        let (chain, index) =
+            rv.inputs[i].path.ok_or_else(|| CryptoError::Other("input without a path".into()))?;
         let signer = key_for(chain, index)?;
         // The derived key must own the input the review matched.
         let spk = p.input_utxo(i).map_err(|e| CryptoError::Other(e.code().into()))?.script_pubkey;

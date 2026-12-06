@@ -18,10 +18,12 @@ pub fn parse_btc_to_sats(s: &str) -> Result<u64, &'static str> {
     if frac_part.len() > 8 {
         return Err("Too many decimal places (max 8)");
     }
-    let int_val: u64 = if int_part.is_empty() { 0 } else { int_part.parse().map_err(|_| "Amount too large")? };
+    let int_val: u64 =
+        if int_part.is_empty() { 0 } else { int_part.parse().map_err(|_| "Amount too large")? };
     let mut frac_digits = [b'0'; 8];
     frac_digits[..frac_part.len()].copy_from_slice(frac_part.as_bytes());
-    let frac_val: u64 = core::str::from_utf8(&frac_digits).unwrap().parse().map_err(|_| "Invalid amount format")?;
+    let frac_val: u64 =
+        core::str::from_utf8(&frac_digits).unwrap().parse().map_err(|_| "Invalid amount format")?;
     int_val.checked_mul(SATS_PER_BTC).and_then(|w| w.checked_add(frac_val)).ok_or("Amount too large")
 }
 

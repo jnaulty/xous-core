@@ -5,10 +5,8 @@
 //!
 //! Rules every decoder follows (spec §0):
 //! 1. Decode the bytes that get signed; host metadata never names anything.
-//! 2. Value-moving fields (recipient, spender, amount, fee, coin types) are
-//!    always shown and never truncated.
-//! 3. Coverage is explicit: every review ends with Fully decoded / Generic
-//!    view / BLIND.
+//! 2. Value-moving fields (recipient, spender, amount, fee, coin types) are always shown and never truncated.
+//! 3. Coverage is explicit: every review ends with Fully decoded / Generic view / BLIND.
 //!
 //! Everything here is pure (no Xous deps) so `crypto-tests` can include it.
 
@@ -61,7 +59,9 @@ pub enum Badge {
     UnknownToken,
     Upgradeable,
     /// Signature / approval stays valid for this many days.
-    LongLived { days: u64 },
+    LongLived {
+        days: u64,
+    },
     SponsoredGas,
     UnknownChain(u64),
     ValueToContract,
@@ -75,7 +75,9 @@ pub enum Badge {
     Irreversible,
     WholeGasCoin,
     /// A pack entry used here is past its validity (D3); None = clock unset.
-    OldPack { days: Option<u64> },
+    OldPack {
+        days: Option<u64>,
+    },
     /// The tx calls an older version of a protocol (D10).
     NewerVersion(String),
     /// A pack marks this call high-risk.
@@ -131,7 +133,9 @@ impl Badge {
             Badge::OldPack { days: Some(d) } => {
                 format!("OLD PACK: expired {} days ago, labels may be out of date", d)
             }
-            Badge::OldPack { days: None } => "OLD PACK: device clock not set, labels may be out of date".into(),
+            Badge::OldPack { days: None } => {
+                "OLD PACK: device clock not set, labels may be out of date".into()
+            }
             Badge::NewerVersion(p) => format!("Newer version of {} exists", p),
             Badge::HighRisk => "HIGH RISK (per pack)".into(),
             Badge::PackMismatch => "Pack entry does not match call".into(),

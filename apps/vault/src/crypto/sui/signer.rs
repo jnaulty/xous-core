@@ -3,19 +3,20 @@
 //! This module provides signing functionality for Sui transactions and messages
 //! using Ed25519 keys derived from BIP32 hierarchical deterministic wallets.
 
-use crate::crypto::error::{CryptoError, Result};
-use crate::crypto::bip32::ExtendedKey;
-use crate::crypto::signing::Signer;
+use std::borrow::Cow;
 
-use sui_crypto::ed25519::Ed25519PrivateKey;
 // `Signer` provides the low-level `try_sign` (raw bytes); `SuiSigner` provides
 // `sign_transaction` / `sign_personal_message`, which wrap the message in the
 // correct Sui intent and hash it (Blake2b256(intent || bcs)) before signing.
 // Both are brought into scope anonymously for their methods.
 use sui_crypto::Signer as _;
 use sui_crypto::SuiSigner as _;
+use sui_crypto::ed25519::Ed25519PrivateKey;
 use sui_sdk_types::{Address, Ed25519PublicKey, PersonalMessage, Transaction, UserSignature};
-use std::borrow::Cow;
+
+use crate::crypto::bip32::ExtendedKey;
+use crate::crypto::error::{CryptoError, Result};
+use crate::crypto::signing::Signer;
 
 /// Sui Ed25519 signer that derives keys from BIP32 seed
 pub struct SuiEd25519Signer {
@@ -34,8 +35,7 @@ impl SuiEd25519Signer {
     /// * `key` - BIP32 extended key (should be derived as Ed25519)
     pub fn new(key: &ExtendedKey) -> Result<Self> {
         // Get the private key bytes (should be 32 bytes for Ed25519)
-        let private_key_bytes = key.key.private_key()
-            .ok_or(CryptoError::InvalidKey)?;
+        let private_key_bytes = key.key.private_key().ok_or(CryptoError::InvalidKey)?;
 
         // Create sui-crypto Ed25519 private key
         let private_key = Ed25519PrivateKey::new(*private_key_bytes);
@@ -45,8 +45,8 @@ impl SuiEd25519Signer {
 
         // Derive Sui address from public key
         // Sui addresses are Blake2b hash of (0x00 || public_key_bytes)
-        use blake2::{Blake2b, Digest};
         use blake2::digest::consts::U32;
+        use blake2::{Blake2b, Digest};
 
         let mut hasher = Blake2b::<U32>::new();
         hasher.update(&[0x00]); // Ed25519 signature scheme flag
@@ -57,11 +57,7 @@ impl SuiEd25519Signer {
         address_bytes.copy_from_slice(&hash[..32]);
         let address = Address::new(address_bytes);
 
-        Ok(Self {
-            private_key,
-            public_key,
-            address,
-        })
+        Ok(Self { private_key, public_key, address })
     }
 
     /// Sign a Sui transaction, returning a network-valid `UserSignature`.
@@ -71,7 +67,8 @@ impl SuiEd25519Signer {
     /// old code did) produces signatures the fullnode rejects, so all transaction
     /// signing MUST go through this method.
     pub fn sign_transaction(&self, transaction: &Transaction) -> Result<UserSignature> {
-        self.private_key.sign_transaction(transaction)
+        self.private_key
+            .sign_transaction(transaction)
             .map_err(|e| CryptoError::SigningError(format!("Signing failed: {:?}", e)))
     }
 
@@ -81,7 +78,8 @@ impl SuiEd25519Signer {
     /// giving domain separation from transaction signatures.
     pub fn sign_personal_message(&self, message: &[u8]) -> Result<UserSignature> {
         let personal_message = PersonalMessage(Cow::Borrowed(message));
-        self.private_key.sign_personal_message(&personal_message)
+        self.private_key
+            .sign_personal_message(&personal_message)
             .map_err(|e| CryptoError::SigningError(format!("Signing failed: {:?}", e)))
     }
 
@@ -91,24 +89,19 @@ impl SuiEd25519Signer {
     /// intent digest (see [`sign_transaction`] / [`sign_personal_message`]). Kept
     /// only for low-level/test use where the caller controls the message framing.
     pub fn sign_raw_to_user_signature(&self, message: &[u8]) -> Result<UserSignature> {
-        self.private_key.try_sign(message)
+        self.private_key
+            .try_sign(message)
             .map_err(|e| CryptoError::SigningError(format!("Signing failed: {:?}", e)))
     }
 
     /// Get the Sui address as a string
-    pub fn address_string(&self) -> String {
-        self.address.to_string()
-    }
+    pub fn address_string(&self) -> String { self.address.to_string() }
 
     /// Get the Sui address
-    pub fn sui_address(&self) -> &Address {
-        &self.address
-    }
+    pub fn sui_address(&self) -> &Address { &self.address }
 
     /// Get the public key
-    pub fn ed25519_public_key(&self) -> &Ed25519PublicKey {
-        &self.public_key
-    }
+    pub fn ed25519_public_key(&self) -> &Ed25519PublicKey { &self.public_key }
 }
 
 impl Signer for SuiEd25519Signer {
@@ -119,19 +112,14 @@ impl Signer for SuiEd25519Signer {
         let user_sig = self.sign_raw_to_user_signature(message)?;
 
         // Serialize signature with BCS
-        bcs::to_bytes(&user_sig)
-            .map_err(|_| CryptoError::SerializationError)
+        bcs::to_bytes(&user_sig).map_err(|_| CryptoError::SerializationError)
     }
 
     /// Get the public key (32 bytes for Ed25519)
-    fn public_key(&self) -> Result<Vec<u8>> {
-        Ok(self.public_key.as_bytes().to_vec())
-    }
+    fn public_key(&self) -> Result<Vec<u8>> { Ok(self.public_key.as_bytes().to_vec()) }
 
     /// Get the Sui address as a string
-    fn address(&self) -> Result<String> {
-        Ok(self.address_string())
-    }
+    fn address(&self) -> Result<String> { Ok(self.address_string()) }
 }
 
 #[cfg(test)]
@@ -148,11 +136,9 @@ mod tests {
         let key = ExtendedKey::from_seed(&test_seed, KeyDerivationType::Ed25519)
             .expect("Failed to create root key");
 
-        let derived = key.derive_path("m/44'/784'/0'/0'/0'")
-            .expect("Failed to derive key");
+        let derived = key.derive_path("m/44'/784'/0'/0'/0'").expect("Failed to derive key");
 
-        let signer = SuiEd25519Signer::new(&derived)
-            .expect("Failed to create signer");
+        let signer = SuiEd25519Signer::new(&derived).expect("Failed to create signer");
 
         // Verify we can get an address
         let address = signer.address().expect("Failed to get address");
@@ -180,6 +166,7 @@ mod tests {
         // the SDK's canonical Ed25519PublicKey::derive_address(). Standard mnemonic
         // + Sui path so the printed value can also be cross-checked externally.
         use bip39::Mnemonic;
+
         use crate::crypto::{Chain, KeyDerivationType};
 
         let mnemonic = Mnemonic::parse(
@@ -202,9 +189,10 @@ mod tests {
     fn test_personal_message_signature_is_network_valid() {
         // Regression test: a personal-message signature must verify against the
         // SDK verifier using the PersonalMessage intent digest.
+        use std::borrow::Cow;
+
         use sui_crypto::{SuiVerifier, UserSignatureVerifier};
         use sui_sdk_types::PersonalMessage;
-        use std::borrow::Cow;
 
         let test_seed = [0u8; 64];
         let key = ExtendedKey::from_seed(&test_seed, KeyDerivationType::Ed25519).unwrap();

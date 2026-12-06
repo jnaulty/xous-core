@@ -4,8 +4,7 @@
 //! `ObjectReference` (owned / immutable inputs, receiving inputs, gas coins).
 //! An object is accepted only if
 //!   - its BCS decodes and re-encodes byte-for-byte,
-//!   - `Object::digest()` (Blake2b-256 over `"Object::" || BCS(object)`)
-//!     equals the reference's digest, and
+//!   - `Object::digest()` (Blake2b-256 over `"Object::" || BCS(object)`) equals the reference's digest, and
 //!   - its id and version equal the reference's.
 //! Anything else (unknown id, duplicate, wrong digest / version) is an attack,
 //! not a degraded mode: the whole request is refused (`object_mismatch`).
@@ -69,7 +68,8 @@ pub fn verify_objects(
     for (i, bytes) in objects_bcs.iter().enumerate() {
         let object: Object = bcs::from_bytes(bytes)
             .map_err(|_| SuiClearError::ObjectMismatch(format!("object {} does not decode", i)))?;
-        let again = bcs::to_bytes(&object).map_err(|_| SuiClearError::ObjectMismatch(format!("object {}", i)))?;
+        let again =
+            bcs::to_bytes(&object).map_err(|_| SuiClearError::ObjectMismatch(format!("object {}", i)))?;
         if &again != bytes {
             return Err(SuiClearError::ObjectMismatch(format!("object {} is not canonical BCS", i)));
         }
@@ -104,8 +104,9 @@ pub fn verify_objects(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use sui_sdk_types::{Digest, MoveStruct};
+
+    use super::*;
 
     fn coin_obj(id: Address, balance: u64) -> Object {
         let mut contents = id.inner().to_vec();

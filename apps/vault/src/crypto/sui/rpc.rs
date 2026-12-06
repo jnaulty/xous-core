@@ -10,10 +10,11 @@
 //! `get_gas_objects`, `get_reference_gas_price`, `execute_transaction`) is
 //! preserved; only the wire protocol changed.
 
-use crate::crypto::error::{CryptoError, Result};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use ureq;
+
+use crate::crypto::error::{CryptoError, Result};
 
 /// Sui network selection
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,15 +54,11 @@ impl SuiNetwork {
     }
 
     /// Get all available networks as a list of names
-    pub fn all_names() -> Vec<&'static str> {
-        vec!["Mainnet", "Testnet", "Devnet"]
-    }
+    pub fn all_names() -> Vec<&'static str> { vec!["Mainnet", "Testnet", "Devnet"] }
 }
 
 impl Default for SuiNetwork {
-    fn default() -> Self {
-        SuiNetwork::Mainnet
-    }
+    fn default() -> Self { SuiNetwork::Mainnet }
 }
 
 /// Represents a Sui coin/gas object
@@ -84,8 +81,7 @@ pub struct CoinObject {
 impl CoinObject {
     /// Get balance as u64
     pub fn balance_u64(&self) -> Result<u64> {
-        self.balance.parse::<u64>()
-            .map_err(|e| CryptoError::SuiError(format!("Invalid balance: {}", e)))
+        self.balance.parse::<u64>().map_err(|e| CryptoError::SuiError(format!("Invalid balance: {}", e)))
     }
 
     /// Format balance as SUI (converting from MIST)
@@ -98,9 +94,11 @@ impl CoinObject {
     /// Get short object ID (first 8 and last 8 chars)
     pub fn short_object_id(&self) -> String {
         if self.coin_object_id.len() > 20 {
-            format!("{}...{}",
+            format!(
+                "{}...{}",
                 &self.coin_object_id[..10],
-                &self.coin_object_id[self.coin_object_id.len()-8..])
+                &self.coin_object_id[self.coin_object_id.len() - 8..]
+            )
         } else {
             self.coin_object_id.clone()
         }
@@ -131,9 +129,7 @@ impl SuiRpcClient {
     /// # Arguments
     /// * `endpoint` - Sui fullnode RPC endpoint (e.g., "https://fullnode.mainnet.sui.io:443")
     pub fn new(endpoint: String) -> Self {
-        let agent = ureq::AgentBuilder::new()
-            .timeout(std::time::Duration::from_secs(30))
-            .build();
+        let agent = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(30)).build();
 
         Self { endpoint, agent }
     }
@@ -145,7 +141,8 @@ impl SuiRpcClient {
     /// inputs are controlled (hex addresses, fixed type strings, base64), so no
     /// untrusted interpolation occurs.
     fn graphql(&self, query: String) -> Result<Value> {
-        let response = self.agent
+        let response = self
+            .agent
             .post(&self.endpoint)
             .set("Content-Type", "application/json")
             .send_json(json!({ "query": query }))?;
@@ -158,7 +155,8 @@ impl SuiRpcClient {
             }
         }
 
-        response_json.get("data")
+        response_json
+            .get("data")
             .cloned()
             .ok_or_else(|| CryptoError::RpcError("Missing data in GraphQL response".into()))
     }
@@ -173,10 +171,7 @@ impl SuiRpcClient {
             address
         );
         let data = self.graphql(query)?;
-        let nodes = data["address"]["balances"]["nodes"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
+        let nodes = data["address"]["balances"]["nodes"].as_array().cloned().unwrap_or_default();
         let out: Vec<Value> = nodes
             .iter()
             .map(|n| {
@@ -254,8 +249,8 @@ impl SuiRpcClient {
     /// # Arguments
     /// * `tx_bytes` - BCS-serialized transaction data, base64-encoded.
     /// * `signatures` - Canonical Sui signatures (flag||sig||pubkey), base64-encoded.
-    /// * `_request_type` - Ignored (the old JSON-RPC `WaitForLocalExecution` knob
-    ///   has no GraphQL equivalent); kept for source compatibility.
+    /// * `_request_type` - Ignored (the old JSON-RPC `WaitForLocalExecution` knob has no GraphQL equivalent);
+    ///   kept for source compatibility.
     ///
     /// Returns `{ effects: { status, ... }, digest }` (status normalized to the
     /// lowercase "success"/"failure" the old callers expect).
@@ -265,11 +260,7 @@ impl SuiRpcClient {
         signatures: Vec<String>,
         _request_type: &str,
     ) -> Result<Value> {
-        let sigs = signatures
-            .iter()
-            .map(|s| format!("\"{}\"", s))
-            .collect::<Vec<_>>()
-            .join(", ");
+        let sigs = signatures.iter().map(|s| format!("\"{}\"", s)).collect::<Vec<_>>().join(", ");
         let query = format!(
             "mutation {{ executeTransaction(transactionDataBcs: \"{}\", signatures: [{}]) \
              {{ effects {{ status transactionDigest: digest }} }} }}",
@@ -292,10 +283,8 @@ impl SuiRpcClient {
 
     /// Get transaction effects by digest.
     pub fn get_transaction(&self, digest: &str) -> Result<Value> {
-        let query = format!(
-            "{{ transactionEffects(digest: \"{}\") {{ status executionError digest }} }}",
-            digest
-        );
+        let query =
+            format!("{{ transactionEffects(digest: \"{}\") {{ status executionError digest }} }}", digest);
         self.graphql(query)
     }
 
@@ -312,7 +301,7 @@ impl SuiRpcClient {
         let result = self.get_coins(
             address,
             Some("0x2::sui::SUI"), // SUI coin type
-            None,                   // No cursor (first page)
+            None,                  // No cursor (first page)
             limit,
         )?;
 
@@ -354,11 +343,7 @@ impl SuiRpcClient {
 
         // Add total balance
         let total_sui = total_mist as f64 / 1_000_000_000.0;
-        output.push_str(&format!(
-            "Total Balance: {:.9} SUI\n({} MIST)",
-            total_sui,
-            total_mist
-        ));
+        output.push_str(&format!("Total Balance: {:.9} SUI\n({} MIST)", total_sui, total_mist));
 
         Ok(output)
     }

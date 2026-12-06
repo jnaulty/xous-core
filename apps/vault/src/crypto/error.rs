@@ -85,55 +85,38 @@ impl fmt::Display for CryptoError {
 }
 
 impl From<bip39::Error> for CryptoError {
-    fn from(e: bip39::Error) -> Self {
-        CryptoError::Bip39Error(format!("{:?}", e))
-    }
+    fn from(e: bip39::Error) -> Self { CryptoError::Bip39Error(format!("{:?}", e)) }
 }
 
 impl From<k256::elliptic_curve::Error> for CryptoError {
-    fn from(e: k256::elliptic_curve::Error) -> Self {
-        CryptoError::Other(format!("k256 error: {:?}", e))
-    }
+    fn from(e: k256::elliptic_curve::Error) -> Self { CryptoError::Other(format!("k256 error: {:?}", e)) }
 }
 
 impl From<k256::ecdsa::Error> for CryptoError {
-    fn from(e: k256::ecdsa::Error) -> Self {
-        CryptoError::Other(format!("k256 ecdsa error: {:?}", e))
-    }
+    fn from(e: k256::ecdsa::Error) -> Self { CryptoError::Other(format!("k256 ecdsa error: {:?}", e)) }
 }
 
 #[cfg(feature = "ed25519")]
 impl From<ed25519_compact::Error> for CryptoError {
-    fn from(e: ed25519_compact::Error) -> Self {
-        CryptoError::Other(format!("ed25519 error: {:?}", e))
-    }
+    fn from(e: ed25519_compact::Error) -> Self { CryptoError::Other(format!("ed25519 error: {:?}", e)) }
 }
 
 #[cfg(feature = "crypto-wallet")]
 impl From<ureq::Error> for CryptoError {
-    fn from(e: ureq::Error) -> Self {
-        CryptoError::RpcError(format!("HTTP error: {}", e))
-    }
+    fn from(e: ureq::Error) -> Self { CryptoError::RpcError(format!("HTTP error: {}", e)) }
 }
 
 #[cfg(feature = "crypto-wallet")]
 impl From<serde_json::Error> for CryptoError {
-    fn from(e: serde_json::Error) -> Self {
-        CryptoError::RpcError(format!("JSON error: {}", e))
-    }
+    fn from(e: serde_json::Error) -> Self { CryptoError::RpcError(format!("JSON error: {}", e)) }
 }
 
 #[cfg(feature = "crypto-wallet")]
 impl From<bcs::Error> for CryptoError {
-    fn from(_e: bcs::Error) -> Self {
-        CryptoError::SerializationError
-    }
+    fn from(_e: bcs::Error) -> Self { CryptoError::SerializationError }
 }
 
 #[cfg(feature = "crypto-wallet")]
 impl From<std::io::Error> for CryptoError {
-    fn from(e: std::io::Error) -> Self {
-        CryptoError::RpcError(format!("IO error: {}", e))
-    }
+    fn from(e: std::io::Error) -> Self { CryptoError::RpcError(format!("IO error: {}", e)) }
 }
-

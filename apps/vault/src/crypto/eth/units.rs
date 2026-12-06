@@ -23,7 +23,8 @@ fn parse_fixed(s: &str, decimals: usize) -> Result<u128, &'static str> {
     if frac_part.len() > decimals {
         return Err("Too many decimal places");
     }
-    let int_val: u128 = if int_part.is_empty() { 0 } else { int_part.parse().map_err(|_| "Amount too large")? };
+    let int_val: u128 =
+        if int_part.is_empty() { 0 } else { int_part.parse().map_err(|_| "Amount too large")? };
     let mut frac_val: u128 = 0;
     for (i, c) in frac_part.bytes().enumerate() {
         let digit = (c - b'0') as u128;

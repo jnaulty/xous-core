@@ -11,8 +11,9 @@
 
 use std::convert::TryFrom;
 
-use super::u256::U256;
 use sha3::{Digest, Keccak256};
+
+use super::u256::U256;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AbiType {
@@ -82,7 +83,9 @@ impl AbiType {
             AbiType::Bytes => "bytes".into(),
             AbiType::String => "string".into(),
             AbiType::Array(t) => format!("{}[]", t.canonical()),
-            AbiType::Tuple(ts) => format!("({})", ts.iter().map(|t| t.canonical()).collect::<Vec<_>>().join(",")),
+            AbiType::Tuple(ts) => {
+                format!("({})", ts.iter().map(|t| t.canonical()).collect::<Vec<_>>().join(","))
+            }
         }
     }
 }
@@ -361,9 +364,7 @@ impl AbiValue {
         if let AbiValue::Address(a) = self { Some(*a) } else { None }
     }
 
-    pub fn as_uint(&self) -> Option<U256> {
-        if let AbiValue::Uint(v) = self { Some(*v) } else { None }
-    }
+    pub fn as_uint(&self) -> Option<U256> { if let AbiValue::Uint(v) = self { Some(*v) } else { None } }
 
     /// Signed value of an `intN` with N <= 64 (already range-checked).
     pub fn as_i64(&self) -> Option<i64> {
@@ -376,9 +377,7 @@ impl AbiValue {
         }
     }
 
-    pub fn as_bool(&self) -> Option<bool> {
-        if let AbiValue::Bool(b) = self { Some(*b) } else { None }
-    }
+    pub fn as_bool(&self) -> Option<bool> { if let AbiValue::Bool(b) = self { Some(*b) } else { None } }
 
     pub fn as_tuple(&self) -> Option<&[AbiValue]> {
         if let AbiValue::Tuple(v) = self { Some(v) } else { None }

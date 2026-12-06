@@ -5,10 +5,10 @@
 //! - Transaction building
 //! - RPC client for interacting with Sui fullnode
 
-pub mod signer;
 pub mod rpc;
+pub mod signer;
 pub mod transaction;
 
+pub use rpc::{CoinObject, GetCoinsResponse, SuiNetwork, SuiRpcClient};
 pub use signer::SuiEd25519Signer;
-pub use rpc::{SuiRpcClient, CoinObject, GetCoinsResponse, SuiNetwork};
-pub use transaction::{sign_transaction, parse_address, build_transfer_transaction};
+pub use transaction::{build_transfer_transaction, parse_address, sign_transaction};

@@ -2,12 +2,13 @@
 //
 // Implements BIP32 for secp256k1 (Bitcoin, Ethereum) and SLIP-0010 for Ed25519 (Solana, Sui)
 
-use crate::crypto::error::{CryptoError, Result};
 use hmac::{Hmac, Mac};
-use sha2::Sha512;
-use k256::{SecretKey, PublicKey, elliptic_curve::scalar::IsHigh};
 use k256::elliptic_curve::sec1::ToEncodedPoint;
+use k256::{PublicKey, SecretKey, elliptic_curve::scalar::IsHigh};
+use sha2::Sha512;
 use zeroize::{Zeroize, ZeroizeOnDrop};
+
+use crate::crypto::error::{CryptoError, Result};
 
 type HmacSha512 = Hmac<Sha512>;
 
@@ -42,9 +43,7 @@ pub enum KeyType {
 }
 
 impl KeyType {
-    pub fn is_private(&self) -> bool {
-        matches!(self, KeyType::Private(_))
-    }
+    pub fn is_private(&self) -> bool { matches!(self, KeyType::Private(_)) }
 
     pub fn private_key(&self) -> Option<&[u8; 32]> {
         match self {
@@ -112,8 +111,7 @@ impl ExtendedKey {
             KeyDerivationType::Ed25519 => b"ed25519 seed",
         };
 
-        let mut mac = HmacSha512::new_from_slice(curve_name)
-            .map_err(|_| CryptoError::InvalidKey)?;
+        let mut mac = HmacSha512::new_from_slice(curve_name).map_err(|_| CryptoError::InvalidKey)?;
         mac.update(seed);
         let result = mac.finalize().into_bytes();
 
@@ -125,8 +123,7 @@ impl ExtendedKey {
 
         // Validate key for secp256k1
         if derivation_type == KeyDerivationType::Secp256k1 {
-            let _ = SecretKey::from_bytes(&key_bytes.into())
-                .map_err(|_| CryptoError::InvalidKey)?;
+            let _ = SecretKey::from_bytes(&key_bytes.into()).map_err(|_| CryptoError::InvalidKey)?;
         }
 
         Ok(ExtendedKey {
@@ -144,9 +141,7 @@ impl ExtendedKey {
         let is_hardened = index >= 0x8000_0000;
 
         if !self.key.is_private() && is_hardened {
-            return Err(CryptoError::DerivationFailed(
-                "Cannot derive hardened child from public key".into()
-            ));
+            return Err(CryptoError::DerivationFailed("Cannot derive hardened child from public key".into()));
         }
 
         match self.derivation_type {
@@ -160,24 +155,22 @@ impl ExtendedKey {
 
         let is_hardened = index >= 0x8000_0000;
 
-        let private_key = self.key.private_key()
-            .ok_or(CryptoError::InvalidKey)?;
+        let private_key = self.key.private_key().ok_or(CryptoError::InvalidKey)?;
 
         // Index-independent parent material.
         let parent_secret = SecretKey::from_bytes(&(*private_key).into())?;
         let parent_scalar = parent_secret.to_nonzero_scalar();
         let parent_public = parent_secret.public_key();
         let mut parent_fingerprint = [0u8; 4];
-        parent_fingerprint
-            .copy_from_slice(&hash160(parent_public.to_encoded_point(true).as_bytes())[..4]);
+        parent_fingerprint.copy_from_slice(&hash160(parent_public.to_encoded_point(true).as_bytes())[..4]);
 
         // BIP32: if parse256(IL) >= n or the child key is zero, the key is invalid
         // and we must proceed with the next index value. This is astronomically
         // rare (~2^-127), so the first iteration matches the normal happy path.
         let mut cur_index = index;
         for _ in 0..4 {
-            let mut mac = HmacSha512::new_from_slice(&self.chain_code)
-                .map_err(|_| CryptoError::InvalidKey)?;
+            let mut mac =
+                HmacSha512::new_from_slice(&self.chain_code).map_err(|_| CryptoError::InvalidKey)?;
 
             if is_hardened {
                 // Hardened: HMAC-SHA512(chain_code, 0x00 || private_key || index)
@@ -232,24 +225,18 @@ impl ExtendedKey {
             });
         }
 
-        Err(CryptoError::DerivationFailed(
-            "could not derive a valid secp256k1 child key".into(),
-        ))
+        Err(CryptoError::DerivationFailed("could not derive a valid secp256k1 child key".into()))
     }
 
     fn derive_child_ed25519(&self, index: u32) -> Result<Self> {
         // SLIP-0010 Ed25519 derivation (only hardened derivation supported)
         if index < 0x8000_0000 {
-            return Err(CryptoError::DerivationFailed(
-                "Ed25519 only supports hardened derivation".into()
-            ));
+            return Err(CryptoError::DerivationFailed("Ed25519 only supports hardened derivation".into()));
         }
 
-        let private_key = self.key.private_key()
-            .ok_or(CryptoError::InvalidKey)?;
+        let private_key = self.key.private_key().ok_or(CryptoError::InvalidKey)?;
 
-        let mut mac = HmacSha512::new_from_slice(&self.chain_code)
-            .map_err(|_| CryptoError::InvalidKey)?;
+        let mut mac = HmacSha512::new_from_slice(&self.chain_code).map_err(|_| CryptoError::InvalidKey)?;
 
         // SLIP-0010: HMAC-SHA512(chain_code, 0x00 || private_key || index)
         mac.update(&[0x00]);
@@ -323,7 +310,7 @@ impl ExtendedKey {
                         #[cfg(not(feature = "crypto-wallet"))]
                         {
                             Err(CryptoError::DerivationFailed(
-                                "Ed25519 public-key derivation requires the crypto-wallet feature".into()
+                                "Ed25519 public-key derivation requires the crypto-wallet feature".into(),
                             ))
                         }
                     }
@@ -357,24 +344,18 @@ impl DerivationPath {
                     (s, false)
                 };
 
-                let num: u32 = num_str.parse()
-                    .map_err(|_| CryptoError::InvalidPath(format!("Invalid index: {}", s)))?;
+                let num: u32 =
+                    num_str.parse().map_err(|_| CryptoError::InvalidPath(format!("Invalid index: {}", s)))?;
                 // 2^31 and up would alias: "2147483648'" == "0'".
                 if num >= 0x8000_0000 {
                     return Err(CryptoError::InvalidPath(format!("Index out of range: {}", s)));
                 }
 
-                if hardened {
-                    Ok(num | 0x8000_0000)
-                } else {
-                    Ok(num)
-                }
+                if hardened { Ok(num | 0x8000_0000) } else { Ok(num) }
             })
             .collect();
 
-        Ok(DerivationPath {
-            components: components?,
-        })
+        Ok(DerivationPath { components: components? })
     }
 
     /// Derive using this path
@@ -389,8 +370,8 @@ impl DerivationPath {
 
 /// RIPEMD-160(SHA-256(data)) - used for Bitcoin address fingerprints
 fn hash160(data: &[u8]) -> [u8; 20] {
-    use sha2::{Sha256, Digest as ShaDigest};
-    use ripemd::{Ripemd160, Digest as RipemdDigest};
+    use ripemd::{Digest as RipemdDigest, Ripemd160};
+    use sha2::{Digest as ShaDigest, Sha256};
 
     let sha_hash = Sha256::digest(data);
     let ripemd_hash = Ripemd160::digest(sha_hash);

@@ -1,11 +1,11 @@
 //! Review for an unsigned EIP-1559 transaction from a dapp (spec §1.3).
 
 use super::chains::{evm_chain, evm_chain_label};
-use super::digest::{erc8213_calldata_digest, hex0x, ERC8213_LABEL};
-use super::eth_calls::{self, addr_value, EthCtx};
+use super::digest::{ERC8213_LABEL, erc8213_calldata_digest, hex0x};
+use super::eth_calls::{self, EthCtx, addr_value};
 use super::{Badge, Coverage, Field, Review};
 use crate::crypto::eth::tx::{Eip1559Tx, TxDecodeError};
-use crate::crypto::eth::units::{format_wei_as_eth, format_wei_as_gwei, WEI_PER_GWEI};
+use crate::crypto::eth::units::{WEI_PER_GWEI, format_wei_as_eth, format_wei_as_gwei};
 
 /// Same cap as "Send ETH".
 pub const MAX_FEE_PER_GAS: u128 = 500 * WEI_PER_GWEI;
@@ -22,8 +22,8 @@ pub const MAX_ACCESS_LIST: usize = 16;
 pub fn high_fee_ceiling_wei(chain_id: u64) -> u128 {
     const ETH: u128 = 1_000_000_000_000_000_000;
     match chain_id {
-        8453 | 84_532 => ETH / 200,  // 0.005 ETH
-        _ => ETH / 20,                // 0.05 ETH (1, 11155111)
+        8453 | 84_532 => ETH / 200, // 0.005 ETH
+        _ => ETH / 20,              // 0.05 ETH (1, 11155111)
     }
 }
 
@@ -83,7 +83,10 @@ pub fn review_eth_tx(payload: &[u8], ctx: &EthCtx) -> Result<(Review, Eip1559Tx)
             // (for ERC-20 calls the contract is the token).
             let to_hex = crate::crypto::eth::address::to_checksum(&tx.to);
             if d.title != "Send ETH" && !d.fields.iter().any(|f| f.value.contains(&to_hex)) {
-                r.sections.push((String::new(), vec![Field::new("Contract", addr_value(tx.chain_id, &tx.to, false))]));
+                r.sections.push((
+                    String::new(),
+                    vec![Field::new("Contract", addr_value(tx.chain_id, &tx.to, false))],
+                ));
             }
             let mut fields = d.fields;
             fields.push(Field::new("Value", format!("{} {}", format_wei_as_eth(tx.value), native)));

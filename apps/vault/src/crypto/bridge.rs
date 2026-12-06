@@ -183,31 +183,69 @@ pub enum Payload {
 #[derive(Debug, Clone)]
 pub enum Method {
     GetInfo,
-    GetAccounts { chain: Chain },
+    GetAccounts {
+        chain: Chain,
+    },
     /// Show one of the device's own addresses (params.address, required) with
     /// its public key and path, so the user can compare it with the computer.
     /// Bitcoin only: `index` (and `change`) name an address below the account
     /// (m/84'/c'/a'/{0|1}/index); without it, the first receive address.
-    ShowAddress { chain: Chain, index: Option<u32>, change: bool },
+    ShowAddress {
+        chain: Chain,
+        index: Option<u32>,
+        change: bool,
+    },
     /// The BIP-84 account xpub and output descriptors (watch-only export).
-    GetXpub { account: Option<u32> },
+    GetXpub {
+        account: Option<u32>,
+    },
     /// The wallet's Hashi (hBTC) deposit address, derived on the device from
     /// a signed pack's Hashi keys and the wallet's own Sui address.
     /// `network`: the Bitcoin network the host expects (must be the device's).
-    HashiDepositAddress { network: Option<String> },
-    SignMessage { chain: Chain, message: Vec<u8>, btc_format: BtcFormat },
-    SignTypedData { typed: TypedData },
+    HashiDepositAddress {
+        network: Option<String>,
+    },
+    SignMessage {
+        chain: Chain,
+        message: Vec<u8>,
+        btc_format: BtcFormat,
+    },
+    SignTypedData {
+        typed: TypedData,
+    },
     /// Immediate: handled on the USB thread by `BridgeState::blob_put`.
-    BlobPut { name: [u8; 32], offset: usize, total: usize, data: Vec<u8> },
-    SignTransaction { chain: Chain, tx: Payload, objects: Vec<Vec<u8>>, objects_blob: Option<[u8; 32]> },
+    BlobPut {
+        name: [u8; 32],
+        offset: usize,
+        total: usize,
+        data: Vec<u8>,
+    },
+    SignTransaction {
+        chain: Chain,
+        tx: Payload,
+        objects: Vec<Vec<u8>>,
+        objects_blob: Option<[u8; 32]>,
+    },
     /// BIP-174 v0 PSBT for the wallet's P2WPKH key (owner D8).
-    SignPsbt { psbt: Payload, finalize: bool },
-    PackInstall { pack: Payload },
+    SignPsbt {
+        psbt: Payload,
+        finalize: bool,
+    },
+    PackInstall {
+        pack: Payload,
+    },
     PackList,
     /// None = remove everything.
-    PackRemove { protocol: Option<String> },
-    SignerAdd { name: String, key: [u8; 32] },
-    SignerRemove { fingerprint: String },
+    PackRemove {
+        protocol: Option<String>,
+    },
+    SignerAdd {
+        name: String,
+        key: [u8; 32],
+    },
+    SignerRemove {
+        fingerprint: String,
+    },
 }
 
 impl Method {
@@ -334,13 +372,19 @@ pub fn parse_request(payload: &[u8]) -> Result<Request, String> {
     let params = v.get("params").cloned().unwrap_or(json!({}));
     let account = match params.get("address") {
         None | Some(Value::Null) => None,
-        Some(Value::String(a)) if !a.is_empty() && a.len() <= 100 && a.bytes().all(|c| c.is_ascii_alphanumeric()) => {
+        Some(Value::String(a))
+            if !a.is_empty() && a.len() <= 100 && a.bytes().all(|c| c.is_ascii_alphanumeric()) =>
+        {
             Some(a.clone())
         }
         _ => return Err("bad_address".into()),
     };
     let chain = || -> Result<Chain, String> {
-        params.get("chain").and_then(|c| c.as_str()).and_then(Chain::parse).ok_or_else(|| "bad_chain".to_string())
+        params
+            .get("chain")
+            .and_then(|c| c.as_str())
+            .and_then(Chain::parse)
+            .ok_or_else(|| "bad_chain".to_string())
     };
     let method = match method {
         "get_info" => Method::GetInfo,
@@ -353,7 +397,9 @@ pub fn parse_request(payload: &[u8]) -> Result<Request, String> {
             let index = match params.get("index") {
                 None | Some(Value::Null) => None,
                 Some(v) => match v.as_u64() {
-                    Some(i) if chain == Chain::Btc && i < super::btc::xpub::MAX_INDEX as u64 => Some(i as u32),
+                    Some(i) if chain == Chain::Btc && i < super::btc::xpub::MAX_INDEX as u64 => {
+                        Some(i as u32)
+                    }
                     _ => return Err("bad_params".into()),
                 },
             };
@@ -391,7 +437,15 @@ pub fn parse_request(payload: &[u8]) -> Result<Request, String> {
             typed.signing_hash().map_err(|e| format!("bad_typed_data: {}", e))?;
             Method::SignTypedData { typed }
         }
-        "blob_put" | "sign_transaction" | "sign_psbt" | "get_xpub" | "hashi_deposit_address" | "pack_install" | "pack_list" | "pack_remove" | "signer_add"
+        "blob_put"
+        | "sign_transaction"
+        | "sign_psbt"
+        | "get_xpub"
+        | "hashi_deposit_address"
+        | "pack_install"
+        | "pack_list"
+        | "pack_remove"
+        | "signer_add"
         | "signer_remove"
             if version < 2 =>
         {
@@ -458,8 +512,10 @@ pub fn parse_request(payload: &[u8]) -> Result<Request, String> {
             if name.is_empty() || name.len() > 24 || !name.bytes().all(|c| (0x20..0x7f).contains(&c)) {
                 return Err("bad_name".into());
             }
-            let key = params.get("pubkey_hex").and_then(|k| k.as_str()).and_then(decode_hex).ok_or("bad_key")?;
-            let key: [u8; 32] = std::convert::TryInto::try_into(key.as_slice()).map_err(|_| "bad_key".to_string())?;
+            let key =
+                params.get("pubkey_hex").and_then(|k| k.as_str()).and_then(decode_hex).ok_or("bad_key")?;
+            let key: [u8; 32] =
+                std::convert::TryInto::try_into(key.as_slice()).map_err(|_| "bad_key".to_string())?;
             ed25519_dalek::VerifyingKey::from_bytes(&key).map_err(|_| "bad_key".to_string())?;
             Method::SignerAdd { name: name.to_string(), key }
         }
@@ -472,13 +528,16 @@ pub fn parse_request(payload: &[u8]) -> Result<Request, String> {
         }
         "blob_put" => {
             let name = blob_name(params.get("blob")).ok_or("bad_blob")?;
-            let num = |k: &str| params.get(k).and_then(|x| x.as_u64()).and_then(|x| usize::try_from(x).ok()).ok_or_else(|| "bad_blob".to_string());
+            let num = |k: &str| {
+                params
+                    .get(k)
+                    .and_then(|x| x.as_u64())
+                    .and_then(|x| usize::try_from(x).ok())
+                    .ok_or_else(|| "bad_blob".to_string())
+            };
             let (offset, total) = (num("offset")?, num("total")?);
-            let data = params
-                .get("data_b64")
-                .and_then(|d| d.as_str())
-                .and_then(base64_decode)
-                .ok_or("bad_blob")?;
+            let data =
+                params.get("data_b64").and_then(|d| d.as_str()).and_then(base64_decode).ok_or("bad_blob")?;
             if total > MAX_BLOB_BYTES {
                 return Err("blob_too_large".into());
             }
@@ -517,7 +576,9 @@ pub fn parse_request(payload: &[u8]) -> Result<Request, String> {
             }
             let objects_blob = match params.get("objects_blob") {
                 None => None,
-                Some(b) if chain == Chain::Sui && objects.is_empty() => Some(blob_name(Some(b)).ok_or("bad_blob")?),
+                Some(b) if chain == Chain::Sui && objects.is_empty() => {
+                    Some(blob_name(Some(b)).ok_or("bad_blob")?)
+                }
                 Some(_) => return Err("bad_objects".into()),
             };
             Method::SignTransaction { chain, tx, objects, objects_blob }
@@ -569,7 +630,7 @@ pub fn sign_message_review(chain: Chain, btc_format: BtcFormat, message: &[u8]) 
 /// Reject PSBTs that are malformed, or whose signed result could not be
 /// returned in one bridge message (USB: MAX_MESSAGE_BYTES).
 pub fn precheck_psbt(bytes: &[u8]) -> Result<(), String> {
-    use super::btc::psbt::{result_size_upper_bound, Psbt};
+    use super::btc::psbt::{Psbt, result_size_upper_bound};
     let p = Psbt::parse(bytes).map_err(|e| e.code().to_string())?;
     if result_size_upper_bound(&p, bytes.len()) > MAX_MESSAGE_BYTES {
         return Err("psbt_too_large".into());
@@ -727,7 +788,10 @@ enum Slot {
         dead: Option<&'static str>,
         since: Instant,
     },
-    Done { id: u32, outcome: Outcome },
+    Done {
+        id: u32,
+        outcome: Outcome,
+    },
 }
 
 /// How long a request stays answerable (matches the host's default approval
@@ -803,7 +867,9 @@ impl BridgeState {
     /// bytes received.
     pub fn blob_put(&mut self, name: [u8; 32], offset: usize, total: usize, data: &[u8]) -> Vec<u8> {
         let ok = |received: usize| {
-            json!({"v": PROTOCOL_VERSION, "status": "ok", "result": {"received": received}}).to_string().into_bytes()
+            json!({"v": PROTOCOL_VERSION, "status": "ok", "result": {"received": received}})
+                .to_string()
+                .into_bytes()
         };
         if offset == 0 {
             // (Re)start this blob.
@@ -980,7 +1046,10 @@ mod tests {
         assert_eq!(r.account.as_deref(), Some("0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"));
         assert_eq!(req(r#"{"v":1,"method":"get_info"}"#).unwrap().account, None);
         for bad in [r#""""#, r#""0x12 34""#, "42", r#""a\nb""#] {
-            let body = format!(r#"{{"v":1,"method":"sign_message","params":{{"chain":"eth","message_hex":"0x00","address":{}}}}}"#, bad);
+            let body = format!(
+                r#"{{"v":1,"method":"sign_message","params":{{"chain":"eth","message_hex":"0x00","address":{}}}}}"#,
+                bad
+            );
             assert_eq!(req(&body).unwrap_err(), "bad_address", "{}", bad);
         }
     }
@@ -1007,16 +1076,25 @@ mod tests {
         assert_eq!(req(r#"{"v":3,"method":"get_info"}"#).unwrap_err(), "unsupported_version");
         assert_eq!(req(r#"{"v":0,"method":"get_info"}"#).unwrap_err(), "unsupported_version");
         assert_eq!(req(r#"{"v":1,"method":"nope"}"#).unwrap_err(), "unknown_method");
-        assert_eq!(req(r#"{"v":1,"method":"get_accounts","params":{"chain":"doge"}}"#).unwrap_err(), "bad_chain");
         assert_eq!(
-            req(r#"{"v":1,"method":"sign_message","params":{"chain":"eth","message_hex":"xyz"}}"#).unwrap_err(),
+            req(r#"{"v":1,"method":"get_accounts","params":{"chain":"doge"}}"#).unwrap_err(),
+            "bad_chain"
+        );
+        assert_eq!(
+            req(r#"{"v":1,"method":"sign_message","params":{"chain":"eth","message_hex":"xyz"}}"#)
+                .unwrap_err(),
             "bad_message_hex"
         );
         assert_eq!(req(r#"{"v":1,"method":"get_info","origin":"a\nb"}"#).unwrap_err(), "bad_origin");
-        assert!(req(r#"{"v":1,"method":"sign_typed_data","params":{"chain":"eth","typed_data":{"types":{}}}}"#)
-            .unwrap_err()
-            .starts_with("bad_typed_data"));
-        let big = format!(r#"{{"v":1,"method":"sign_message","params":{{"chain":"eth","message_hex":"{}"}}}}"#, "ab".repeat(3000));
+        assert!(
+            req(r#"{"v":1,"method":"sign_typed_data","params":{"chain":"eth","typed_data":{"types":{}}}}"#)
+                .unwrap_err()
+                .starts_with("bad_typed_data")
+        );
+        let big = format!(
+            r#"{{"v":1,"method":"sign_message","params":{{"chain":"eth","message_hex":"{}"}}}}"#,
+            "ab".repeat(3000)
+        );
         assert_eq!(req(&big).unwrap_err(), "message_too_long");
     }
 
@@ -1029,7 +1107,11 @@ mod tests {
         // busy while pending
         assert!(String::from_utf8(st.submit(r()).unwrap_err()).unwrap().contains("busy"));
         // poll pending
-        assert!(String::from_utf8(st.poll(format!(r#"{{"request":{}}}"#, id).as_bytes())).unwrap().contains("pending"));
+        assert!(
+            String::from_utf8(st.poll(format!(r#"{{"request":{}}}"#, id).as_bytes()))
+                .unwrap()
+                .contains("pending")
+        );
         // wrong id
         assert!(String::from_utf8(st.poll(br#"{"request":7}"#)).unwrap().contains("unknown_request"));
         // UI takes it exactly once
@@ -1047,9 +1129,17 @@ mod tests {
         assert_ne!(id, id2);
         st.take();
         st.complete(id2, Outcome::Rejected);
-        assert!(String::from_utf8(st.poll(format!(r#"{{"request":{}}}"#, id2).as_bytes())).unwrap().contains("rejected"));
+        assert!(
+            String::from_utf8(st.poll(format!(r#"{{"request":{}}}"#, id2).as_bytes()))
+                .unwrap()
+                .contains("rejected")
+        );
         // the old result is gone once a new request replaced it
-        assert!(String::from_utf8(st.poll(format!(r#"{{"request":{}}}"#, id).as_bytes())).unwrap().contains("unknown_request"));
+        assert!(
+            String::from_utf8(st.poll(format!(r#"{{"request":{}}}"#, id).as_bytes()))
+                .unwrap()
+                .contains("unknown_request")
+        );
     }
 
     fn poll_str(st: &mut BridgeState, id: u32, cancel: bool) -> String {
@@ -1146,7 +1236,10 @@ mod tests {
 
     #[test]
     fn test_v2_methods_need_v2() {
-        let body = format!(r#"{{"v":1,"method":"sign_transaction","params":{{"chain":"eth","tx_hex":"{}"}}}}"#, eth_tx_hex());
+        let body = format!(
+            r#"{{"v":1,"method":"sign_transaction","params":{{"chain":"eth","tx_hex":"{}"}}}}"#,
+            eth_tx_hex()
+        );
         assert_eq!(req(&body).unwrap_err(), "unsupported_version");
         let body = body.replacen(r#""v":1"#, r#""v":2"#, 1);
         assert!(matches!(req(&body).unwrap().method, Method::SignTransaction { chain: Chain::Eth, .. }));
@@ -1158,11 +1251,13 @@ mod tests {
     fn test_sign_transaction_prechecks() {
         let mut bad = eth_tx_hex();
         bad.replace_range(0..2, "04");
-        let body = format!(r#"{{"v":2,"method":"sign_transaction","params":{{"chain":"eth","tx_hex":"{}"}}}}"#, bad);
+        let body =
+            format!(r#"{{"v":2,"method":"sign_transaction","params":{{"chain":"eth","tx_hex":"{}"}}}}"#, bad);
         assert_eq!(req(&body).unwrap_err(), "refused_7702");
         let body = r#"{"v":2,"method":"sign_transaction","params":{"chain":"btc","tx_hex":"00"}}"#;
         assert_eq!(req(body).unwrap_err(), "bad_chain");
-        let body = r#"{"v":2,"method":"sign_transaction","params":{"chain":"eth","tx_hex":"02","objects_b64":[]}}"#;
+        let body =
+            r#"{"v":2,"method":"sign_transaction","params":{"chain":"eth","tx_hex":"02","objects_b64":[]}}"#;
         assert!(req(body).is_err());
         let body = r#"{"v":2,"method":"sign_transaction","params":{"chain":"sui","tx_b64":"AAEC","objects_b64":["AQ=="]}}"#;
         match req(body).unwrap().method {
@@ -1183,10 +1278,17 @@ mod tests {
         let mut st = BridgeState::new(5);
         let (a, b) = payload.split_at(10);
         // out of order
-        assert!(String::from_utf8(st.blob_put(name_b, 10, payload.len(), b)).unwrap().contains("blob_out_of_order"));
-        assert!(String::from_utf8(st.blob_put(name_b, 0, payload.len(), a)).unwrap().contains("\"received\":10"));
+        assert!(
+            String::from_utf8(st.blob_put(name_b, 10, payload.len(), b))
+                .unwrap()
+                .contains("blob_out_of_order")
+        );
+        assert!(
+            String::from_utf8(st.blob_put(name_b, 0, payload.len(), a)).unwrap().contains("\"received\":10")
+        );
         assert!(String::from_utf8(st.blob_put(name_b, 10, payload.len(), b)).unwrap().contains("\"ok\""));
-        let body = format!(r#"{{"v":2,"method":"sign_transaction","params":{{"chain":"eth","blob":"{}"}}}}"#, name);
+        let body =
+            format!(r#"{{"v":2,"method":"sign_transaction","params":{{"chain":"eth","blob":"{}"}}}}"#, name);
         let r = req(&body).unwrap();
         st.submit(r).unwrap();
         match st.take().unwrap().1.method {
@@ -1195,14 +1297,24 @@ mod tests {
         }
         // blob consumed
         let mut st2 = BridgeState::new(5);
-        assert!(String::from_utf8(st2.submit(req(&body).unwrap()).unwrap_err()).unwrap().contains("unknown_blob"));
+        assert!(
+            String::from_utf8(st2.submit(req(&body).unwrap()).unwrap_err()).unwrap().contains("unknown_blob")
+        );
         // wrong hash
         let mut st3 = BridgeState::new(5);
         let mut wrong = name_b;
         wrong[0] ^= 1;
-        assert!(String::from_utf8(st3.blob_put(wrong, 0, payload.len(), &payload)).unwrap().contains("blob_hash_mismatch"));
+        assert!(
+            String::from_utf8(st3.blob_put(wrong, 0, payload.len(), &payload))
+                .unwrap()
+                .contains("blob_hash_mismatch")
+        );
         // too large
-        assert!(String::from_utf8(st3.blob_put(wrong, 0, MAX_BLOB_BYTES + 1, &[])).unwrap().contains("blob_too_large"));
+        assert!(
+            String::from_utf8(st3.blob_put(wrong, 0, MAX_BLOB_BYTES + 1, &[]))
+                .unwrap()
+                .contains("blob_too_large")
+        );
     }
 
     #[test]
@@ -1219,7 +1331,9 @@ mod tests {
     #[test]
     fn test_sign_psbt_parse() {
         let b64 = include_str!("../../crypto-tests/tests/data/psbt/all_ours.b64").trim();
-        let req = |v: u64, p: Value| parse_request(json!({"v": v, "method": "sign_psbt", "params": p}).to_string().as_bytes());
+        let req = |v: u64, p: Value| {
+            parse_request(json!({"v": v, "method": "sign_psbt", "params": p}).to_string().as_bytes())
+        };
         match req(2, json!({"chain": "btc", "psbt_b64": b64})).unwrap().method {
             Method::SignPsbt { psbt: Payload::Inline(b), finalize } => {
                 assert!(finalize, "finalize defaults to true");
@@ -1244,11 +1358,14 @@ mod tests {
 
     #[test]
     fn test_psbt_too_large_for_one_message() {
-        use crate::crypto::btc::psbt::Psbt;
         use base64ct::{Base64, Encoding};
+
+        use crate::crypto::btc::psbt::Psbt;
         // The fixture plus a big unknown field: still valid, but its signed
         // result could not come back in one bridge message.
-        let bytes = Base64::decode_vec(include_str!("../../crypto-tests/tests/data/psbt/all_ours.b64").trim()).unwrap();
+        let bytes =
+            Base64::decode_vec(include_str!("../../crypto-tests/tests/data/psbt/all_ours.b64").trim())
+                .unwrap();
         assert!(precheck_psbt(&bytes).is_ok());
         let mut p = Psbt::parse(&bytes).unwrap();
         p.global_entries_mut().push((vec![0xfc, 0x00], vec![0u8; 6000]));
@@ -1267,30 +1384,57 @@ mod tests {
         assert_eq!(req(r#"{"v":2,"method":"show_address","params":{"chain":"btc","address":"bcrt1qquv9lg5g2r4jkr0ahun0ddfg5xntxjelwjpnuw","change":true}}"#).unwrap_err(), "bad_params");
         assert_eq!(req(r#"{"v":2,"method":"show_address","params":{"chain":"btc","address":"bcrt1qquv9lg5g2r4jkr0ahun0ddfg5xntxjelwjpnuw","index":1000000}}"#).unwrap_err(), "bad_params");
         // get_xpub: v2, btc only.
-        assert!(matches!(req(r#"{"v":2,"method":"get_xpub","params":{"chain":"btc"}}"#).unwrap().method, Method::GetXpub { account: None }));
-        assert!(matches!(req(r#"{"v":2,"method":"get_xpub","params":{"chain":"btc","account":3}}"#).unwrap().method, Method::GetXpub { account: Some(3) }));
+        assert!(matches!(
+            req(r#"{"v":2,"method":"get_xpub","params":{"chain":"btc"}}"#).unwrap().method,
+            Method::GetXpub { account: None }
+        ));
+        assert!(matches!(
+            req(r#"{"v":2,"method":"get_xpub","params":{"chain":"btc","account":3}}"#).unwrap().method,
+            Method::GetXpub { account: Some(3) }
+        ));
         assert_eq!(req(r#"{"v":2,"method":"get_xpub","params":{"chain":"eth"}}"#).unwrap_err(), "bad_chain");
-        assert_eq!(req(r#"{"v":1,"method":"get_xpub","params":{"chain":"btc"}}"#).unwrap_err(), "unsupported_version");
+        assert_eq!(
+            req(r#"{"v":1,"method":"get_xpub","params":{"chain":"btc"}}"#).unwrap_err(),
+            "unsupported_version"
+        );
         assert!(String::from_utf8(info_response()).unwrap().contains("get_xpub"));
         // hashi_deposit_address: v2, optional network name.
-        assert!(matches!(req(r#"{"v":2,"method":"hashi_deposit_address","params":{}}"#).unwrap().method, Method::HashiDepositAddress { network: None }));
-        match req(r#"{"v":2,"method":"hashi_deposit_address","params":{"network":"Signet"}}"#).unwrap().method {
+        assert!(matches!(
+            req(r#"{"v":2,"method":"hashi_deposit_address","params":{}}"#).unwrap().method,
+            Method::HashiDepositAddress { network: None }
+        ));
+        match req(r#"{"v":2,"method":"hashi_deposit_address","params":{"network":"Signet"}}"#).unwrap().method
+        {
             Method::HashiDepositAddress { network } => assert_eq!(network.as_deref(), Some("Signet")),
             m => panic!("{:?}", m.name()),
         }
-        assert_eq!(req(r#"{"v":2,"method":"hashi_deposit_address","params":{"network":3}}"#).unwrap_err(), "bad_params");
-        assert_eq!(req(r#"{"v":1,"method":"hashi_deposit_address","params":{}}"#).unwrap_err(), "unsupported_version");
+        assert_eq!(
+            req(r#"{"v":2,"method":"hashi_deposit_address","params":{"network":3}}"#).unwrap_err(),
+            "bad_params"
+        );
+        assert_eq!(
+            req(r#"{"v":1,"method":"hashi_deposit_address","params":{}}"#).unwrap_err(),
+            "unsupported_version"
+        );
         assert!(String::from_utf8(info_response()).unwrap().contains("hashi_deposit_address"));
         assert_eq!(r.account.as_deref(), Some("0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"));
         // The address is required, and must look like one.
-        assert_eq!(req(r#"{"v":1,"method":"show_address","params":{"chain":"sui"}}"#).unwrap_err(), "bad_address");
         assert_eq!(
-            req(r#"{"v":1,"method":"show_address","params":{"chain":"btc","address":"bc1q x"}}"#).unwrap_err(),
+            req(r#"{"v":1,"method":"show_address","params":{"chain":"sui"}}"#).unwrap_err(),
+            "bad_address"
+        );
+        assert_eq!(
+            req(r#"{"v":1,"method":"show_address","params":{"chain":"btc","address":"bc1q x"}}"#)
+                .unwrap_err(),
             "bad_address"
         );
         assert!(String::from_utf8(info_response()).unwrap().contains("show_address"));
         let mut st = BridgeState::new(1);
-        st.set_pack_signers(vec![PackSignerInfo { name: "TEST KEY".into(), fingerprint: "95ba990a110376de".into(), builtin: true }]);
+        st.set_pack_signers(vec![PackSignerInfo {
+            name: "TEST KEY".into(),
+            fingerprint: "95ba990a110376de".into(),
+            builtin: true,
+        }]);
         let v: Value = serde_json::from_slice(&st.info()).unwrap();
         assert_eq!(v["result"]["pack_refresh"], json!(true));
         assert_eq!(v["result"]["pack_signers"][0]["fingerprint"], json!("95ba990a110376de"));
@@ -1299,7 +1443,9 @@ mod tests {
 
     #[test]
     fn test_pack_methods() {
-        let req = |m: &str, p: Value| parse_request(json!({"v": 2, "method": m, "params": p}).to_string().as_bytes());
+        let req = |m: &str, p: Value| {
+            parse_request(json!({"v": 2, "method": m, "params": p}).to_string().as_bytes())
+        };
         assert!(matches!(req("pack_list", json!({})).unwrap().method, Method::PackList));
         assert!(parse_request(br#"{"v":1,"method":"pack_list"}"#).is_err(), "v2 only");
         match req("pack_install", json!({"pack_b64": "AAEC"})).unwrap().method {
@@ -1311,10 +1457,16 @@ mod tests {
             req("pack_remove", json!({"protocol": "Hashi"})).unwrap().method,
             Method::PackRemove { protocol: Some(_) }
         ));
-        assert!(matches!(req("pack_remove", json!({"all": true})).unwrap().method, Method::PackRemove { protocol: None }));
+        assert!(matches!(
+            req("pack_remove", json!({"all": true})).unwrap().method,
+            Method::PackRemove { protocol: None }
+        ));
         assert!(req("pack_remove", json!({})).is_err(), "must say what to remove");
         let key = hex::encode(crate::crypto::clear::pack::test_signer_key());
-        assert!(matches!(req("signer_add", json!({"name": "me", "pubkey_hex": key})).unwrap().method, Method::SignerAdd { .. }));
+        assert!(matches!(
+            req("signer_add", json!({"name": "me", "pubkey_hex": key})).unwrap().method,
+            Method::SignerAdd { .. }
+        ));
         assert!(req("signer_add", json!({"name": "me\n", "pubkey_hex": key})).is_err());
         assert!(req("signer_add", json!({"name": "me", "pubkey_hex": "00"})).is_err());
         assert!(req("signer_remove", json!({"fingerprint": "0123456789abcdef"})).is_ok());

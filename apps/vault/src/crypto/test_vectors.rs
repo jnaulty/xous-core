@@ -135,9 +135,7 @@ pub const ADDRESS_VECTORS: &[AddressTestVector] = &[
 ];
 
 // Helper function to convert hex string to bytes
-pub fn hex_to_bytes(hex: &str) -> Vec<u8> {
-    hex::decode(hex).expect("Invalid hex string")
-}
+pub fn hex_to_bytes(hex: &str) -> Vec<u8> { hex::decode(hex).expect("Invalid hex string") }
 
 #[cfg(test)]
 mod tests {

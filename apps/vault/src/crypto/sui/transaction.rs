@@ -2,14 +2,14 @@
 //!
 //! This module provides transaction construction for Sui blockchain operations.
 
-use crate::crypto::error::{CryptoError, Result};
-use crate::crypto::sui::rpc::CoinObject;
-use crate::crypto::sui::signer::SuiEd25519Signer;
-
 use base64ct::{Base64, Encoding};
 use bcs;
 use sui_sdk_types::{Address, Argument, Digest, ObjectReference, Transaction, UserSignature};
-use sui_transaction_builder::{TransactionBuilder, ObjectInput};
+use sui_transaction_builder::{ObjectInput, TransactionBuilder};
+
+use crate::crypto::error::{CryptoError, Result};
+use crate::crypto::sui::rpc::CoinObject;
+use crate::crypto::sui::signer::SuiEd25519Signer;
 
 /// Build a simple SUI transfer transaction
 ///
@@ -35,15 +35,13 @@ pub fn build_transfer_transaction(
     let gas_obj_id = Address::from_hex(&gas_object.coin_object_id)
         .map_err(|_| CryptoError::SuiError("Invalid gas object ID".into()))?;
 
-    let gas_version = gas_object
-        .version
-        .parse::<u64>()
-        .map_err(|_| CryptoError::SuiError("Invalid gas version".into()))?;
+    let gas_version =
+        gas_object.version.parse::<u64>().map_err(|_| CryptoError::SuiError("Invalid gas version".into()))?;
 
     // Parse digest - Sui uses base58 encoding for digests
-    let gas_digest_bytes = bs58::decode(&gas_object.digest)
-        .into_vec()
-        .map_err(|_| CryptoError::SuiError(format!("Invalid gas digest (not valid base58): {}", gas_object.digest)))?;
+    let gas_digest_bytes = bs58::decode(&gas_object.digest).into_vec().map_err(|_| {
+        CryptoError::SuiError(format!("Invalid gas digest (not valid base58): {}", gas_object.digest))
+    })?;
 
     if gas_digest_bytes.len() != 32 {
         return Err(CryptoError::SuiError(format!(
@@ -78,7 +76,8 @@ pub fn build_transfer_transaction(
     tx_builder.set_gas_budget(gas_budget);
 
     // Build transaction
-    let transaction = tx_builder.try_build()
+    let transaction = tx_builder
+        .try_build()
         .map_err(|e| CryptoError::SuiError(format!("Transaction build failed: {:?}", e)))?;
 
     Ok(transaction)
@@ -118,10 +117,7 @@ pub fn sign_transaction(transaction: &Transaction, signer: &SuiEd25519Signer) ->
 /// nobody controls — an irreversible loss. Surrounding whitespace is ignored.
 pub fn parse_address(input: &str) -> Result<Address> {
     let s = input.trim();
-    let hex = s
-        .strip_prefix("0x")
-        .or_else(|| s.strip_prefix("0X"))
-        .ok_or(CryptoError::InvalidAddress)?;
+    let hex = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")).ok_or(CryptoError::InvalidAddress)?;
     if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(CryptoError::InvalidAddress);
     }
@@ -130,9 +126,10 @@ pub fn parse_address(input: &str) -> Result<Address> {
 
 #[cfg(test)]
 mod tests {
+    use bip39::Mnemonic;
+
     use super::*;
     use crate::crypto::{Chain, ExtendedKey, KeyDerivationType};
-    use bip39::Mnemonic;
 
     #[test]
     fn test_parse_address() {
@@ -358,8 +355,8 @@ mod tests {
     #[test]
     #[ignore]
     fn test_live_testnet_transfer_roundtrip() {
-        use crate::crypto::sui::rpc::{CoinObject, SuiNetwork, SuiRpcClient};
         use crate::crypto::KeyDerivationType;
+        use crate::crypto::sui::rpc::{CoinObject, SuiNetwork, SuiRpcClient};
         use crate::crypto::sui::signer::SuiEd25519Signer;
 
         let mnemonic = Mnemonic::parse(
@@ -389,8 +386,8 @@ mod tests {
         let gas_price = client.get_reference_gas_price().expect("gas price");
 
         // Self-transfer a tiny amount; gas is paid from the same coin.
-        let tx = build_transfer_transaction(sender, sender, 1_000, &gas, 5_000_000, gas_price)
-            .expect("build tx");
+        let tx =
+            build_transfer_transaction(sender, sender, 1_000, &gas, 5_000_000, gas_price).expect("build tx");
         let (tx_b64, sig_b64) = sign_transaction(&tx, &signer).expect("sign tx");
 
         // Execute: definitive check that the live network accepts our serialized

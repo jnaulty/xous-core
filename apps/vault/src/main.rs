@@ -59,7 +59,9 @@ fn handle_wallet_vendor(
     use vault::ctap::hid::{CtapHidCommand, Message, send::HidPacketIterator};
     let payload = match msg.cmd {
         CtapHidCommand::WalletRequest => wallet_bridge_request(&msg.payload, actions_conn),
-        CtapHidCommand::WalletPoll => wallet_bridge().lock().unwrap_or_else(|e| e.into_inner()).poll(&msg.payload),
+        CtapHidCommand::WalletPoll => {
+            wallet_bridge().lock().unwrap_or_else(|e| e.into_inner()).poll(&msg.payload)
+        }
         _ => return None,
     };
     // A reply too big for one CTAPHID message would make the splitter return
@@ -84,7 +86,13 @@ fn wallet_bridge_request(payload: &[u8], actions_conn: xous::CID) -> Vec<u8> {
                 Ok((_id, resp)) => {
                     xous::send_message(
                         actions_conn,
-                        xous::Message::new_scalar(ActionOp::WalletBridgeRequest.to_usize().unwrap(), 0, 0, 0, 0),
+                        xous::Message::new_scalar(
+                            ActionOp::WalletBridgeRequest.to_usize().unwrap(),
+                            0,
+                            0,
+                            0,
+                            0,
+                        ),
                     )
                     .ok();
                     resp
@@ -103,16 +111,17 @@ fn wallet_bridge_request(payload: &[u8], actions_conn: xous::CID) -> Vec<u8> {
 /// removed). Each connection gets its own thread; any number of round trips.
 #[cfg(all(feature = "crypto-wallet", feature = "hosted"))]
 fn spawn_bridge_socket(actions_conn: xous::CID) {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
     use std::os::unix::net::{UnixListener, UnixStream};
 
     use crypto::bridge::{error_response, socket_frame as sf};
-    use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
     // Default under the per-user runtime dir (0700): in a shared /tmp another
     // local user could connect, or squat the name before we bind it.
-    let path = std::env::var("VAULT_BRIDGE_SOCK").unwrap_or_else(|_| match std::env::var("XDG_RUNTIME_DIR") {
-        Ok(d) if !d.is_empty() => format!("{}/vault-bridge.sock", d),
-        _ => "/tmp/vault-bridge.sock".to_string(),
-    });
+    let path =
+        std::env::var("VAULT_BRIDGE_SOCK").unwrap_or_else(|_| match std::env::var("XDG_RUNTIME_DIR") {
+            Ok(d) if !d.is_empty() => format!("{}/vault-bridge.sock", d),
+            _ => "/tmp/vault-bridge.sock".to_string(),
+        });
     let me = std::fs::metadata("/proc/self").map(|m| m.uid()).ok();
     // Replace only our own stale socket, never someone else's file.
     if let Ok(m) = std::fs::symlink_metadata(&path) {
@@ -158,7 +167,9 @@ fn spawn_bridge_socket(actions_conn: xous::CID) {
             let (cmd, payload) = match sf::read_request(&mut s) {
                 Ok(Some(f)) => f,
                 Ok(None) => return,
-                Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+                Err(e)
+                    if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) =>
+                {
                     return; // idle: let the next client in
                 }
                 Err(e) => {
@@ -168,7 +179,9 @@ fn spawn_bridge_socket(actions_conn: xous::CID) {
             };
             let resp = match cmd {
                 sf::CMD_WALLET_REQUEST => wallet_bridge_request(&payload, actions_conn),
-                sf::CMD_WALLET_POLL => wallet_bridge().lock().unwrap_or_else(|e| e.into_inner()).poll(&payload),
+                sf::CMD_WALLET_POLL => {
+                    wallet_bridge().lock().unwrap_or_else(|e| e.into_inner()).poll(&payload)
+                }
                 _ => error_response("bad_command"),
             };
             // Same size limit as USB, so the emulator behaves like the device.
@@ -620,7 +633,10 @@ fn main() -> ! {
                                     #[cfg(feature = "crypto-wallet")]
                                     let bridge_reply = {
                                         use vault::ctap::hid::CtapHidCommand;
-                                        if matches!(msg.cmd, CtapHidCommand::WalletRequest | CtapHidCommand::WalletPoll) {
+                                        if matches!(
+                                            msg.cmd,
+                                            CtapHidCommand::WalletRequest | CtapHidCommand::WalletPoll
+                                        ) {
                                             // The wallet bridge never touches OpenSK state: don't
                                             // hold the FIDO lock while parsing host payloads.
                                             drop(mutex.take());
@@ -628,51 +644,57 @@ fn main() -> ! {
                                         handle_wallet_vendor(&msg, actions_conn)
                                     };
                                     #[cfg(not(feature = "crypto-wallet"))]
-                                    let bridge_reply: Option<vault::ctap::hid::send::HidPacketIterator> = None;
-                                    let reply = if let Some(r) = bridge_reply { r } else { match vendor_commands::handle_vendor_data(
-                                        msg.cmd as u8,
-                                        msg.cid,
-                                        msg.payload,
-                                        &mut vendor_session,
-                                    ) {
-                                        Ok(return_payload) => {
-                                            // if None, this means we've finished parsing all that
-                                            // was needed, and we handle/respond with real data
+                                    let bridge_reply: Option<
+                                        vault::ctap::hid::send::HidPacketIterator,
+                                    > = None;
+                                    let reply = if let Some(r) = bridge_reply {
+                                        r
+                                    } else {
+                                        match vendor_commands::handle_vendor_data(
+                                            msg.cmd as u8,
+                                            msg.cid,
+                                            msg.payload,
+                                            &mut vendor_session,
+                                        ) {
+                                            Ok(return_payload) => {
+                                                // if None, this means we've finished parsing all that
+                                                // was needed, and we handle/respond with real data
 
-                                            match return_payload {
-                                                Some(data) => data,
-                                                None => {
-                                                    log::debug!("starting processing of vendor data...");
-                                                    let resp = vendor_commands::handle_vendor_command(
-                                                        &mut vendor_session,
-                                                        allow_host.load(Ordering::SeqCst),
-                                                    );
-                                                    log::debug!("finished processing of vendor data!");
+                                                match return_payload {
+                                                    Some(data) => data,
+                                                    None => {
+                                                        log::debug!("starting processing of vendor data...");
+                                                        let resp = vendor_commands::handle_vendor_command(
+                                                            &mut vendor_session,
+                                                            allow_host.load(Ordering::SeqCst),
+                                                        );
+                                                        log::debug!("finished processing of vendor data!");
 
-                                                    match vendor_session.is_backup() {
-                                                        true => {
-                                                            if vendor_session.has_backup_data() {
-                                                                resp
-                                                            } else {
+                                                        match vendor_session.is_backup() {
+                                                            true => {
+                                                                if vendor_session.has_backup_data() {
+                                                                    resp
+                                                                } else {
+                                                                    vendor_session = VendorSession::default();
+                                                                    resp
+                                                                }
+                                                            }
+                                                            false => {
                                                                 vendor_session = VendorSession::default();
                                                                 resp
                                                             }
                                                         }
-                                                        false => {
-                                                            vendor_session = VendorSession::default();
-                                                            resp
-                                                        }
                                                     }
                                                 }
                                             }
-                                        }
-                                        Err(session_error) => {
-                                            // reset the session
-                                            vendor_session = VendorSession::default();
+                                            Err(session_error) => {
+                                                // reset the session
+                                                vendor_session = VendorSession::default();
 
-                                            session_error.ctaphid_error(msg.cid)
+                                                session_error.ctaphid_error(msg.cid)
+                                            }
                                         }
-                                    } };
+                                    };
                                     for pkt_reply in reply {
                                         let mut reply = RawFidoReport::default();
                                         reply.packet.copy_from_slice(&pkt_reply);

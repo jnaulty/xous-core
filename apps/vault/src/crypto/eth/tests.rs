@@ -90,10 +90,7 @@ fn test_eip1559_sign_recovers_to_signer() {
     let sig = signer.sign_digest(&digest).unwrap(); // RFC6979: deterministic
     assert_eq!(recover(&digest, &sig), signer.address());
     assert_eq!(tx.encode_signed(&sig), signed.raw);
-    assert_eq!(
-        tx.max_total_cost().unwrap(),
-        parse_eth_to_wei("0.01").unwrap() + 21_000 * 30_000_000_000
-    );
+    assert_eq!(tx.max_total_cost().unwrap(), parse_eth_to_wei("0.01").unwrap() + 21_000 * 30_000_000_000);
 }
 
 #[test]

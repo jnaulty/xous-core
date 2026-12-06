@@ -37,16 +37,19 @@ impl EsploraClient {
     /// skipped so a sender cannot double-spend funds out from under us). Each
     /// value comes from the verified previous transaction.
     pub fn confirmed_utxos(&self, address: &str, script: &[u8]) -> Result<Vec<Utxo>> {
-        let v: Value = self.agent.get(&format!("{}/address/{}/utxo", self.base, address)).call()?.into_json()?;
+        let v: Value =
+            self.agent.get(&format!("{}/address/{}/utxo", self.base, address)).call()?.into_json()?;
         let arr = v.as_array().ok_or_else(|| CryptoError::RpcError("utxo list is not an array".into()))?;
         let mut out = Vec::new();
         for u in arr {
             if !u["status"]["confirmed"].as_bool().unwrap_or(false) {
                 continue;
             }
-            let txid_hex = u["txid"].as_str().ok_or_else(|| CryptoError::RpcError("utxo without txid".into()))?;
+            let txid_hex =
+                u["txid"].as_str().ok_or_else(|| CryptoError::RpcError("utxo without txid".into()))?;
             let mut txid = [0u8; 32];
-            hex::decode_to_slice(txid_hex, &mut txid).map_err(|_| CryptoError::RpcError("bad txid".into()))?;
+            hex::decode_to_slice(txid_hex, &mut txid)
+                .map_err(|_| CryptoError::RpcError("bad txid".into()))?;
             let vout = u["vout"].as_u64().ok_or_else(|| CryptoError::RpcError("bad vout".into()))? as u32;
             let value = self.verified_output(&txid, vout, script)?;
             out.push(Utxo { txid, vout, value });
@@ -72,13 +75,19 @@ impl EsploraClient {
             return Err(CryptoError::RpcError("previous transaction too large".into()));
         }
         let raw = hex::decode(body).map_err(|_| CryptoError::RpcError("bad tx hex".into()))?;
-        let tx = super::psbt::Tx::parse(&raw, true).map_err(|_| CryptoError::RpcError("bad previous transaction".into()))?;
+        let tx = super::psbt::Tx::parse(&raw, true)
+            .map_err(|_| CryptoError::RpcError("bad previous transaction".into()))?;
         let mut h = super::message::sha256d(&tx.serialize_stripped());
         h.reverse();
         if &h != txid {
-            return Err(CryptoError::RpcError("server sent a transaction that does not match its txid".into()));
+            return Err(CryptoError::RpcError(
+                "server sent a transaction that does not match its txid".into(),
+            ));
         }
-        let o = tx.outputs.get(vout as usize).ok_or_else(|| CryptoError::RpcError("UTXO output missing".into()))?;
+        let o = tx
+            .outputs
+            .get(vout as usize)
+            .ok_or_else(|| CryptoError::RpcError("UTXO output missing".into()))?;
         if o.script_pubkey != script || o.value > super::psbt::MAX_MONEY {
             return Err(CryptoError::RpcError("UTXO does not pay this wallet".into()));
         }
@@ -89,18 +98,30 @@ impl EsploraClient {
         // mempool.space-specific endpoint (not plain Esplora).
         let url = format!("{}/v1/fees/recommended", self.base);
         let v: Value = self.agent.get(&url).call()?.into_json()?;
-        let f = |k: &str| v[k].as_u64().ok_or_else(|| CryptoError::RpcError(format!("missing fee field {}", k)));
-        Ok(FeeRates { fastest: f("fastestFee")?, half_hour: f("halfHourFee")?, hour: f("hourFee")?, minimum: f("minimumFee")? })
+        let f =
+            |k: &str| v[k].as_u64().ok_or_else(|| CryptoError::RpcError(format!("missing fee field {}", k)));
+        Ok(FeeRates {
+            fastest: f("fastestFee")?,
+            half_hour: f("halfHourFee")?,
+            hour: f("hourFee")?,
+            minimum: f("minimumFee")?,
+        })
     }
 
     /// Broadcast raw tx hex; returns the txid the server reports.
     pub fn broadcast(&self, raw_hex: &str) -> Result<String> {
-        let resp = self.agent.post(&format!("{}/tx", self.base)).set("Content-Type", "text/plain").send_string(raw_hex);
+        let resp = self
+            .agent
+            .post(&format!("{}/tx", self.base))
+            .set("Content-Type", "text/plain")
+            .send_string(raw_hex);
         match resp {
             Ok(r) => Ok(r.into_string()?.trim().to_string()),
-            Err(ureq::Error::Status(code, r)) => {
-                Err(CryptoError::RpcError(format!("broadcast rejected ({}): {}", code, r.into_string().unwrap_or_default())))
-            }
+            Err(ureq::Error::Status(code, r)) => Err(CryptoError::RpcError(format!(
+                "broadcast rejected ({}): {}",
+                code,
+                r.into_string().unwrap_or_default()
+            ))),
             Err(e) => Err(e.into()),
         }
     }

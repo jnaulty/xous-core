@@ -101,7 +101,7 @@ impl Eip1559Tx {
     /// Parse an unsigned EIP-1559 signing payload (`0x02 || rlp([...9 fields])`)
     /// from an untrusted host. Strict: the bytes must re-encode identically.
     pub fn decode_unsigned(payload: &[u8]) -> std::result::Result<Self, TxDecodeError> {
-        use super::rlp::{decode, RlpError};
+        use super::rlp::{RlpError, decode};
         let ty = *payload.first().ok_or(TxDecodeError::Malformed)?;
         match ty {
             EIP1559_TX_TYPE => {}

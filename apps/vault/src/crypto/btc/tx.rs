@@ -1,12 +1,10 @@
 //! Build and sign SegWit v0 transactions spending the wallet's P2WPKH UTXOs.
 //!
-//! - Inputs: P2WPKH only (the wallet's own BIP-84 address), signed with
-//!   BIP-143 SIGHASH_ALL. BIP-143 commits to each input's amount, so a lying
-//!   UTXO source cannot trick the device into a valid tx with a hidden fee.
-//! - Outputs: any scriptPubKey (recipient) plus optional change back to the
-//!   wallet's own address.
-//! - Version 2, locktime 0, sequence 0xfffffffd (opts in to RBF so a stuck
-//!   transaction can be fee-bumped).
+//! - Inputs: P2WPKH only (the wallet's own BIP-84 address), signed with BIP-143 SIGHASH_ALL. BIP-143 commits
+//!   to each input's amount, so a lying UTXO source cannot trick the device into a valid tx with a hidden
+//!   fee.
+//! - Outputs: any scriptPubKey (recipient) plus optional change back to the wallet's own address.
+//! - Version 2, locktime 0, sequence 0xfffffffd (opts in to RBF so a stuck transaction can be fee-bumped).
 
 use super::message::{BtcSigner, sha256d, write_compact_size, write_var_bytes};
 use crate::crypto::error::{CryptoError, Result};
@@ -93,7 +91,10 @@ pub fn plan_spend(
     feerate: u64,
 ) -> Result<SpendPlan> {
     if amount < DUST_LIMIT_P2WPKH {
-        return Err(CryptoError::Other(format!("Amount is below the dust limit ({} sats)", DUST_LIMIT_P2WPKH)));
+        return Err(CryptoError::Other(format!(
+            "Amount is below the dust limit ({} sats)",
+            DUST_LIMIT_P2WPKH
+        )));
     }
     if amount > super::psbt::MAX_MONEY {
         return Err(CryptoError::Other("Amount is over 21 million BTC".into()));

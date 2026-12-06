@@ -48,7 +48,8 @@ impl<'a> ActionManager<'a> {
     fn cs_write(&self, key: &str, value: &[u8]) -> std::io::Result<()> {
         let pddb = self.pddb.borrow();
         pddb.delete_key(DICT, key, None).ok();
-        let mut data = pddb.get(DICT, key, None, true, true, Some(value.len() + 16), Some(vault::basis_change))?;
+        let mut data =
+            pddb.get(DICT, key, None, true, true, Some(value.len() + 16), Some(vault::basis_change))?;
         data.write_all(value)?;
         Ok(())
     }
@@ -65,7 +66,11 @@ impl<'a> ActionManager<'a> {
             .map(|(n, k)| TrustedSigner { name: n.to_string(), key: *k, user: false })
             .collect();
         #[cfg(feature = "hosted")]
-        out.push(TrustedSigner { name: pack::TEST_SIGNER_NAME.into(), key: pack::test_signer_key(), user: false });
+        out.push(TrustedSigner {
+            name: pack::TEST_SIGNER_NAME.into(),
+            key: pack::test_signer_key(),
+            user: false,
+        });
         for k in self.cs_keys().iter().filter(|k| k.starts_with(SIGNER_PREFIX)) {
             if let Some(s) = self.cs_read(k).and_then(|b| bcs::from_bytes::<TrustedSigner>(&b).ok()) {
                 out.push(s);
@@ -185,7 +190,10 @@ impl<'a> ActionManager<'a> {
             let (title, body) = pack::refresh_screen(&verified);
             self.refresh_confirmation(&title, &format!("{}{}", header, body))
         } else {
-            self.show_paged("Install display pack", &format!("{}{}", header, pack::install_screen(&verified, &plan, now)));
+            self.show_paged(
+                "Install display pack",
+                &format!("{}{}", header, pack::install_screen(&verified, &plan, now)),
+            );
             false
         };
         let approved = if refresh {
@@ -210,7 +218,10 @@ impl<'a> ActionManager<'a> {
             self.pddb.borrow().delete_key(DICT, &entry_key(id), None).ok();
         }
         let failed = changes.put.iter().any(|(id, e)| {
-            bcs::to_bytes(e).map_err(|_| ()).and_then(|b| self.cs_write(&entry_key(id), &b).map_err(|_| ())).is_err()
+            bcs::to_bytes(e)
+                .map_err(|_| ())
+                .and_then(|b| self.cs_write(&entry_key(id), &b).map_err(|_| ()))
+                .is_err()
         });
         if failed {
             // Put back what was there before, so no half-installed series is left.
@@ -252,7 +263,10 @@ impl<'a> ActionManager<'a> {
             Some(p) => format!("{} entries for {}", ids.len(), p),
             None => format!("ALL {} display pack entries", ids.len()),
         };
-        if !self.yes_no_approval(&format!("{}Remove {}?\nReviews fall back to built-in\nor generic views.", header, what)) {
+        if !self.yes_no_approval(&format!(
+            "{}Remove {}?\nReviews fall back to built-in\nor generic views.",
+            header, what
+        )) {
             return Outcome::Rejected;
         }
         for id in &ids {
@@ -284,7 +298,9 @@ impl<'a> ActionManager<'a> {
             Ok(ADD) => {
                 let fields = match self
                     .modals
-                    .alert_builder("Signer name, then its public key\n(64 hex characters, from a\nsource you trust):")
+                    .alert_builder(
+                        "Signer name, then its public key\n(64 hex characters, from a\nsource you trust):",
+                    )
                     .field(Some("name".to_string()), Some(super::password_validator))
                     .field(Some("public key hex".to_string()), Some(super::password_validator))
                     .build()
@@ -293,9 +309,11 @@ impl<'a> ActionManager<'a> {
                     Err(_) => return,
                 };
                 let name = fields.content()[0].content.trim().to_string();
-                let hexkey: String = fields.content()[1].content.chars().filter(|c| !c.is_whitespace()).collect();
-                let key: Option<[u8; 32]> =
-                    hex::decode(hexkey.trim_start_matches("0x")).ok().and_then(|b| std::convert::TryInto::try_into(b).ok());
+                let hexkey: String =
+                    fields.content()[1].content.chars().filter(|c| !c.is_whitespace()).collect();
+                let key: Option<[u8; 32]> = hex::decode(hexkey.trim_start_matches("0x"))
+                    .ok()
+                    .and_then(|b| std::convert::TryInto::try_into(b).ok());
                 let ok_name = !name.is_empty() && name.len() <= 32 && !name.chars().any(|c| c.is_control());
                 match key {
                     Some(k) if ok_name => {
@@ -355,7 +373,8 @@ impl<'a> ActionManager<'a> {
             return Outcome::Rejected;
         }
         let s = TrustedSigner { name: name.to_string(), key: *key, user: true };
-        if self.cs_write(&format!("{}{}", SIGNER_PREFIX, fp), &bcs::to_bytes(&s).unwrap_or_default()).is_err() {
+        if self.cs_write(&format!("{}{}", SIGNER_PREFIX, fp), &bcs::to_bytes(&s).unwrap_or_default()).is_err()
+        {
             return Outcome::Error("storage".into());
         }
         self.cs_sync();

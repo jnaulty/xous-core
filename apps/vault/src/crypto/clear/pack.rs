@@ -7,8 +7,8 @@
 //!
 //! Wire format (BCS, Blake2b-256, Ed25519):
 //! - signed message = Blake2b-256(b"vault-pack-header-v1" || bcs(header))
-//! - leaf = Blake2b-256(0x00 || bcs(entry)), node = Blake2b-256(0x01 || l || r),
-//!   positional, an odd last node is promoted unchanged
+//! - leaf = Blake2b-256(0x00 || bcs(entry)), node = Blake2b-256(0x01 || l || r), positional, an odd last node
+//!   is promoted unchanged
 //! - binding id = first 16 bytes of Blake2b-256(b"vault-binding-v1" || bcs(binding))
 //!
 //! Enum variant order is part of the format (BCS encodes the index): only
@@ -101,18 +101,42 @@ pub struct SignedHeader {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Binding {
-    EvmCall { chain_id: u64, address: [u8; 20], selector: [u8; 4] },
-    Evm712 { chain_id: u64, verifying_contract: [u8; 20], type_hash: [u8; 32] },
-    SuiCall { package: [u8; 32], module: String, function: String },
-    EvmToken { chain_id: u64, address: [u8; 20] },
+    EvmCall {
+        chain_id: u64,
+        address: [u8; 20],
+        selector: [u8; 4],
+    },
+    Evm712 {
+        chain_id: u64,
+        verifying_contract: [u8; 20],
+        type_hash: [u8; 32],
+    },
+    SuiCall {
+        package: [u8; 32],
+        module: String,
+        function: String,
+    },
+    EvmToken {
+        chain_id: u64,
+        address: [u8; 20],
+    },
     /// Canonical "0x<64 hex>::module::Name".
-    SuiCoin { coin_type: String },
+    SuiCoin {
+        coin_type: String,
+    },
     /// A named Sui package (any version) or object.
-    SuiName { address: [u8; 32] },
-    EvmName { chain_id: u64, address: [u8; 20] },
+    SuiName {
+        address: [u8; 32],
+    },
+    EvmName {
+        chain_id: u64,
+        address: [u8; 20],
+    },
     /// Hashi's deposit keys for one Bitcoin network (`btc::hashi::network_code`:
     /// 0 mainnet, 1 Signet = Hashi testnet, 2 regtest). Appended variant.
-    HashiDeposit { btc_network: u8 },
+    HashiDeposit {
+        btc_network: u8,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -156,7 +180,10 @@ pub enum ParamType {
     MoveString,
     /// A struct passed as an object or a value built earlier in the PTB.
     /// `type_tag` may use `$0`, `$1`… for the call's type arguments.
-    MoveStruct { type_tag: String, by: RefKind },
+    MoveStruct {
+        type_tag: String,
+        by: RefKind,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -179,7 +206,10 @@ pub enum Format {
     Bool,
     Enum(Vec<(u64, String)>),
     /// Integer in base units: "0.00034 BTC".
-    Units { decimals: u8, symbol: String },
+    Units {
+        decimals: u8,
+        symbol: String,
+    },
     /// Sui address: "you (account #n)" or the full address.
     Address,
     ObjectId,
@@ -187,7 +217,9 @@ pub enum Format {
     CoinAmount,
     /// Raw segwit witness program as Hashi takes it: 20 bytes = v0 P2WPKH
     /// (bc1q…), 32 bytes = v1 P2TR (bc1p…). network: 0 main, 1 testnet4, 2 signet.
-    BtcWitnessProgram { network: u8 },
+    BtcWitnessProgram {
+        network: u8,
+    },
     /// 32-byte txid in internal byte order, shown reversed like Bitcoin does.
     BtcTxid,
     /// A value built by a pack `Constructor` earlier in the PTB.
@@ -197,12 +229,17 @@ pub enum Format {
     /// Integer amount in base units of a coin type (`$n` = the call's type
     /// arguments): "12.5 USDC". Decimals and symbol come from the built-in
     /// token list or a pack Token entry; otherwise shown as raw units.
-    CoinUnits { type_tag: String },
+    CoinUnits {
+        type_tag: String,
+    },
     /// A value from a pack `Constructor` that carries a signed amount
     /// (Fluid `structs::positive(u64)` / `negative` / `max` / `none`).
     /// `words` maps the constructor's tag to what it means here
     /// ("positive" -> "deposit"); the amount is shown in units of `type_tag`.
-    TaggedAmount { type_tag: String, words: Vec<(String, String)> },
+    TaggedAmount {
+        type_tag: String,
+        words: Vec<(String, String)>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -232,14 +269,28 @@ pub enum EntryBody {
     },
     /// A pure helper building a struct (Hashi `utxo::utxo_id`). Its result
     /// is shown where it is used, as these formatted fields.
-    Constructor { tag: String, params: Vec<ParamType>, fields: Vec<FieldFmt> },
-    Token { symbol: String, decimals: u8, name: String },
-    Name { name: String },
+    Constructor {
+        tag: String,
+        params: Vec<ParamType>,
+        fields: Vec<FieldFmt>,
+    },
+    Token {
+        symbol: String,
+        decimals: u8,
+        name: String,
+    },
+    Name {
+        name: String,
+    },
     /// Keys the device derives Hashi deposit addresses from (docs/hashi-deposit.md):
     /// the Hashi package, the committee's MPC public key exactly as stored on
     /// chain (arkworks compressed, 33 bytes) and the guardian's x-only BTC key.
     /// Both keys are fixed for a deployment. Appended variant.
-    HashiDepositKeys { package: [u8; 32], mpc_key: Vec<u8>, guardian_key: [u8; 32] },
+    HashiDepositKeys {
+        package: [u8; 32],
+        mpc_key: Vec<u8>,
+        guardian_key: [u8; 32],
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -285,9 +336,7 @@ fn blake(parts: &[&[u8]]) -> [u8; 32] {
     h.finalize().into()
 }
 
-pub fn header_message(h: &PackHeader) -> [u8; 32] {
-    blake(&[HEADER_DOMAIN, &bcs::to_bytes(h).expect("bcs")])
-}
+pub fn header_message(h: &PackHeader) -> [u8; 32] { blake(&[HEADER_DOMAIN, &bcs::to_bytes(h).expect("bcs")]) }
 
 pub fn binding_id(b: &Binding) -> BindingId {
     let full = blake(&[BINDING_DOMAIN, &bcs::to_bytes(b).expect("bcs")]);
@@ -382,7 +431,9 @@ pub fn key_fingerprint(key: &[u8; 32]) -> String { hex::encode(&blake(&[b"vault-
 pub enum Freshness {
     Fresh,
     /// Past its validity; still used with an "OLD PACK" warning (D3).
-    Old { days: u64 },
+    Old {
+        days: u64,
+    },
     /// Device clock not set: treated as old (D3).
     ClockUnknown,
     /// More than 180 days old: ignored.
@@ -461,7 +512,9 @@ fn printable(s: &str, max: usize) -> bool { s.len() <= max && s.bytes().all(|c| 
 
 /// A coin symbol a pack may show: 1-11 of `[A-Za-z0-9.]` (no spaces, so
 /// "USDC " cannot pass for "USDC").
-fn symbol_ok(s: &str) -> bool { !s.is_empty() && s.len() <= 11 && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'.') }
+fn symbol_ok(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 11 && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'.')
+}
 
 /// Fold case and the look-alikes l/I/1 and O/0, so "SUl" or "usdc" compare
 /// equal to the built-in symbol they imitate.
@@ -546,11 +599,7 @@ fn check_format(f: &Format, t: &ParamType) -> Result<(), PackError> {
                 && words.iter().all(|(k, v)| printable(k, 32) && printable(v, 24) && !v.is_empty())
         }
     };
-    if ok {
-        Ok(())
-    } else {
-        Err(PackError::Unsupported(format!("format {:?} on {:?}", f, t)))
-    }
+    if ok { Ok(()) } else { Err(PackError::Unsupported(format!("format {:?} on {:?}", f, t))) }
 }
 
 fn check_fields(params: &[ParamType], fields: &[FieldFmt]) -> Result<(), PackError> {
@@ -568,14 +617,18 @@ fn check_fields(params: &[ParamType], fields: &[FieldFmt]) -> Result<(), PackErr
         check_format(&f.format, p)?;
         // Only these formats compare the value with the user's addresses, so
         // a Recipient shown any other way would never get its badge.
-        if f.role == Role::Recipient && !matches!(f.format, Format::Address | Format::BtcWitnessProgram { .. }) {
+        if f.role == Role::Recipient
+            && !matches!(f.format, Format::Address | Format::BtcWitnessProgram { .. })
+        {
             return Err(bad("Recipient field needs Address or BtcWitnessProgram format"));
         }
     }
     // Value-moving params must be shown with an Amount field (spec §2.2).
     for (i, p) in params.iter().enumerate() {
         if let ParamType::MoveStruct { type_tag, by: RefKind::Value } = p {
-            if is_coin_like(type_tag) && !fields.iter().any(|f| f.param as usize == i && f.role == Role::Amount) {
+            if is_coin_like(type_tag)
+                && !fields.iter().any(|f| f.param as usize == i && f.role == Role::Amount)
+            {
                 return Err(bad("coin argument without an Amount field"));
             }
         }
@@ -585,7 +638,9 @@ fn check_fields(params: &[ParamType], fields: &[FieldFmt]) -> Result<(), PackErr
 
 /// A type string for `CoinUnits` / `TaggedAmount`: `$n` or `addr::mod::Name<…>`.
 fn pack_type_ok(t: &str) -> bool {
-    printable(t, 256) && !t.is_empty() && (t.contains("::") || (t.starts_with('$') && t[1..].parse::<u8>().is_ok()))
+    printable(t, 256)
+        && !t.is_empty()
+        && (t.contains("::") || (t.starts_with('$') && t[1..].parse::<u8>().is_ok()))
 }
 
 /// `0x2::coin::Coin<…>` or `0x2::balance::Balance<…>` in any address spelling.
@@ -640,7 +695,8 @@ pub fn validate_entry(e: &Entry) -> Result<(), PackError> {
                                 .iter()
                                 .filter(|r| matches!(r, ParamType::MoveStruct { type_tag: t, .. } if t == type_tag))
                                 .count();
-                            if same != 1 || type_tag.contains("::coin::") || type_tag.contains("::balance::") {
+                            if same != 1 || type_tag.contains("::coin::") || type_tag.contains("::balance::")
+                            {
                                 return Err(bad("Returned param"));
                             }
                         }
@@ -654,7 +710,8 @@ pub fn validate_entry(e: &Entry) -> Result<(), PackError> {
                     if !printable(tag, 32) || tag.is_empty() {
                         return Err(bad("tag"));
                     }
-                    if params.iter().any(|p| matches!(p, ParamType::MoveStruct { by: RefKind::Returned, .. })) {
+                    if params.iter().any(|p| matches!(p, ParamType::MoveStruct { by: RefKind::Returned, .. }))
+                    {
                         return Err(bad("Returned in a constructor"));
                     }
                     check_fields(params, fields)
@@ -686,7 +743,10 @@ pub fn validate_entry(e: &Entry) -> Result<(), PackError> {
                 Err(bad("token text"))
             }
         }
-        (Binding::HashiDeposit { btc_network }, EntryBody::HashiDepositKeys { mpc_key, guardian_key, .. }) => {
+        (
+            Binding::HashiDeposit { btc_network },
+            EntryBody::HashiDepositKeys { mpc_key, guardian_key, .. },
+        ) => {
             if *btc_network > 2 {
                 return Err(bad("hashi network"));
             }
@@ -754,7 +814,8 @@ pub fn verify_bundle(
         if let Some(t) = signers.iter().find(|t| t.key == s.key) {
             let vk = ed25519_dalek::VerifyingKey::from_bytes(&s.key).map_err(|_| PackError::BadSig)?;
             let sig: [u8; 64] = s.sig.as_slice().try_into().map_err(|_| PackError::BadSig)?;
-            vk.verify_strict(&msg, &ed25519_dalek::Signature::from_bytes(&sig)).map_err(|_| PackError::BadSig)?;
+            vk.verify_strict(&msg, &ed25519_dalek::Signature::from_bytes(&sig))
+                .map_err(|_| PackError::BadSig)?;
             signer = Some(t.clone());
             break;
         }
@@ -918,13 +979,18 @@ impl PackSet {
                 expires_at: h.expires_at,
             }),
         }
-        let min_valid =
-            meta.series.iter().find(|s| s.signer_key == p.signer.key && s.series == h.series).unwrap().min_valid_seq;
+        let min_valid = meta
+            .series
+            .iter()
+            .find(|s| s.signer_key == p.signer.key && s.series == h.series)
+            .unwrap()
+            .min_valid_seq;
 
         let mut ch = Changes { meta, ..Default::default() };
         let mut plan = InstallPlan::default();
         let mut gone = std::collections::BTreeSet::new();
-        let incoming: std::collections::BTreeSet<BindingId> = p.entries.iter().map(|e| binding_id(&e.binding)).collect();
+        let incoming: std::collections::BTreeSet<BindingId> =
+            p.entries.iter().map(|e| binding_id(&e.binding)).collect();
         for (id, se) in &self.entries {
             let same_series = se.signer_key == p.signer.key && se.series == h.series;
             // An install replaces the whole series (pack-program §4): what
@@ -997,7 +1063,8 @@ impl PackSet {
     /// anything else gets the full review.
     pub fn is_refresh(&self, p: &VerifiedPack, plan: &InstallPlan, now: Option<u64>) -> bool {
         let h = &p.header;
-        let st = match self.meta.series.iter().find(|s| s.signer_key == p.signer.key && s.series == h.series) {
+        let st = match self.meta.series.iter().find(|s| s.signer_key == p.signer.key && s.series == h.series)
+        {
             Some(s) => s,
             None => return false,
         };
@@ -1017,7 +1084,8 @@ impl PackSet {
             .filter(|(_, e)| e.signer_key == p.signer.key && e.series == h.series)
             .map(|(id, _)| *id)
             .collect();
-        let new: std::collections::BTreeSet<BindingId> = p.entries.iter().map(|e| binding_id(&e.binding)).collect();
+        let new: std::collections::BTreeSet<BindingId> =
+            p.entries.iter().map(|e| binding_id(&e.binding)).collect();
         if stored.is_empty() || stored != new || new.len() != p.entries.len() {
             return false;
         }
@@ -1213,7 +1281,10 @@ impl<'a> Reader<'a> {
                 if n > MAX_MOVE_VEC {
                     return None;
                 }
-                (0..n).map(|_| self.value(inner, depth + 1)).collect::<Option<Vec<_>>>().map(MoveValue::Vector)
+                (0..n)
+                    .map(|_| self.value(inner, depth + 1))
+                    .collect::<Option<Vec<_>>>()
+                    .map(MoveValue::Vector)
             }
             ParamType::MoveOption(inner) => match self.len()? {
                 0 => Some(MoveValue::Option(None)),
@@ -1290,7 +1361,10 @@ mod tests {
     #[test]
     fn test_decode_move_strict() {
         use ParamType::*;
-        let v = decode_move(&[20, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20], &MoveVector(Box::new(MoveU8)));
+        let v = decode_move(
+            &[20, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20],
+            &MoveVector(Box::new(MoveU8)),
+        );
         assert_eq!(v, Some(MoveValue::Bytes((1..=20).collect())));
         assert!(decode_move(&[1, 0], &MoveU8).is_none(), "trailing byte");
         assert!(decode_move(&[2], &MoveBool).is_none());
@@ -1306,7 +1380,9 @@ mod tests {
     #[test]
     fn test_coin_like() {
         assert!(is_coin_like("0x2::balance::Balance<0xabc::btc::BTC>"));
-        assert!(is_coin_like("0x0000000000000000000000000000000000000000000000000000000000000002::coin::Coin<$0>"));
+        assert!(is_coin_like(
+            "0x0000000000000000000000000000000000000000000000000000000000000002::coin::Coin<$0>"
+        ));
         assert!(!is_coin_like("0x12::coin::Coin<0x2::sui::SUI>"));
         assert!(!is_coin_like("0x2::coin::TreasuryCap<0x2::sui::SUI>"));
     }

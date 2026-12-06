@@ -52,19 +52,25 @@ impl TypedData {
             let arr = fields.as_array().ok_or_else(|| err(format!("type {} is not an array", name)))?;
             let mut out = Vec::new();
             for f in arr {
-                let fname = f.get("name").and_then(|n| n.as_str()).ok_or_else(|| err("field without name"))?;
+                let fname =
+                    f.get("name").and_then(|n| n.as_str()).ok_or_else(|| err("field without name"))?;
                 let fty = f.get("type").and_then(|n| n.as_str()).ok_or_else(|| err("field without type"))?;
                 out.push(Field { name: fname.to_string(), ty: fty.to_string() });
             }
             types.insert(name.clone(), out);
         }
-        let primary_type =
-            v.get("primaryType").and_then(|p| p.as_str()).ok_or_else(|| err("missing primaryType"))?.to_string();
+        let primary_type = v
+            .get("primaryType")
+            .and_then(|p| p.as_str())
+            .ok_or_else(|| err("missing primaryType"))?
+            .to_string();
         let domain = v.get("domain").cloned().ok_or_else(|| err("missing domain"))?;
         let message = v.get("message").cloned().unwrap_or(Value::Object(Default::default()));
         // primaryType EIP712Domain signs only the domain: a message would be
         // shown on the device but not signed.
-        if primary_type == "EIP712Domain" && !(message.is_null() || message.as_object().map_or(false, |m| m.is_empty())) {
+        if primary_type == "EIP712Domain"
+            && !(message.is_null() || message.as_object().map_or(false, |m| m.is_empty()))
+        {
             return Err(err("primaryType EIP712Domain with a message (it would not be signed)"));
         }
 
@@ -198,7 +204,11 @@ impl TypedData {
     /// Domain chain id, if present.
     pub fn chain_id(&self) -> Option<u128> {
         self.domain.get("chainId").and_then(|c| parse_uint(c, 256).ok()).and_then(|b| {
-            if b[..16].iter().all(|&x| x == 0) { Some(u128::from_be_bytes(b[16..].try_into().unwrap())) } else { None }
+            if b[..16].iter().all(|&x| x == 0) {
+                Some(u128::from_be_bytes(b[16..].try_into().unwrap()))
+            } else {
+                None
+            }
         })
     }
 
@@ -252,17 +262,19 @@ impl TypedData {
         let p = self.primary_type.as_str();
         let msg = &self.message;
         if p == "Permit" || p == "PermitSingle" || p == "PermitBatch" || p == "PermitTransferFrom" {
-            let spender = msg
-                .get("spender")
-                .and_then(|s| s.as_str())
-                .unwrap_or("(see fields)");
+            let spender = msg.get("spender").and_then(|s| s.as_str()).unwrap_or("(see fields)");
             w.push(format!(
                 "TOKEN APPROVAL ({}): lets {} move your tokens without another signature.",
                 p, spender
             ));
             let unlimited = |v: &Value| {
-                v.as_str().map(|s| s == "115792089237316195423570985008687907853269984665640564039457584007913129639935"
-                    || s.eq_ignore_ascii_case("0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"))
+                v.as_str()
+                    .map(|s| {
+                        s == "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+                            || s.eq_ignore_ascii_case(
+                                "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+                            )
+                    })
                     .unwrap_or(false)
             };
             let amount = msg.get("value").or_else(|| msg.get("details").and_then(|d| d.get("amount")));
@@ -349,7 +361,10 @@ fn is_atomic_or_dynamic(ty: &str) -> bool {
 }
 
 fn decode_hex(s: &str) -> Result<Vec<u8>> {
-    let h = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")).ok_or_else(|| err(format!("expected 0x-hex, got {}", s)))?;
+    let h = s
+        .strip_prefix("0x")
+        .or_else(|| s.strip_prefix("0X"))
+        .ok_or_else(|| err(format!("expected 0x-hex, got {}", s)))?;
     if h.len() % 2 != 0 {
         return Err(err(format!("odd-length hex {}", s)));
     }
@@ -540,7 +555,10 @@ mod tests {
     #[test]
     fn test_eip712_mail_vector() {
         let td = TypedData::from_json(&mail()).unwrap();
-        assert_eq!(td.encode_type("Mail").unwrap(), "Mail(Person from,Person to,string contents)Person(string name,address wallet)");
+        assert_eq!(
+            td.encode_type("Mail").unwrap(),
+            "Mail(Person from,Person to,string contents)Person(string name,address wallet)"
+        );
         assert_eq!(
             hex::encode(td.type_hash("Mail").unwrap()),
             "a0cedeb2dc280ba39b857546d74f5549c3a1d7bdc2dd96bf881f76108e23dac2"
@@ -574,7 +592,8 @@ mod tests {
         };
         let signer = crate::crypto::eth::EthSigner::new(&key).unwrap();
         assert_eq!(signer.address_checksum(), "0xCD2a3d9F938E13CD947Ec05AbC7FE734Df8DD826");
-        let sig = signer.sign_digest(&TypedData::from_json(&mail()).unwrap().signing_hash().unwrap()).unwrap();
+        let sig =
+            signer.sign_digest(&TypedData::from_json(&mail()).unwrap().signing_hash().unwrap()).unwrap();
         assert_eq!(hex::encode(sig.r), "4355c47d63924e8a72e509b65029052eb6c299d53a04e167c5775fd466751c9d");
         assert_eq!(hex::encode(sig.s), "07299936d304c153f6443dfa05f40ff007d72911b6f72307f996231605b91562");
         assert_eq!(sig.y_parity + 27, 28);

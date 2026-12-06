@@ -6,10 +6,10 @@
 //! Contract-specific decoders (WETH, USDC, Permit2) also require `to` to be
 //! that contract on that chain. Anything else is left to the caller as Blind.
 
-use super::abi::{decode_call, AbiValue};
+use super::abi::{AbiValue, decode_call};
 use super::tokens::{evm_contract_name, evm_token, is_permit2, is_usdc, is_weth};
 use super::u256::U256;
-use super::{format_utc, Badge, Field};
+use super::{Badge, Field, format_utc};
 use crate::crypto::eth::address::to_checksum;
 
 /// Facts about the signer the decoders need.
@@ -33,7 +33,9 @@ pub struct DecodedCall {
 }
 
 impl DecodedCall {
-    pub(super) fn new(title: &str) -> Self { DecodedCall { title: title.into(), fields: Vec::new(), badges: Vec::new() } }
+    pub(super) fn new(title: &str) -> Self {
+        DecodedCall { title: title.into(), fields: Vec::new(), badges: Vec::new() }
+    }
 
     pub(super) fn field(&mut self, label: &str, value: String) { self.fields.push(Field::new(label, value)); }
 
@@ -57,20 +59,24 @@ pub const SIG_WETH_DEPOSIT: &str = "deposit()";
 pub const SIG_WETH_WITHDRAW: &str = "withdraw(uint256)";
 pub const SIG_USDC_TWA: &str =
     "transferWithAuthorization(address,address,uint256,uint256,uint256,bytes32,uint8,bytes32,bytes32)";
-pub const SIG_USDC_TWA_BYTES: &str = "transferWithAuthorization(address,address,uint256,uint256,uint256,bytes32,bytes)";
+pub const SIG_USDC_TWA_BYTES: &str =
+    "transferWithAuthorization(address,address,uint256,uint256,uint256,bytes32,bytes)";
 pub const SIG_USDC_RWA: &str =
     "receiveWithAuthorization(address,address,uint256,uint256,uint256,bytes32,uint8,bytes32,bytes32)";
-pub const SIG_USDC_RWA_BYTES: &str = "receiveWithAuthorization(address,address,uint256,uint256,uint256,bytes32,bytes)";
+pub const SIG_USDC_RWA_BYTES: &str =
+    "receiveWithAuthorization(address,address,uint256,uint256,uint256,bytes32,bytes)";
 pub const SIG_P2_APPROVE: &str = "approve(address,address,uint160,uint48)";
-pub const SIG_P2_PERMIT_SINGLE: &str = "permit(address,((address,uint160,uint48,uint48),address,uint256),bytes)";
-pub const SIG_P2_PERMIT_BATCH: &str = "permit(address,((address,uint160,uint48,uint48)[],address,uint256),bytes)";
+pub const SIG_P2_PERMIT_SINGLE: &str =
+    "permit(address,((address,uint160,uint48,uint48),address,uint256),bytes)";
+pub const SIG_P2_PERMIT_BATCH: &str =
+    "permit(address,((address,uint160,uint48,uint48)[],address,uint256),bytes)";
 pub const SIG_P2_TRANSFER_FROM: &str = "transferFrom(address,address,uint160,address)";
 pub const SIG_P2_TRANSFER_FROM_BATCH: &str = "transferFrom((address,address,uint160,address)[])";
-pub const SIG_P2_PERMIT_TRANSFER: &str = "permitTransferFrom(((address,uint256),uint256,uint256),(address,uint256),address,bytes)";
+pub const SIG_P2_PERMIT_TRANSFER: &str =
+    "permitTransferFrom(((address,uint256),uint256,uint256),(address,uint256),address,bytes)";
 pub const SIG_P2_PERMIT_TRANSFER_BATCH: &str =
     "permitTransferFrom(((address,uint256)[],uint256,uint256),(address,uint256)[],address,bytes)";
-pub const SIG_P2_PERMIT_WITNESS: &str =
-    "permitWitnessTransferFrom(((address,uint256),uint256,uint256),(address,uint256),address,bytes32,string,bytes)";
+pub const SIG_P2_PERMIT_WITNESS: &str = "permitWitnessTransferFrom(((address,uint256),uint256,uint256),(address,uint256),address,bytes32,string,bytes)";
 pub const SIG_P2_PERMIT_WITNESS_BATCH: &str = "permitWitnessTransferFrom(((address,uint256)[],uint256,uint256),(address,uint256)[],address,bytes32,string,bytes)";
 pub const SIG_P2_LOCKDOWN: &str = "lockdown((address,address)[])";
 pub const SIG_P2_INVALIDATE: &str = "invalidateNonces(address,address,uint48)";
@@ -170,7 +176,13 @@ pub(super) fn deadline(ctx: &EthCtx, ts: &U256, out: &mut DecodedCall) -> String
     format_utc(ts)
 }
 
-pub(super) fn recipient(chain_id: u64, ctx: &EthCtx, to: &[u8; 20], token: Option<&[u8; 20]>, out: &mut DecodedCall) {
+pub(super) fn recipient(
+    chain_id: u64,
+    ctx: &EthCtx,
+    to: &[u8; 20],
+    token: Option<&[u8; 20]>,
+    out: &mut DecodedCall,
+) {
     let own = ctx.is_own(to);
     out.field("To", addr_value(chain_id, to, own));
     if *to == [0u8; 20] {
@@ -462,7 +474,13 @@ fn decode_permit2(chain_id: u64, data: &[u8], ctx: &EthCtx) -> Option<DecodedCal
 }
 
 /// Permit2 `PermitDetails(address token,uint160 amount,uint48 expiration,uint48 nonce)`.
-fn permit_details(chain_id: u64, ctx: &EthCtx, det: &AbiValue, spender: &[u8; 20], d: &mut DecodedCall) -> Option<()> {
+fn permit_details(
+    chain_id: u64,
+    ctx: &EthCtx,
+    det: &AbiValue,
+    spender: &[u8; 20],
+    d: &mut DecodedCall,
+) -> Option<()> {
     let t = det.as_tuple()?;
     approval(chain_id, ctx, &a(&t[0]), spender, &u(&t[1]), 160, d);
     let exp = permit2_expiration(ctx, &u(&t[2]), d);

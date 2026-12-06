@@ -8,8 +8,8 @@ use std::convert::{TryFrom, TryInto};
 pub struct U256(pub [u8; 32]); // big-endian
 
 impl U256 {
-    pub const ZERO: U256 = U256([0u8; 32]);
     pub const MAX: U256 = U256([0xff; 32]);
+    pub const ZERO: U256 = U256([0u8; 32]);
 
     pub fn from_be_slice(b: &[u8]) -> Option<U256> {
         if b.len() > 32 {

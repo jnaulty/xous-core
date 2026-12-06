@@ -160,23 +160,82 @@ pub const FRAMEWORK: &[FwEntry] = &[
     e!(1, "option", "none", 1, [], false, OptionNone, "Empty option"),
     e!(1, "option", "destroy_some", 1, [Opt], false, OptionDestroySome, "Unwrap option"),
     e!(1, "option", "destroy_none", 1, [Opt], false, OptionDestroyNone, "Drop empty option"),
-    e!(3, "sui_system", "request_add_stake", 0, [MutSystemState, SuiCoin, Address], true, AddStake, "Stake SUI"),
-    e!(3, "sui_system", "request_add_stake_non_entry", 0, [MutSystemState, SuiCoin, Address], true, AddStakeNonEntry, "Stake SUI"),
-    e!(3, "sui_system", "request_add_stake_mul_coin", 0, [MutSystemState, VecSuiCoin, OptU64, Address], true, AddStakeMulCoin, "Stake SUI"),
-    e!(3, "sui_system", "request_withdraw_stake", 0, [MutSystemState, StakedSui], true, WithdrawStake, "Unstake SUI"),
-    e!(3, "sui_system", "request_withdraw_stake_non_entry", 0, [MutSystemState, StakedSui], true, WithdrawStakeNonEntry, "Unstake SUI"),
-    e!(3, "sui_system", "convert_to_fungible_staked_sui", 0, [MutSystemState, StakedSui], true, ConvertToFungible, "Convert staked SUI"),
-    e!(3, "sui_system", "redeem_fungible_staked_sui", 0, [MutSystemState, FungibleStakedSui], true, RedeemFungible, "Redeem staked SUI"),
+    e!(
+        3,
+        "sui_system",
+        "request_add_stake",
+        0,
+        [MutSystemState, SuiCoin, Address],
+        true,
+        AddStake,
+        "Stake SUI"
+    ),
+    e!(
+        3,
+        "sui_system",
+        "request_add_stake_non_entry",
+        0,
+        [MutSystemState, SuiCoin, Address],
+        true,
+        AddStakeNonEntry,
+        "Stake SUI"
+    ),
+    e!(
+        3,
+        "sui_system",
+        "request_add_stake_mul_coin",
+        0,
+        [MutSystemState, VecSuiCoin, OptU64, Address],
+        true,
+        AddStakeMulCoin,
+        "Stake SUI"
+    ),
+    e!(
+        3,
+        "sui_system",
+        "request_withdraw_stake",
+        0,
+        [MutSystemState, StakedSui],
+        true,
+        WithdrawStake,
+        "Unstake SUI"
+    ),
+    e!(
+        3,
+        "sui_system",
+        "request_withdraw_stake_non_entry",
+        0,
+        [MutSystemState, StakedSui],
+        true,
+        WithdrawStakeNonEntry,
+        "Unstake SUI"
+    ),
+    e!(
+        3,
+        "sui_system",
+        "convert_to_fungible_staked_sui",
+        0,
+        [MutSystemState, StakedSui],
+        true,
+        ConvertToFungible,
+        "Convert staked SUI"
+    ),
+    e!(
+        3,
+        "sui_system",
+        "redeem_fungible_staked_sui",
+        0,
+        [MutSystemState, FungibleStakedSui],
+        true,
+        RedeemFungible,
+        "Redeem staked SUI"
+    ),
 ];
 
 /// `0x1`, `0x2` or `0x3` → 1 / 2 / 3.
 pub fn framework_pkg(addr: &Address) -> Option<u8> {
     let b = addr.inner();
-    if b[..31].iter().all(|&x| x == 0) && (1..=3).contains(&b[31]) {
-        Some(b[31])
-    } else {
-        None
-    }
+    if b[..31].iter().all(|&x| x == 0) && (1..=3).contains(&b[31]) { Some(b[31]) } else { None }
 }
 
 pub fn lookup(package: &Address, module: &str, function: &str) -> Option<&'static FwEntry> {

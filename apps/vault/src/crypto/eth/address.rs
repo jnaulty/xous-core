@@ -1,9 +1,10 @@
 //! Ethereum addresses: derivation from a secp256k1 key, EIP-55 checksums, and
 //! strict parsing of user-entered recipients.
 
-use crate::crypto::error::{CryptoError, Result};
 use k256::elliptic_curve::sec1::ToEncodedPoint;
 use sha3::{Digest, Keccak256};
+
+use crate::crypto::error::{CryptoError, Result};
 
 /// 20-byte address = last 20 bytes of keccak256(uncompressed pubkey without the 0x04 prefix).
 pub fn address_from_public_key(public_key: &k256::PublicKey) -> [u8; 20] {
@@ -40,7 +41,8 @@ pub fn to_checksum(addr: &[u8; 20]) -> String {
 /// review screen. The zero address is refused (sending there burns funds).
 pub fn parse_address(input: &str) -> Result<[u8; 20]> {
     let s = input.trim();
-    let hex_part = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")).ok_or(CryptoError::InvalidAddress)?;
+    let hex_part =
+        s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")).ok_or(CryptoError::InvalidAddress)?;
     if hex_part.len() != 40 || !hex_part.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(CryptoError::InvalidAddress);
     }

@@ -83,6 +83,7 @@ impl BtcNetwork {
     }
 
     pub fn p2pkh_version(&self) -> u8 { self.base58_versions().0 }
+
     pub fn p2sh_version(&self) -> u8 { self.base58_versions().1 }
 
     /// Esplora REST base URL (mempool.space; regtest: the local stand-in).
@@ -136,7 +137,8 @@ fn parse_segwit(s: &str, network: BtcNetwork) -> Result<Vec<u8>> {
         return Err(CryptoError::InvalidAddress);
     }
     let version = data[0].to_u8();
-    let program: Vec<u8> = bech32::FromBase32::from_base32(&data[1..]).map_err(|_| CryptoError::InvalidAddress)?;
+    let program: Vec<u8> =
+        bech32::FromBase32::from_base32(&data[1..]).map_err(|_| CryptoError::InvalidAddress)?;
     // BIP-173/350 validity rules.
     let expected_variant = if version == 0 { bech32::Variant::Bech32 } else { bech32::Variant::Bech32m };
     if variant != expected_variant || version > 16 || program.len() < 2 || program.len() > 40 {

@@ -6,10 +6,8 @@
 //!   spends a virtual "to_spend" output committing to the message, and returns
 //!   the base64 witness stack.
 //!   https://github.com/bitcoin/bips/blob/master/bip-0322.mediawiki
-//! - **Legacy / BIP-137** "Bitcoin Signed Message": a 65-byte compact
-//!   recoverable signature whose header byte encodes the address type
-//!   (39..=42 for P2WPKH). Verified by Electrum, Trezor-style tools.
-//!   https://github.com/bitcoin/bips/blob/master/bip-0137.mediawiki
+//! - **Legacy / BIP-137** "Bitcoin Signed Message": a 65-byte compact recoverable signature whose header byte
+//!   encodes the address type (39..=42 for P2WPKH). Verified by Electrum, Trezor-style tools. https://github.com/bitcoin/bips/blob/master/bip-0137.mediawiki
 
 use base64ct::{Base64, Encoding};
 use k256::ecdsa::{RecoveryId, Signature, SigningKey};

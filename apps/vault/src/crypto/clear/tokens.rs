@@ -44,20 +44,86 @@ pub const PERMIT2_CHAINS: &[u64] = &[1, 8453, 11_155_111, 84_532];
 
 pub const EVM_TOKENS: &[EvmToken] = &[
     // Ethereum mainnet
-    EvmToken { chain_id: 1, address: h20("0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"), symbol: "USDC", decimals: 6, upgradeable: true },
-    EvmToken { chain_id: 1, address: h20("0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"), symbol: "WETH", decimals: 18, upgradeable: false },
-    EvmToken { chain_id: 1, address: h20("0xdAC17F958D2ee523a2206206994597C13D831ec7"), symbol: "USDT", decimals: 6, upgradeable: true },
-    EvmToken { chain_id: 1, address: h20("0x6B175474E89094C44Da98b954EedeAC495271d0F"), symbol: "DAI", decimals: 18, upgradeable: false },
-    EvmToken { chain_id: 1, address: h20("0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599"), symbol: "WBTC", decimals: 8, upgradeable: false },
+    EvmToken {
+        chain_id: 1,
+        address: h20("0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"),
+        symbol: "USDC",
+        decimals: 6,
+        upgradeable: true,
+    },
+    EvmToken {
+        chain_id: 1,
+        address: h20("0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"),
+        symbol: "WETH",
+        decimals: 18,
+        upgradeable: false,
+    },
+    EvmToken {
+        chain_id: 1,
+        address: h20("0xdAC17F958D2ee523a2206206994597C13D831ec7"),
+        symbol: "USDT",
+        decimals: 6,
+        upgradeable: true,
+    },
+    EvmToken {
+        chain_id: 1,
+        address: h20("0x6B175474E89094C44Da98b954EedeAC495271d0F"),
+        symbol: "DAI",
+        decimals: 18,
+        upgradeable: false,
+    },
+    EvmToken {
+        chain_id: 1,
+        address: h20("0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599"),
+        symbol: "WBTC",
+        decimals: 8,
+        upgradeable: false,
+    },
     // Base
-    EvmToken { chain_id: 8453, address: h20("0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"), symbol: "USDC", decimals: 6, upgradeable: true },
-    EvmToken { chain_id: 8453, address: h20("0x4200000000000000000000000000000000000006"), symbol: "WETH", decimals: 18, upgradeable: false },
+    EvmToken {
+        chain_id: 8453,
+        address: h20("0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"),
+        symbol: "USDC",
+        decimals: 6,
+        upgradeable: true,
+    },
+    EvmToken {
+        chain_id: 8453,
+        address: h20("0x4200000000000000000000000000000000000006"),
+        symbol: "WETH",
+        decimals: 18,
+        upgradeable: false,
+    },
     // Sepolia
-    EvmToken { chain_id: 11_155_111, address: h20("0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238"), symbol: "USDC", decimals: 6, upgradeable: true },
-    EvmToken { chain_id: 11_155_111, address: h20("0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14"), symbol: "WETH", decimals: 18, upgradeable: false },
+    EvmToken {
+        chain_id: 11_155_111,
+        address: h20("0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238"),
+        symbol: "USDC",
+        decimals: 6,
+        upgradeable: true,
+    },
+    EvmToken {
+        chain_id: 11_155_111,
+        address: h20("0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14"),
+        symbol: "WETH",
+        decimals: 18,
+        upgradeable: false,
+    },
     // Base Sepolia
-    EvmToken { chain_id: 84_532, address: h20("0x036CbD53842c5426634e7929541eC2318f3dCF7e"), symbol: "USDC", decimals: 6, upgradeable: true },
-    EvmToken { chain_id: 84_532, address: h20("0x4200000000000000000000000000000000000006"), symbol: "WETH", decimals: 18, upgradeable: false },
+    EvmToken {
+        chain_id: 84_532,
+        address: h20("0x036CbD53842c5426634e7929541eC2318f3dCF7e"),
+        symbol: "USDC",
+        decimals: 6,
+        upgradeable: true,
+    },
+    EvmToken {
+        chain_id: 84_532,
+        address: h20("0x4200000000000000000000000000000000000006"),
+        symbol: "WETH",
+        decimals: 18,
+        upgradeable: false,
+    },
 ];
 
 pub fn evm_token(chain_id: u64, address: &[u8; 20]) -> Option<&'static EvmToken> {
@@ -113,11 +179,31 @@ pub struct SuiToken {
 }
 
 pub const SUI_TOKENS: &[SuiToken] = &[
-    SuiToken { coin_type: "0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI", symbol: "SUI", decimals: 9 },
-    SuiToken { coin_type: "0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC", symbol: "USDC", decimals: 6 },
-    SuiToken { coin_type: "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06::btc::BTC", symbol: "hBTC", decimals: 8 },
-    SuiToken { coin_type: "0xdeeb7a4662eec9f2f3def03fb937a663dddaa2e215b8078a284d026b7946c270::deep::DEEP", symbol: "DEEP", decimals: 6 },
-    SuiToken { coin_type: "0xf325ce1300e8dac124071d3152c5c5ee6174914f8bc2161e88329cf579246efc::afsui::AFSUI", symbol: "afSUI", decimals: 9 },
+    SuiToken {
+        coin_type: "0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI",
+        symbol: "SUI",
+        decimals: 9,
+    },
+    SuiToken {
+        coin_type: "0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC",
+        symbol: "USDC",
+        decimals: 6,
+    },
+    SuiToken {
+        coin_type: "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06::btc::BTC",
+        symbol: "hBTC",
+        decimals: 8,
+    },
+    SuiToken {
+        coin_type: "0xdeeb7a4662eec9f2f3def03fb937a663dddaa2e215b8078a284d026b7946c270::deep::DEEP",
+        symbol: "DEEP",
+        decimals: 6,
+    },
+    SuiToken {
+        coin_type: "0xf325ce1300e8dac124071d3152c5c5ee6174914f8bc2161e88329cf579246efc::afsui::AFSUI",
+        symbol: "afSUI",
+        decimals: 9,
+    },
 ];
 
 /// Look up a Sui coin type given as `<address>::<module>::<name>`, where the
@@ -151,7 +237,12 @@ mod tests {
         assert!(is_permit2(8453, &PERMIT2));
         assert!(!is_permit2(10, &PERMIT2), "only chains we checked");
         assert_eq!(sui_token("0x2::sui::SUI").unwrap().symbol, "SUI");
-        assert_eq!(sui_token("0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI").unwrap().decimals, 9);
+        assert_eq!(
+            sui_token("0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI")
+                .unwrap()
+                .decimals,
+            9
+        );
         assert!(sui_token("0x2::sui::FAKE").is_none());
         assert!(sui_token("sui::SUI").is_none());
     }

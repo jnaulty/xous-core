@@ -45,9 +45,6 @@ mod tests {
         // keccak256(abi.encodePacked(uint256(len), data)) for empty data is
         // keccak256 of 32 zero bytes.
         let empty = erc8213_calldata_digest(&[]);
-        assert_eq!(
-            hex::encode(empty),
-            "290decd9548b62a8d60345a988386fc84ba6bc95484008f6362f93160ef3e563"
-        );
+        assert_eq!(hex::encode(empty), "290decd9548b62a8d60345a988386fc84ba6bc95484008f6362f93160ef3e563");
     }
 }

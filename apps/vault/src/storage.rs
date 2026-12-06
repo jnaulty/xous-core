@@ -822,13 +822,10 @@ impl StorageContent for CryptoSeedRecord {
         }
     }
 
-    fn set_ctime(&mut self, value: u64) {
-        self.ctime = value;
-    }
+    fn set_ctime(&mut self, value: u64) { self.ctime = value; }
 
     fn from_vec(&mut self, data: Vec<u8>) -> Result<(), Error> {
-        let desc_str = std::str::from_utf8(&data)
-            .or(Err(CryptoSeedSerializationError::MalformedInput))?;
+        let desc_str = std::str::from_utf8(&data).or(Err(CryptoSeedSerializationError::MalformedInput))?;
 
         let mut record = CryptoSeedRecord::default();
 
@@ -842,20 +839,20 @@ impl StorageContent for CryptoSeedRecord {
                     }
                     "name" => record.name.push_str(data),
                     "mnemonic_encrypted" => {
-                        record.mnemonic_encrypted = hex::decode(data)
-                            .or(Err(CryptoSeedSerializationError::BadEncryptedMnemonic))?;
+                        record.mnemonic_encrypted =
+                            hex::decode(data).or(Err(CryptoSeedSerializationError::BadEncryptedMnemonic))?;
                     }
                     "passphrase_hash" => {
-                        let hash_vec = hex::decode(data)
-                            .or(Err(CryptoSeedSerializationError::BadPassphraseHash))?;
+                        let hash_vec =
+                            hex::decode(data).or(Err(CryptoSeedSerializationError::BadPassphraseHash))?;
                         if hash_vec.len() != 32 {
                             return Err(CryptoSeedSerializationError::BadPassphraseHash)?;
                         }
                         record.passphrase_hash.copy_from_slice(&hash_vec);
                     }
                     "fingerprint" => {
-                        let fp_vec = hex::decode(data)
-                            .or(Err(CryptoSeedSerializationError::BadFingerprint))?;
+                        let fp_vec =
+                            hex::decode(data).or(Err(CryptoSeedSerializationError::BadFingerprint))?;
                         if fp_vec.len() != 4 {
                             return Err(CryptoSeedSerializationError::BadFingerprint)?;
                         }
@@ -872,12 +869,12 @@ impl StorageContent for CryptoSeedRecord {
                     }
                     "notes" => record.notes.push_str(data),
                     "ctime" => {
-                        record.ctime = u64::from_str_radix(data, 10)
-                            .or(Err(CryptoSeedSerializationError::BadCtime))?;
+                        record.ctime =
+                            u64::from_str_radix(data, 10).or(Err(CryptoSeedSerializationError::BadCtime))?;
                     }
                     "atime" => {
-                        record.atime = u64::from_str_radix(data, 10)
-                            .or(Err(CryptoSeedSerializationError::BadAtime))?;
+                        record.atime =
+                            u64::from_str_radix(data, 10).or(Err(CryptoSeedSerializationError::BadAtime))?;
                     }
                     _ => {
                         log::warn!("unexpected tag {} encountered parsing crypto seed info, ignoring", tag);
@@ -957,20 +954,20 @@ impl TryFrom<Vec<u8>> for CryptoSeedRecord {
                     }
                     "name" => record.name.push_str(data),
                     "mnemonic_encrypted" => {
-                        record.mnemonic_encrypted = hex::decode(data)
-                            .or(Err(CryptoSeedSerializationError::BadEncryptedMnemonic))?;
+                        record.mnemonic_encrypted =
+                            hex::decode(data).or(Err(CryptoSeedSerializationError::BadEncryptedMnemonic))?;
                     }
                     "passphrase_hash" => {
-                        let hash_vec = hex::decode(data)
-                            .or(Err(CryptoSeedSerializationError::BadPassphraseHash))?;
+                        let hash_vec =
+                            hex::decode(data).or(Err(CryptoSeedSerializationError::BadPassphraseHash))?;
                         if hash_vec.len() != 32 {
                             return Err(CryptoSeedSerializationError::BadPassphraseHash);
                         }
                         record.passphrase_hash.copy_from_slice(&hash_vec);
                     }
                     "fingerprint" => {
-                        let fp_vec = hex::decode(data)
-                            .or(Err(CryptoSeedSerializationError::BadFingerprint))?;
+                        let fp_vec =
+                            hex::decode(data).or(Err(CryptoSeedSerializationError::BadFingerprint))?;
                         if fp_vec.len() != 4 {
                             return Err(CryptoSeedSerializationError::BadFingerprint);
                         }
@@ -987,12 +984,12 @@ impl TryFrom<Vec<u8>> for CryptoSeedRecord {
                     }
                     "notes" => record.notes.push_str(data),
                     "ctime" => {
-                        record.ctime = u64::from_str_radix(data, 10)
-                            .or(Err(CryptoSeedSerializationError::BadCtime))?;
+                        record.ctime =
+                            u64::from_str_radix(data, 10).or(Err(CryptoSeedSerializationError::BadCtime))?;
                     }
                     "atime" => {
-                        record.atime = u64::from_str_radix(data, 10)
-                            .or(Err(CryptoSeedSerializationError::BadAtime))?;
+                        record.atime =
+                            u64::from_str_radix(data, 10).or(Err(CryptoSeedSerializationError::BadAtime))?;
                     }
                     _ => {
                         log::warn!("unexpected tag {} encountered parsing crypto seed info, ignoring", tag);

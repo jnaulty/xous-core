@@ -502,7 +502,11 @@ fn wrapped_main() -> ! {
                         #[cfg(feature = "tts")]
                         tts.tts_simple(config.prompt.as_str()).unwrap();
                         log::info!("setting growable to: {:?}", config.growable);
-                        trace_modal(if config.password { "password" } else { "text" }, config.prompt.as_str(), &[]);
+                        trace_modal(
+                            if config.password { "password" } else { "text" },
+                            config.prompt.as_str(),
+                            &[],
+                        );
                         renderer_modal.set_growable(config.growable);
                         renderer_modal.modify(
                             Some(ActionType::TextEntry({
@@ -536,7 +540,11 @@ fn wrapped_main() -> ! {
                             Notification::new(renderer_cid, Opcode::NotificationReturn.to_u32().unwrap());
                         let text = config.message.as_str();
                         let tmp: String;
-                        trace_modal("notification", text, &config.qrtext.iter().map(|q| format!("qr:{}", q)).collect::<Vec<_>>());
+                        trace_modal(
+                            "notification",
+                            text,
+                            &config.qrtext.iter().map(|q| format!("qr:{}", q)).collect::<Vec<_>>(),
+                        );
                         let qrtext = match &config.qrtext {
                             Some(text) => {
                                 tmp = text.to_string();
