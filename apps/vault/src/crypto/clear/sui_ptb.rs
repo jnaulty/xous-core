@@ -325,8 +325,11 @@ struct Val {
     gas: bool,
     /// Owned input of the sender (an object the user holds).
     owned_input: bool,
-    /// Its value was already counted as leaving (FundsWithdrawal).
-    counted: bool,
+    /// How much of its value was already counted as leaving (a
+    /// FundsWithdrawal is counted when the input is read). An amount, not a
+    /// flag: merging other funds into a withdrawn coin must not hide them,
+    /// and splitting one shares the credit out instead of copying it.
+    counted: u64,
     /// Returned by a call of this pack protocol (a non-coin object the
     /// protocol made in this transaction; giving it back is not a loss).
     origin: Option<String>,
@@ -341,7 +344,7 @@ impl Val {
             verified: false,
             gas: false,
             owned_input: false,
-            counted: false,
+            counted: 0,
             origin: None,
         }
     }
@@ -353,6 +356,51 @@ impl Val {
             Kind::Opt(o) => o.as_ref().map(|x| x.holds_value()).unwrap_or(false),
             _ => true,
         }
+    }
+
+    /// A mutable shared input, or one inside a vector / option. Party
+    /// (consensus-address-owned) objects arrive as shared inputs, so one
+    /// passed by value may be the user's own object leaving.
+    fn has_mut_shared(&self) -> bool {
+        match &self.kind {
+            Kind::Shared { mutable, .. } => *mutable,
+            Kind::Vector(v) => v.iter().any(|x| x.has_mut_shared()),
+            Kind::Opt(o) => o.as_ref().map(|x| x.has_mut_shared()).unwrap_or(false),
+            _ => false,
+        }
+    }
+
+    /// Holds a coin, balance or stake (also inside a vector / option).
+    fn has_coin(&self) -> bool {
+        match &self.kind {
+            Kind::Coin { .. } | Kind::Balance { .. } | Kind::Staked { .. } => true,
+            Kind::Vector(v) => v.iter().any(|x| x.has_coin()),
+            Kind::Opt(o) => o.as_ref().map(|x| x.has_coin()).unwrap_or(false),
+            _ => false,
+        }
+    }
+}
+
+/// Move up to `part` of the already-counted credit out of `credit` (for a
+/// coin split off a credited one). An unknown part takes none: losing
+/// credit only over-reports, duplicating it would under-report.
+fn split_credit(credit: &mut u64, part: Amt) -> u64 {
+    match part {
+        Amt::Exact(v) => {
+            let c = v.min(*credit);
+            *credit -= c;
+            c
+        }
+        _ => 0,
+    }
+}
+
+/// `amt` less what was already counted.
+fn uncounted(amt: Amt, counted: u64) -> Amt {
+    match amt {
+        Amt::Exact(v) => Amt::Exact(v.saturating_sub(counted)),
+        Amt::UpTo(v) => Amt::UpTo(v.saturating_sub(counted)),
+        Amt::Unknown => Amt::Unknown,
     }
 }
 
@@ -372,7 +420,8 @@ struct Out {
     coinlike: bool,
     /// What it is, for "up to entire …" / object lines.
     what: String,
-    counted: bool,
+    /// Part of `amt` already counted elsewhere (a withdrawal).
+    counted: u64,
 }
 
 struct Analyzer<'a> {
@@ -738,6 +787,16 @@ impl<'a> Analyzer<'a> {
                     self.leave(&it);
                 }
             }
+            // A mutable shared input moved by value: a party object of the
+            // user's. The device cannot verify what it is, so the review is
+            // generic (typed "yes").
+            Kind::Shared { id, mutable: true } => {
+                if self.coverage == Coverage::Full {
+                    self.coverage = Coverage::Generic;
+                }
+                let what = format!("shared/party object {}", id);
+                self.outs.push(Out { ty: None, amt: Amt::Unknown, coinlike: false, what, counted: 0 });
+            }
             Kind::Pure(_) | Kind::Shared { .. } | Kind::Receiving(_) | Kind::Tagged { .. } => {}
             Kind::Opt(o) => {
                 if let Some(it) = o.clone() {
@@ -764,7 +823,7 @@ impl<'a> Analyzer<'a> {
                     amt: Amt::Exact(*amt),
                     coinlike: true,
                     what: v.name.clone(),
-                    counted: true,
+                    counted: *amt,
                 });
             }
             Kind::Staked { principal } => {
@@ -773,7 +832,7 @@ impl<'a> Analyzer<'a> {
                     None => format!("StakedSui {}", v.name),
                 };
                 let amt = principal.map(Amt::Exact).unwrap_or(Amt::Unknown);
-                self.outs.push(Out { ty: Some(sui_type()), amt, coinlike: false, what, counted: false });
+                self.outs.push(Out { ty: Some(sui_type()), amt, coinlike: false, what, counted: 0 });
             }
             Kind::Object { .. } | Kind::Unknown => {
                 let what = match v.id {
@@ -781,7 +840,7 @@ impl<'a> Analyzer<'a> {
                     Some(id) => format!("object [unverified] {}", id),
                     None => v.name.clone(),
                 };
-                self.outs.push(Out { ty: None, amt: Amt::Unknown, coinlike: false, what, counted: false });
+                self.outs.push(Out { ty: None, amt: Amt::Unknown, coinlike: false, what, counted: 0 });
             }
         }
     }
@@ -883,10 +942,10 @@ impl<'a> Analyzer<'a> {
                         amt: Amt::Exact(amt),
                         coinlike: true,
                         what: format!("withdrawal (input {})", i),
-                        counted: false,
+                        counted: 0,
                     });
                     let mut v = Val::new(Kind::Withdrawal { ty, amt }, format!("Input {}", i));
-                    v.counted = true;
+                    v.counted = amt;
                     v
                 }
                 _ => Val::new(Kind::Unknown, "unsupported input"),
@@ -971,6 +1030,9 @@ impl<'a> Analyzer<'a> {
         let (ty, amt) = Self::coin_of(&src);
         let mut parts = Vec::new();
         let mut sum: Option<u64> = Some(0);
+        // Only a source that is updated below can hand its credit on.
+        let updates = matches!(src.kind, Kind::Coin { .. } | Kind::Object { ty: None } | Kind::Unknown);
+        let mut credit = if updates { src.counted } else { 0 };
         for (j, a) in amounts.iter().enumerate() {
             let v = match self.pure_u64(*a) {
                 Ok(Some(v)) => {
@@ -983,14 +1045,15 @@ impl<'a> Analyzer<'a> {
                 }
             };
             let mut nv = Val::new(Kind::Coin { ty: ty.clone(), amt: v }, format!("#{}.{}", k + 1, j));
-            nv.counted = src.counted;
+            nv.counted = split_credit(&mut credit, v);
             let d = self.amount(&ty, v);
             lines.push(format!("-> #{}.{}: {}", k + 1, j, d));
             parts.push(nv);
         }
         let mut updated = src.clone();
         updated.kind = Kind::Coin { ty, amt: amt.minus(sum) };
-        if let Kind::Coin { .. } | Kind::Object { ty: None } | Kind::Unknown = src.kind {
+        updated.counted = credit;
+        if updates {
             self.set(coin, updated);
         }
         self.set_res(k, parts);
@@ -1000,9 +1063,13 @@ impl<'a> Analyzer<'a> {
     fn merge_into(&mut self, dst: Argument, srcs: &[Val]) {
         let d = self.get(dst);
         let (mut ty, mut amt) = Self::coin_of(&d);
+        // Only the withdrawn part of the result was already counted: funds
+        // merged in from elsewhere must still show as leaving.
+        let mut counted = d.counted;
         for s in srcs {
             let (sty, samt) = Self::coin_of(s);
             amt = amt.plus(samt);
+            counted = counted.saturating_add(s.counted);
             if ty.is_none() {
                 ty = sty;
             }
@@ -1012,6 +1079,7 @@ impl<'a> Analyzer<'a> {
         }
         let mut nd = d.clone();
         nd.kind = Kind::Coin { ty, amt };
+        nd.counted = counted;
         self.set(dst, nd);
     }
 
@@ -1135,14 +1203,19 @@ impl<'a> Analyzer<'a> {
         }
         let res_name = |j: usize| format!("#{}.{}", k + 1, j);
 
-        // Mark a coin's remaining value after `amt` was split off (type now known).
+        // Mark a coin's remaining value after `amt` was split off (type now
+        // known). Returns the coin as it was and the already-counted credit
+        // the split-off part takes with it.
         let split_from = |this: &mut Self, coin: Argument, amt: Option<u64>| {
             let c = this.get(coin);
             let (_, a) = Self::coin_of(&c);
             let mut nc = c.clone();
             nc.kind = Kind::Coin { ty: tt.clone(), amt: a.minus(amt) };
+            let mut credit = c.counted;
+            let part = split_credit(&mut credit, amt.map(Amt::Exact).unwrap_or(Amt::Unknown));
+            nc.counted = credit;
             this.set(coin, nc);
-            c
+            (c, part)
         };
 
         match e.kind {
@@ -1163,7 +1236,7 @@ impl<'a> Analyzer<'a> {
             Fw::PaySplitVec => {
                 let v = self.pure_vec_u64(args[1]).unwrap_or_default();
                 let sum = v.iter().try_fold(0u64, |s, x| x.and_then(|x| s.checked_add(x)));
-                let c = split_from(self, args[0], sum);
+                let (c, _) = split_from(self, args[0], sum);
                 lines.push("Coin:".into());
                 lines.extend(self.describe(&c));
                 for x in v {
@@ -1175,7 +1248,7 @@ impl<'a> Analyzer<'a> {
             Fw::PaySplitAndTransfer => {
                 let n = self.pure_u64(args[1]).unwrap_or(None);
                 let to = self.pure_address(args[2]);
-                let c = split_from(self, args[0], n);
+                let (c, part) = split_from(self, args[0], n);
                 let amt = n.map(Amt::Exact).unwrap_or(Amt::Unknown);
                 let a = self.amount(&tt, amt);
                 lines.push(format!("Send: {}", a));
@@ -1186,7 +1259,7 @@ impl<'a> Analyzer<'a> {
                 if !mine {
                     self.review.badge(Badge::RecipientNotSelf);
                     let mut v = Val::new(Kind::Coin { ty: tt.clone(), amt }, "split coin");
-                    v.counted = c.counted;
+                    v.counted = part;
                     self.leave(&v);
                 }
                 self.set_res(k, vec![]);
@@ -1244,14 +1317,14 @@ impl<'a> Analyzer<'a> {
             }
             Fw::CoinSplit => {
                 let n = self.pure_u64(args[1]).unwrap_or(None);
-                let c = split_from(self, args[0], n);
+                let (c, part) = split_from(self, args[0], n);
                 lines.push("From:".into());
                 lines.extend(self.describe(&c));
                 let amt = n.map(Amt::Exact).unwrap_or(Amt::Unknown);
                 let a = self.amount(&tt, amt);
                 lines.push(format!("-> {}: {}", res_name(0), a));
                 let mut nv = Val::new(Kind::Coin { ty: tt.clone(), amt }, res_name(0));
-                nv.counted = c.counted;
+                nv.counted = part;
                 self.set_res(k, vec![nv]);
             }
             Fw::CoinZero | Fw::BalanceZero => {
@@ -1311,6 +1384,7 @@ impl<'a> Analyzer<'a> {
                 let (_, b) = Self::coin_of(&s);
                 let mut nd = d.clone();
                 nd.kind = Kind::Balance { ty: tt.clone(), amt: a.plus(b) };
+                nd.counted = d.counted.saturating_add(s.counted);
                 self.set(args[0], nd);
                 self.set_res(k, vec![]);
             }
@@ -1629,6 +1703,40 @@ impl<'a> Analyzer<'a> {
         }
     }
 
+    /// Does a pack's struct param declaration fit what the device knows about
+    /// the value passed? The chain checks the real signature, not the pack's,
+    /// so a pack declaring a coin as `Imm`, `Returned` or a non-coin type
+    /// would hide value that really moves. Value-bearing arguments must be
+    /// declared coin-like (stake: StakedSui) and by value or `&mut`; a
+    /// verified object must have the declared type.
+    fn struct_param_fits(type_tag: &str, by: RefKind, v: &Val, targs: &[TypeTag]) -> bool {
+        let moves = matches!(by, RefKind::Value | RefKind::Mut);
+        match &v.kind {
+            Kind::Coin { ty, .. } | Kind::Balance { ty, .. } => {
+                if !moves || !pack::is_coin_like(type_tag) {
+                    return false;
+                }
+                // A coin whose type the device already knows must match the
+                // type the pack declares, or the entry is wrong.
+                match (Self::pack_coin_type(type_tag, targs), ty) {
+                    (Some(declared), Some(actual)) => declared == *actual,
+                    _ => true,
+                }
+            }
+            Kind::Staked { .. } => {
+                let staked = StructTag::new(Address::THREE, ident("staking_pool"), ident("StakedSui"), vec![]);
+                moves && Self::pack_type(type_tag, targs) == Some(staked)
+            }
+            Kind::Object { ty: Some(actual) } if v.verified => Self::pack_type(type_tag, targs).as_ref() == Some(actual),
+            // A party-owned coin arrives as a shared input: its amount is
+            // unknown, so a coin param cannot be shown from it.
+            Kind::Shared { mutable: true, .. } => !pack::is_coin_like(type_tag),
+            // Coins inside a vector / option: not describable by a pack param.
+            Kind::Vector(_) | Kind::Opt(_) => !v.has_coin(),
+            _ => true,
+        }
+    }
+
     /// Render a MoveCall described by a pack entry; None if the call does not
     /// match the entry (then the generic view is used).
     fn pack_call(&mut self, k: usize, m: &MoveCall, se: &StoredEntry) -> Option<(String, Vec<String>)> {
@@ -1658,15 +1766,9 @@ impl<'a> Analyzer<'a> {
                 if matches!(v.kind, Kind::Pure(_)) {
                     return None;
                 }
-                // A coin whose type the device already knows must match the
-                // type the pack declares, or the entry is wrong.
-                if let ParamType::MoveStruct { type_tag, .. } = p {
-                    if let (Some(declared), (Some(actual), _)) =
-                        (Self::pack_coin_type(type_tag, &m.type_arguments), Self::coin_of(&v))
-                    {
-                        if declared != actual {
-                            return None;
-                        }
+                if let ParamType::MoveStruct { type_tag, by } = p {
+                    if !Self::struct_param_fits(type_tag, *by, &v, &m.type_arguments) {
+                        return None;
                     }
                 }
                 decoded.push(None);
@@ -1741,8 +1843,16 @@ impl<'a> Analyzer<'a> {
                 match by {
                     RefKind::Value => {
                         let v = self.take(*a);
-                        if v.holds_value() && !ours(&v) {
+                        if (v.holds_value() || v.has_mut_shared()) && !ours(&v) {
+                            // A shared / party object the pack says this call
+                            // consumes (Fluid close_position deletes a shared
+                            // Position) is listed as leaving, like an owned
+                            // object by value, but needs no generic view: the
+                            // pack describes the call. (Coin-typed params never
+                            // get here with a shared input: struct_param_fits.)
+                            let cov = self.coverage;
                             self.leave(&v);
+                            self.coverage = cov;
                         }
                     }
                     RefKind::Returned => {
@@ -1776,7 +1886,7 @@ impl<'a> Analyzer<'a> {
             // The built value is shown in full wherever it is used.
             let mut tagged = lines.split_off(1);
             if is_hashi_utxo(&e.protocol, m, &params) {
-                let extra = self.hashi_utxo_check(&decoded, m.arguments[0]);
+                let extra = self.hashi_utxo_check(&decoded, m.arguments[0], &se.signer_key);
                 tagged.extend(extra);
             }
             lines.push("(shown where it is used)".into());
@@ -1821,7 +1931,15 @@ impl<'a> Analyzer<'a> {
     /// to `derivation_path` and mints nothing when it is None. When this
     /// device signed the Bitcoin side, the outpoint, amount and recipient must
     /// match what it signed. Returns lines added to the value's display.
-    fn hashi_utxo_check(&mut self, decoded: &[Option<MoveValue>], id_arg: Argument) -> Vec<String> {
+    ///
+    /// The entry is recognised by its protocol name and shape, which any
+    /// trusted signer can claim. The warnings (no recipient, someone else)
+    /// only add caution, so they apply to any such entry. The comparison with
+    /// the deposits this device signed, which can print "OK", needs more: the
+    /// entry must come from the signer of an installed `HashiDepositKeys`
+    /// entry, the keys the device derived those deposit addresses from
+    /// (docs/hashi-deposit.md §3).
+    fn hashi_utxo_check(&mut self, decoded: &[Option<MoveValue>], id_arg: Argument, signer: &[u8; 32]) -> Vec<String> {
         use crate::crypto::btc::units::format_sats_as_btc;
         let mut l = Vec::new();
         let recipient = match decoded.get(2) {
@@ -1865,6 +1983,11 @@ impl<'a> Analyzer<'a> {
                 l.push("BTC side not signed on this".into());
                 l.push("device: not checked".into());
             }
+            Some(_) if !self.hashi_keys_signer(signer) => {
+                l.push("BTC side not checked: this".into());
+                l.push("entry is not from the signer".into());
+                l.push("of your Hashi deposit keys".into());
+            }
             Some(r) => {
                 let mut why = Vec::new();
                 if sats != Some(r.sats) {
@@ -1887,6 +2010,19 @@ impl<'a> Analyzer<'a> {
             }
         }
         l
+    }
+
+    /// Did `signer` also sign a usable `HashiDepositKeys` entry (any network)?
+    fn hashi_keys_signer(&self, signer: &[u8; 32]) -> bool {
+        (0..=2u8).any(|n| {
+            let b = Binding::HashiDeposit { btc_network: n };
+            self.packs.get(&pack::binding_id(&b)).map_or(false, |se| {
+                se.entry.binding == b
+                    && matches!(se.entry.body, EntryBody::HashiDepositKeys { .. })
+                    && &se.signer_key == signer
+                    && se.freshness(self.now) != Freshness::Stale
+            })
+        })
     }
 
     fn generic_call(&mut self, k: usize, m: &MoveCall) -> (String, Vec<String>) {
@@ -2109,12 +2245,11 @@ impl<'a> Analyzer<'a> {
             let mut exact: u128 = 0;
             let mut open = Vec::new();
             for o in &outs {
-                if o.counted {
-                    continue;
-                }
-                match o.amt {
+                // Only what was not already counted (as a withdrawal).
+                match uncounted(o.amt, o.counted) {
                     Amt::Exact(v) => exact += v as u128,
-                    _ => open.push(o.clone()),
+                    Amt::UpTo(0) if o.counted > 0 => {}
+                    amt => open.push(Out { amt, ..o.clone() }),
                 }
             }
             let ex = u64::try_from(exact).ok();

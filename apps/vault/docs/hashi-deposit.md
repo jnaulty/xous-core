@@ -207,6 +207,22 @@ Decided 2026-12-05.
        "BTC side not signed on this device: not checked". No warning.
    - The deployment is not compared with the call's package: a Hashi upgrade
      changes the package ID the call targets without changing the keys.
+   - **Which entries get the check** (review fix, 2026-12-06). The device
+     recognises the deposit request by a pack `Constructor` entry with
+     protocol `"Hashi"` and the `utxo::utxo` shape, which any trusted signer
+     can claim. So the check is split:
+     - The warnings (no recipient, minted to someone else) apply to any such
+       entry: they only add caution.
+     - The comparison with the deposits this device signed, the only part
+       that can print "OK: matches", runs only when the entry's signer also
+       signed an installed, not-stale `HashiDepositKeys` entry (any
+       network): the signer the device already trusts for where BTC goes.
+       Otherwise the review says "BTC side not checked: this entry is not
+       from the signer of your Hashi deposit keys".
+     - Keying on the package was rejected: as above, an upgrade changes the
+       call's package, and the test keys name a different package than the
+       mainnet Hashi calls in the test fixtures, so a package match would
+       either break on upgrade or make the tests meaningless.
 4. **Other recipients.** Not offered, deliberately. Another account on this
    device would be a safe later addition.
 5. **Testnet4.** Unchanged. The device says "Hashi does not run on Bitcoin

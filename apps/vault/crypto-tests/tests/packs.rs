@@ -19,6 +19,7 @@ use vault_crypto_tests::crypto::display::{ROWS_PER_PAGE, WRAP_CHARS};
 
 const PACK: &[u8] = include_bytes!("data/packs/hashi-test.bcs");
 const PACK_INDEX: &str = include_str!("data/packs/hashi-test.json");
+const DEPOSIT_KEYS_PACK: &[u8] = include_bytes!("data/packs/hashi-deposit-test.bcs");
 const HASHI_PKG: &str = "0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06";
 /// 2026-12-15, two weeks after the test pack was issued.
 const NOW: u64 = 1_796_083_200 + 14 * 86_400;
@@ -174,24 +175,26 @@ fn builtin_collision_rollback_and_revocation() {
     let v = pack::verify_bundle(&old, &signers, Some(NOW)).unwrap();
     assert_eq!(set.plan(&v).unwrap_err(), PackError::Rollback);
 
-    // seq 2 revokes the package name and renames the shared object.
+    // seq 2 revokes the package name and renames the shared object. An
+    // install replaces the whole series: the other five entries seq 1 had
+    // and seq 2 leaves out go too.
     let mut h = header(2, NOW);
     h.revoked = vec![id];
     let bridge = Address::from_str("0x8d110642d9b5133bd661cda4873edf135ab6b91ff6918601015880874b950e5d").unwrap();
     let newer = pack::build_bundle(h, vec![name_entry(bridge.into_inner(), "Hashi state")], &seed);
     let v = pack::verify_bundle(&newer, &signers, Some(NOW)).unwrap();
     let (plan, ch) = set.plan(&v).unwrap();
-    assert_eq!((plan.added, plan.replaced, plan.removed), (0, 1, 1));
+    assert_eq!((plan.added, plan.replaced, plan.removed), (0, 1, 6));
     set.apply(ch);
     assert!(set.entries.get(&id).is_none());
-    assert_eq!(set.entries.len(), 6);
+    assert_eq!(set.entries.len(), 1);
 
     // min_valid_seq 3 drops everything from earlier packs of this series.
     let mut h = header(3, NOW);
     h.min_valid_seq = 3;
     let b = pack::build_bundle(h, vec![name_entry([5; 32], "y")], &seed);
     let (plan, ch) = set.plan(&pack::verify_bundle(&b, &signers, Some(NOW)).unwrap()).unwrap();
-    assert_eq!((plan.added, plan.removed), (1, 6));
+    assert_eq!((plan.added, plan.removed), (1, 1));
     set.apply(ch);
     assert_eq!(set.entries.len(), 1);
     assert_eq!(set.list_json()["series"][0]["seq"], 3);
@@ -254,9 +257,19 @@ fn hashi_withdrawals_from_mainnet_all_decode() {
     }
 }
 
+/// The Hashi pack plus the Hashi deposit keys (series 9), same signer: the
+/// keys anchor the deposit-record comparison (docs/hashi-deposit.md §3).
+fn installed_with_keys() -> PackSet {
+    let mut set = installed();
+    let b = pack::decode_bundle(DEPOSIT_KEYS_PACK).unwrap();
+    let (_, ch) = set.plan(&pack::verify_bundle(&b, &[test_signer()], Some(NOW)).unwrap()).unwrap();
+    set.apply(ch);
+    set
+}
+
 #[test]
 fn hashi_deposit_is_fully_decoded() {
-    let set = installed();
+    let set = installed_with_keys();
     for n in 0..3 {
         let tx = fixture(&format!("deposit_{}", n));
         let ptb = match decode_tx(&tx).unwrap().kind {
@@ -345,6 +358,60 @@ fn hashi_deposit_is_fully_decoded() {
         assert_eq!(confirmation(&r, BlindSign::Off), Confirm::Typed("yes"));
         assert_fits(&r);
     }
+}
+
+/// The deposit-record check keys on the signer of the installed Hashi
+/// deposit keys, not on the protocol name (docs/hashi-deposit.md §3): the
+/// same Hashi entries re-signed by another trusted signer still decode and
+/// warn, but never print "OK: matches".
+#[test]
+fn hashi_deposit_check_needs_the_deposit_key_signer() {
+    let other_seed = [9u8; 32];
+    let other_key = ed25519_dalek::SigningKey::from_bytes(&other_seed).verifying_key().to_bytes();
+    let other = TrustedSigner { name: "other".into(), key: other_key, user: true };
+    let b = pack::decode_bundle(PACK).unwrap();
+    let entries: Vec<Entry> = b.entries.iter().map(|e| e.entry.clone()).collect();
+    let resigned = pack::build_bundle(b.header.header.clone(), entries, &other_seed);
+    let mut set = PackSet::default();
+    let (_, ch) = set.plan(&pack::verify_bundle(&resigned, &[other], Some(NOW)).unwrap()).unwrap();
+    set.apply(ch);
+    let keys = pack::decode_bundle(DEPOSIT_KEYS_PACK).unwrap();
+    let (_, ch) = set.plan(&pack::verify_bundle(&keys, &[test_signer()], Some(NOW)).unwrap()).unwrap();
+    set.apply(ch);
+
+    let tx = fixture("deposit_0");
+    let ptb = match decode_tx(&tx).unwrap().kind {
+        TransactionKind::ProgrammableTransaction(p) => p,
+        _ => unreachable!(),
+    };
+    let (txid, vout, sats, mint) = match (&ptb.inputs[0], &ptb.inputs[1], &ptb.inputs[2], &ptb.inputs[3]) {
+        (
+            sui_sdk_types::Input::Pure(a),
+            sui_sdk_types::Input::Pure(v),
+            sui_sdk_types::Input::Pure(b),
+            sui_sdk_types::Input::Pure(c),
+        ) => {
+            let mut t = a.clone();
+            t.reverse();
+            (
+                hex::encode(t),
+                u32::from_le_bytes(v[..4].try_into().unwrap()),
+                u64::from_le_bytes(b[..8].try_into().unwrap()),
+                Address::new(c[1..].try_into().unwrap()),
+            )
+        }
+        _ => unreachable!(),
+    };
+    let signed = DepositRecord { txid, vout, sats, sui: mint.into_inner(), package: [5; 32] };
+    let r = review_dep(&tx, &[mint], &[], &set, Some(NOW), &[signed.clone()]);
+    let f = flat(&r);
+    assert!(f.contains("Hashi: Register BTC deposit [pack]"), "{}", f);
+    assert!(!f.contains("OK: matches"), "{}", f);
+    assert!(f.contains("BTC side not checked: this entry is not from the signer of your Hashi deposit keys"), "{}", f);
+    assert_fits(&r);
+    // The warnings still apply to such an entry.
+    let r = review_dep(&tx, &[Address::new([0x11; 32])], &[], &set, Some(NOW), &[signed]);
+    assert!(flat(&r).contains("!! hBTC is minted to someone else"));
 }
 
 #[test]
@@ -490,8 +557,18 @@ fn refresh_only_when_nothing_but_the_dates_change() {
     let other_key = ed25519_dalek::SigningKey::from_bytes(&other_seed).verifying_key().to_bytes();
     let other = TrustedSigner { name: "other".into(), key: other_key, user: true };
     assert!(!refresh_of(&set, header(2, NOW), e.clone(), &other_seed, &other));
-    // A header that is already old (past 60 days) gets the full review with its warning.
-    assert!(!refresh_of(&set, header(2, NOW - 70 * 86_400), e.clone(), &seed, &me));
+    // A header that is already old (past 60 days) gets the full review with
+    // its warning; here it is also older than the installed seq 1, which
+    // the series refuses outright (issued_at may not go backwards).
+    let mut h = header(2, NOW - 70 * 86_400);
+    h.expires_at = NOW - 61 * 86_400;
+    let b = pack::build_bundle(h.clone(), e.clone(), &seed);
+    let v = pack::verify_bundle(&b, &[me.clone()], Some(NOW)).unwrap();
+    assert_eq!(set.plan(&v).unwrap_err(), PackError::Rollback);
+    let mut old_base = PackSet::default();
+    let b1 = pack::build_bundle(header(1, NOW - 80 * 86_400), e.clone(), &seed);
+    old_base.apply(old_base.plan(&pack::verify_bundle(&b1, &[me.clone()], Some(NOW)).unwrap()).unwrap().1);
+    assert!(!refresh_of(&old_base, h, e.clone(), &seed, &me));
 }
 
 #[test]

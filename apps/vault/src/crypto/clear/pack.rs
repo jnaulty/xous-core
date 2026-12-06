@@ -400,6 +400,13 @@ pub fn freshness(valid_until: u64, now: Option<u64>) -> Freshness {
     }
 }
 
+/// Device time for pack ages (spec §2.4): `max(RTC, clock_floor)`, where
+/// `clock_floor` is the newest `issued_at` this device ever accepted. A
+/// clock set back after an install cannot make expired entries fresh again.
+/// An unset RTC stays unknown (entries then show as OLD PACK): the floor
+/// is only a lower bound, so it must not stand in for the real time.
+pub fn effective_now(rtc: Option<u64>, clock_floor: u64) -> Option<u64> { rtc.map(|t| t.max(clock_floor)) }
+
 // ---------------------------------------------------------------------------
 // Errors
 
@@ -452,6 +459,30 @@ fn bad(m: impl Into<String>) -> PackError { PackError::Malformed(m.into()) }
 
 fn printable(s: &str, max: usize) -> bool { s.len() <= max && s.bytes().all(|c| (0x20..0x7f).contains(&c)) }
 
+/// A coin symbol a pack may show: 1-11 of `[A-Za-z0-9.]` (no spaces, so
+/// "USDC " cannot pass for "USDC").
+fn symbol_ok(s: &str) -> bool { !s.is_empty() && s.len() <= 11 && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'.') }
+
+/// Fold case and the look-alikes l/I/1 and O/0, so "SUl" or "usdc" compare
+/// equal to the built-in symbol they imitate.
+fn symbol_key(s: &str) -> String {
+    s.chars()
+        .map(|c| match c.to_ascii_lowercase() {
+            'i' | 'l' | '1' => '1',
+            'o' | '0' => '0',
+            x => x,
+        })
+        .collect()
+}
+
+/// Does `s` read like a built-in token symbol (Sui or EVM list)? A pack may
+/// not borrow one, in any case or through look-alike characters.
+pub fn borrows_builtin_symbol(s: &str) -> bool {
+    let k = symbol_key(s);
+    super::tokens::SUI_TOKENS.iter().any(|t| symbol_key(t.symbol) == k)
+        || super::tokens::EVM_TOKENS.iter().any(|t| symbol_key(t.symbol) == k)
+}
+
 fn move_ident(s: &str) -> bool {
     let b = s.as_bytes();
     !b.is_empty()
@@ -494,7 +525,9 @@ fn check_format(f: &Format, t: &ParamType) -> Result<(), PackError> {
         Format::Raw => true,
         Format::Bool => *t == MoveBool,
         Format::Enum(v) => int && v.len() <= 32 && v.iter().all(|(_, s)| printable(s, 32)),
-        Format::Units { symbol, decimals } => int && printable(symbol, 11) && *decimals <= 38,
+        Format::Units { symbol, decimals } => {
+            int && symbol_ok(symbol) && !borrows_builtin_symbol(symbol) && *decimals <= 38
+        }
         Format::Address | Format::ObjectId => match t {
             MoveAddress => true,
             MoveOption(i) => **i == MoveAddress,
@@ -533,6 +566,11 @@ fn check_fields(params: &[ParamType], fields: &[FieldFmt]) -> Result<(), PackErr
             return Err(bad("label"));
         }
         check_format(&f.format, p)?;
+        // Only these formats compare the value with the user's addresses, so
+        // a Recipient shown any other way would never get its badge.
+        if f.role == Role::Recipient && !matches!(f.format, Format::Address | Format::BtcWitnessProgram { .. }) {
+            return Err(bad("Recipient field needs Address or BtcWitnessProgram format"));
+        }
     }
     // Value-moving params must be shown with an Amount field (spec §2.2).
     for (i, p) in params.iter().enumerate() {
@@ -634,14 +672,15 @@ pub fn validate_entry(e: &Entry) -> Result<(), PackError> {
             if super::tokens::sui_token(coin_type).is_some() {
                 return Err(PackError::BuiltinCollision);
             }
-            // A pack token may not borrow a built-in symbol ("SUI", "USDC"…).
-            if super::tokens::SUI_TOKENS.iter().any(|t| t.symbol.eq_ignore_ascii_case(symbol)) {
+            // A pack token may not borrow a built-in symbol ("SUI", "USDC"…),
+            // in any case or through look-alikes ("SUl", "usdc").
+            if borrows_builtin_symbol(symbol) {
                 return Err(PackError::BuiltinCollision);
             }
             if super::tokens::expand_sui_type(coin_type).as_deref() != Some(coin_type.as_str()) {
                 return Err(bad("coin type not canonical"));
             }
-            if printable(symbol, 11) && !symbol.is_empty() && printable(name, 32) && *decimals <= 38 {
+            if symbol_ok(symbol) && printable(name, 32) && *decimals <= 38 {
                 Ok(())
             } else {
                 Err(bad("token text"))
@@ -677,8 +716,15 @@ pub struct VerifiedPack {
     pub entries: Vec<Entry>,
 }
 
+/// BCS container depth (structs + enums) a valid bundle needs: PackBundle >
+/// EntryWithProof > Entry > EntryBody > ParamType, nested MAX_TYPE_DEPTH
+/// more times, plus slack. Decoding happens before the signature check, so a
+/// deeper (hostile) nesting is refused here instead of recursing hundreds of
+/// levels on the device stack.
+pub const DECODE_DEPTH: usize = 6 + MAX_TYPE_DEPTH;
+
 pub fn decode_bundle(bytes: &[u8]) -> Result<PackBundle, PackError> {
-    let b: PackBundle = bcs::from_bytes(bytes).map_err(|e| bad(format!("{}", e)))?;
+    let b: PackBundle = bcs::from_bytes_with_limit(bytes, DECODE_DEPTH).map_err(|e| bad(format!("{}", e)))?;
     if bcs::to_bytes(&b).map_err(|e| bad(format!("{}", e)))? != bytes {
         return Err(bad("non-canonical"));
     }
@@ -722,9 +768,19 @@ pub fn verify_bundle(
             return Err(PackError::Expired);
         }
     }
+    // An install replaces the whole series (pack-program §4), so the bundle
+    // must carry every entry the header commits to: the host must not be
+    // able to leave out the entry a new seq corrects.
+    if bundle.entries.len() != h.entry_count as usize {
+        return Err(bad("entry count does not match header"));
+    }
     let mut seen = std::collections::BTreeSet::new();
+    let mut seen_index = std::collections::BTreeSet::new();
     let mut entries = Vec::with_capacity(bundle.entries.len());
     for ep in &bundle.entries {
+        if !seen_index.insert(ep.index) {
+            return Err(bad("duplicate index"));
+        }
         if !verify_proof(leaf_hash(&ep.entry), ep.index, h.entry_count, &ep.siblings, &h.merkle_root) {
             return Err(PackError::BadProof);
         }
@@ -840,7 +896,9 @@ impl PackSet {
         let st = meta.series.iter_mut().find(|s| s.signer_key == p.signer.key && s.series == h.series);
         match st {
             Some(s) => {
-                if h.seq < s.max_seq {
+                // issued_at may not go backwards within a series either: the
+                // newest-issue rule below relies on it.
+                if h.seq < s.max_seq || h.issued_at < s.issued_at {
                     return Err(PackError::Rollback);
                 }
                 s.max_seq = h.seq;
@@ -866,9 +924,12 @@ impl PackSet {
         let mut ch = Changes { meta, ..Default::default() };
         let mut plan = InstallPlan::default();
         let mut gone = std::collections::BTreeSet::new();
+        let incoming: std::collections::BTreeSet<BindingId> = p.entries.iter().map(|e| binding_id(&e.binding)).collect();
         for (id, se) in &self.entries {
             let same_series = se.signer_key == p.signer.key && se.series == h.series;
-            if h.revoked.contains(id) || (same_series && se.seq < min_valid) {
+            // An install replaces the whole series (pack-program §4): what
+            // this signer's series held before and the new seq leaves out goes.
+            if h.revoked.contains(id) || (same_series && (se.seq < min_valid || !incoming.contains(id))) {
                 gone.insert(*id);
             }
         }
@@ -879,8 +940,10 @@ impl PackSet {
             let id = binding_id(&e.binding);
             match self.entries.get(&id) {
                 Some(old) if !gone.contains(&id) => {
-                    // Two signers, same binding: newest issue wins (spec §2.9).
-                    if old.issued_at > h.issued_at && old.signer_key != p.signer.key {
+                    // Newest issue wins (spec §2.9), whoever signed it and in
+                    // whichever series: an older pack never replaces a newer
+                    // entry (no cross-series rollback).
+                    if old.issued_at > h.issued_at {
                         continue;
                     }
                     if old.entry != *e || old.signer_key != p.signer.key {

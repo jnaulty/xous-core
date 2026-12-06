@@ -274,6 +274,27 @@ screen. But it is a single press.
 Install budget: one approval per series per change. Typical cadence is one refresh a month
 per series, plus content changes when protocols upgrade.
 
+**Device install rules (review fixes, 2026-12-06).**
+
+- A bundle must carry exactly `entry_count` entries, each leaf index once. The host cannot
+  leave out the entry a new seq corrects.
+- An install replaces the whole series. Entries the same signer's series held before and
+  the new seq leaves out are removed. A header-only seq empties the series (revocation).
+- Within a series, `issued_at` may not go backwards (refused as a rollback).
+- Across series and signers, the newest `issued_at` wins. An older pack never replaces a
+  newer entry for the same binding.
+- The device keeps a clock floor: the newest `issued_at` it ever accepted (pref
+  `crypto.pack.clock_floor`). Pack ages use `max(RTC, floor)`; an unset RTC stays
+  "clock unknown".
+- Storage writes the anti-rollback state first and restores the previous entries if an
+  entry write fails.
+- Pack Token and `Units` symbols are 1-11 characters of `[A-Za-z0-9.]`. They may not match
+  a built-in symbol, ignoring case and the look-alikes l/I/1 and O/0.
+- `Recipient` fields must use the `Address` or `BtcWitnessProgram` format.
+- A coin or balance passed to a pack call must sit in a param the pack declares coin-like,
+  taken by value or `&mut`. A verified object must have the declared type. Otherwise the
+  entry does not match and the generic view is shown.
+
 ## 8. Revocation and incidents
 
 | Event | Action | Users protected when |

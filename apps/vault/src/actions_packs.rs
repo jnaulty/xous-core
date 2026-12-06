@@ -21,6 +21,9 @@ const DICT: &str = "vault.clearsign";
 const META: &str = "meta";
 const ENTRY_PREFIX: &str = "e.";
 const SIGNER_PREFIX: &str = "signer.";
+/// Pref (vault.prefs) holding the newest pack `issued_at` ever accepted, as
+/// decimal seconds: the clock floor of `wallet_now`.
+const CLOCK_FLOOR_PREF: &str = "crypto.pack.clock_floor";
 
 fn entry_key(id: &BindingId) -> String { format!("{}{}", ENTRY_PREFIX, hex::encode(id)) }
 
@@ -99,6 +102,19 @@ impl<'a> ActionManager<'a> {
         let key = modals::dynamic_notification_blocking_listener(self.modals.token(), self.modals.conn());
         self.modals.dynamic_notification_close().ok();
         matches!(key, Ok(Some('\u{2234}')))
+    }
+
+    /// Newest pack `issued_at` ever accepted (spec §2.4 `clock_floor`), 0 if none.
+    pub(crate) fn pack_clock_floor(&self) -> u64 {
+        self.get_pref(CLOCK_FLOOR_PREF).and_then(|s| s.parse().ok()).unwrap_or(0)
+    }
+
+    fn raise_clock_floor(&self, issued_at: u64) {
+        if issued_at > self.pack_clock_floor() {
+            if let Err(e) = self.set_pref(CLOCK_FLOOR_PREF, &issued_at.to_string()) {
+                log::warn!("clock floor not saved: {:?}", e);
+            }
+        }
     }
 
     fn load_packs(&self) -> PackSet {
@@ -184,21 +200,37 @@ impl<'a> ActionManager<'a> {
         }
         let installed = changes.put.len();
         let removed = changes.delete.len();
-        for id in &changes.delete {
-            self.pddb.borrow().delete_key(DICT, &entry_key(id), None).ok();
-        }
-        for (id, e) in &changes.put {
-            if let Err(err) = bcs::to_bytes(e).map_err(|_| ()).and_then(|b| self.cs_write(&entry_key(id), &b).map_err(|_| ())) {
-                log::error!("pack entry write failed: {:?}", err);
-                self.cs_sync();
-                return Outcome::Error("pack_full".into());
-            }
-        }
+        // Anti-rollback state first: if anything after it fails (or power is
+        // lost), the device never sits with new entries under the old max_seq.
         if self.cs_write(META, &bcs::to_bytes(&changes.meta).unwrap_or_default()).is_err() {
             self.cs_sync();
             return Outcome::Error("pack_full".into());
         }
+        for id in &changes.delete {
+            self.pddb.borrow().delete_key(DICT, &entry_key(id), None).ok();
+        }
+        let failed = changes.put.iter().any(|(id, e)| {
+            bcs::to_bytes(e).map_err(|_| ()).and_then(|b| self.cs_write(&entry_key(id), &b).map_err(|_| ())).is_err()
+        });
+        if failed {
+            // Put back what was there before, so no half-installed series is left.
+            log::error!("pack entry write failed; rolling back the install");
+            for id in changes.delete.iter().chain(changes.put.iter().map(|(id, _)| id)) {
+                match set.entries.get(id).and_then(|old| bcs::to_bytes(old).ok()) {
+                    Some(b) => {
+                        self.cs_write(&entry_key(id), &b).ok();
+                    }
+                    None => {
+                        self.pddb.borrow().delete_key(DICT, &entry_key(id), None).ok();
+                    }
+                }
+            }
+            self.cs_write(META, &bcs::to_bytes(&set.meta).unwrap_or_default()).ok();
+            self.cs_sync();
+            return Outcome::Error("pack_full".into());
+        }
         self.cs_sync();
+        self.raise_clock_floor(verified.header.issued_at);
         set.apply(changes);
         self.bridge_note(if refresh { "Display packs refreshed." } else { "Display pack installed." });
         Outcome::Ok(json!({

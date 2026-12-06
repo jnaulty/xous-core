@@ -3962,10 +3962,12 @@ impl<'a> ActionManager<'a> {
             .collect()
     }
 
-    /// Device clock as UNIX seconds, or None if it was never set.
+    /// Device clock as UNIX seconds, or None if it was never set. Never
+    /// earlier than the newest pack this device accepted (clock floor).
     #[cfg(feature = "crypto-wallet")]
     fn wallet_now(&self) -> Option<u64> {
-        crate::totp::get_current_unix_time().ok().filter(|t| *t > 1_700_000_000)
+        let rtc = crate::totp::get_current_unix_time().ok().filter(|t| *t > 1_700_000_000);
+        crate::crypto::clear::pack::effective_now(rtc, self.pack_clock_floor())
     }
 
     /// Unlock the wallet and build the Ethereum signer for the record's account.
