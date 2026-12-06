@@ -5,8 +5,8 @@
  "issued_at": 1796083200,
  "expires_at": 1801267200,
  "signer": "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12",
- "merkle_root": "8c026f2dcaed4b45e735a604a4ce823bb081ded95978a1f8bf51f89938f3c895",
- "sha256": "b9b054f8840a654c56c1acacaf49b7cbe90457f00bf3fe38b8b8f5121786d747",
+ "merkle_root": "7c6148b161fd6a524ba8a3deddf944cb556237256eb5c6f26897fbf1cfe34c50",
+ "sha256": "3f5a0da91d9c14eb677cb051f6d9d2125d8e18a9f32aeef42eba12335d2f2e9e",
  "entries": [
   {
    "protocol": "Hashi",

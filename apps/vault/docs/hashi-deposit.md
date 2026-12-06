@@ -159,27 +159,54 @@ address for its current account (`Receive › Sui` caches it).
   (`psbt::label_outputs`).
 - **Bridge `hashi_deposit_address {network?}`.** The device shows the address,
   asks Yes/No, and returns
-  `{address, sui_address, network, pack: {signer, seq, fresh_until}}`.
+  `{address, sui_address, network, deployment, pack: {signer, seq, fresh_until}}`.
+- **Deployment.** Every screen above, and the output label, names the Hashi
+  deployment as a short package ID (`hashi::deployment_id`, e.g. `0x5e0b…8485`).
 
 A deposit to *another* Sui address's Hashi address gets no label. It shows as an
 ordinary foreign output, which is the safe default.
 
-## 3. Open owner questions
+## 3. Owner decisions
 
-1. **Who signs the real `HashiDepositKeys` entries?** For example, the stage-1
-   offline pack key. They should be cross-checked from two sources: the on-chain
-   committee set / config objects, and the Hashi CLI's `deposit` address output.
-2. **Redeploys and upgrades.**
-   - If Hashi ever redeploys with new keys, how do we revoke the old entry?
-     Pack revocation exists. Should entries also carry an `expires_at`?
-   - Should the screen name the deployment, using `package`?
-3. **The Sui side of a deposit.** After sending BTC, the user records the
-   deposit on Sui (a `deposit` request transaction). Should the Sui clear-signing
-   review check that the request's recipient is the wallet's own address, and
-   that the UTXO's address equals the device-derived one? Today the existing
-   Hashi deposit decoder shows the fields but does not cross-check.
-4. **Other recipients.** Should the device offer deposit addresses for a Sui
-   address other than its own, typed in or from another account? This design
-   does not, deliberately.
-5. **Testnet4.** Hashi uses Signet. The device's Testnet4 setting reports
-   "Hashi does not run on Bitcoin Testnet4".
+Decided 2026-12-05.
+
+1. **Who signs the real `HashiDepositKeys` entries.** The stage-1 offline pack
+   key. Before signing, the reviewer checks the keys against two sources, the
+   on-chain committee set and config objects and the Hashi CLI's `deposit`
+   address output, and refuses to sign unless both agree. *Status: process
+   only; applies before real funds.*
+2. **Redeploys.** Done.
+   - Revocation stays the main tool: a new pack revokes the old entry.
+   - Each `HashiDepositKeys` entry must also carry its own `expires_at`, the
+     date by which a reviewer re-checks the keys against the chain. This is a
+     backstop for a device that never receives the revocation.
+     - `validate_entry` refuses an entry without one.
+     - `build_pack.py` refuses a `hashi_deposit` source entry without one.
+     - The entry is used until min(entry expiry, pack expiry), with the usual
+       "OLD PACK" grace period.
+   - The screens name the deployment (see §2).
+3. **The Sui side of a deposit.** Done.
+   - **The device remembers deposits it signs.** When it signs a Bitcoin
+     transaction with an output to the wallet's own deposit address (from the
+     device's Send screen or `sign_psbt`), it stores the txid, output number,
+     amount, Sui address and deployment. Up to 32 records are kept, in the
+     `crypto.hashi.deposits` preference.
+   - **The Sui review checks the deposit request.** It recognises Hashi's
+     `utxo::utxo(UtxoId, u64, Option<address>)` (`sui_ptb::is_hashi_utxo`) and
+     checks it:
+     - **No recipient.** Hashi then mints no hBTC (the BTC goes into its pool).
+       Badge "NO hBTC MINTED", typed confirmation.
+     - **Recipient not this wallet.** The existing "Recipient is not your
+       account" badge, plus a line "hBTC is minted to someone else".
+     - **This device signed the outpoint.** The amount and recipient must match
+       the record: "OK: matches the BTC deposit this device signed".
+       Otherwise there is a badge "DEPOSIT DIFFERS FROM THE BTC YOU SENT", with
+       what differs, and a typed confirmation.
+     - **Outpoint unknown** (BTC sent from another wallet). The review says
+       "BTC side not signed on this device: not checked". No warning.
+   - The deployment is not compared with the call's package: a Hashi upgrade
+     changes the package ID the call targets without changing the keys.
+4. **Other recipients.** Not offered, deliberately. Another account on this
+   device would be a safe later addition.
+5. **Testnet4.** Unchanged. The device says "Hashi does not run on Bitcoin
+   Testnet4".

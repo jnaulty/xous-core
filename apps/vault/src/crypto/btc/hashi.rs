@@ -200,6 +200,66 @@ pub fn check_keys(mpc_key: &[u8], guardian: &[u8; 32]) -> Result<()> {
     lift_x(guardian).map(|_| ()).map_err(|_| bad("guardian key not on curve"))
 }
 
+/// Short name of a Hashi deployment (its Sui package): "0x5e0b…8485".
+/// Shown wherever the device uses a deployment's keys, so a user (or a
+/// reviewer comparing screens) can tell deployments apart.
+pub fn deployment_id(package: &[u8; 32]) -> String {
+    let h = hex::encode(package);
+    format!("0x{}…{}", &h[..4], &h[60..])
+}
+
+/// Most deposit records kept (oldest dropped first).
+pub const MAX_DEPOSIT_RECORDS: usize = 32;
+
+/// A Hashi deposit this device signed on Bitcoin: one output paying the
+/// wallet's own deposit address. Kept so the later Sui `deposit` request can
+/// be checked against it (docs/hashi-deposit.md §3 Q3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DepositRecord {
+    /// Display (big-endian) hex, 64 chars.
+    pub txid: String,
+    pub vout: u32,
+    pub sats: u64,
+    /// The Sui address the deposit address was derived for (32 bytes).
+    pub sui: [u8; 32],
+    /// The Hashi package whose keys derived the address.
+    pub package: [u8; 32],
+}
+
+impl DepositRecord {
+    fn to_line(&self) -> String {
+        format!("{}:{}:{}:{}:{}", self.txid, self.vout, self.sats, hex::encode(self.sui), hex::encode(self.package))
+    }
+
+    fn from_line(l: &str) -> Option<Self> {
+        let p: Vec<&str> = l.trim().split(':').collect();
+        if p.len() != 5 || p[0].len() != 64 || hex::decode(p[0]).is_err() {
+            return None;
+        }
+        let b32 = |s: &str| -> Option<[u8; 32]> { hex::decode(s).ok()?.try_into().ok() };
+        Some(DepositRecord {
+            txid: p[0].to_ascii_lowercase(),
+            vout: p[1].parse().ok()?,
+            sats: p[2].parse().ok()?,
+            sui: b32(p[3])?,
+            package: b32(p[4])?,
+        })
+    }
+}
+
+/// Parse the stored list (one record per line; bad lines are skipped).
+pub fn parse_deposit_records(s: &str) -> Vec<DepositRecord> { s.lines().filter_map(DepositRecord::from_line).collect() }
+
+/// Add records to a stored list, replacing any with the same outpoint and
+/// keeping the newest `MAX_DEPOSIT_RECORDS`.
+pub fn add_deposit_records(stored: &str, new: &[DepositRecord]) -> String {
+    let mut all = parse_deposit_records(stored);
+    all.retain(|r| !new.iter().any(|n| n.txid == r.txid && n.vout == r.vout));
+    all.extend(new.iter().cloned());
+    let skip = all.len().saturating_sub(MAX_DEPOSIT_RECORDS);
+    all[skip..].iter().map(|r| r.to_line()).collect::<Vec<_>>().join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,6 +268,24 @@ mod tests {
     fn sequence_and_script_number() {
         assert_eq!(RECOVERY_SEQUENCE, 4_204_429);
         assert_eq!(script_num(RECOVERY_SEQUENCE), vec![0x03, 0x8d, 0x27, 0x40]);
+    }
+
+    #[test]
+    fn deposit_records_round_trip_and_cap() {
+        let r = |i: u32| DepositRecord { txid: format!("{:064x}", i), vout: i, sats: 1000 + i as u64, sui: [i as u8; 32], package: [7; 32] };
+        let s = add_deposit_records("", &[r(1), r(2)]);
+        assert_eq!(parse_deposit_records(&s), vec![r(1), r(2)]);
+        // Same outpoint replaces; garbage lines are ignored.
+        let mut r1b = r(1);
+        r1b.sats = 5;
+        let s = add_deposit_records(&format!("{}\nnot a record", s), &[r1b.clone()]);
+        assert_eq!(parse_deposit_records(&s), vec![r(2), r1b]);
+        let many: Vec<_> = (0..40).map(r).collect();
+        let s = add_deposit_records(&s, &many);
+        let p = parse_deposit_records(&s);
+        assert_eq!(p.len(), MAX_DEPOSIT_RECORDS);
+        assert_eq!(p.last(), Some(&r(39)));
+        assert_eq!(deployment_id(&[0xab; 32]), "0xabab…abab");
     }
 
     #[test]

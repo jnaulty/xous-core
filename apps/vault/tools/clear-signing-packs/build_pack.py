@@ -191,6 +191,10 @@ def build(sources, seed, series, seq, min_valid_seq, issued_at, title):
     for path in sources:
         src = json.load(open(path))
         for e in src["entries"]:
+            if e["kind"] == "hashi_deposit" and not isinstance(e.get("expires_at"), int):
+                # The device refuses Hashi keys without their own expiry: the
+                # date by which a reviewer re-checks them against the chain.
+                raise ValueError("%s: hashi_deposit entries need expires_at (unix seconds)" % path)
             entries.append(entry(e, src["protocol"], src["source"]))
             label = e.get("function") and "%s::%s" % (e["module"], e["function"]) or e.get("name") or e.get("symbol")
             index.append({"protocol": src["protocol"], "kind": e["kind"], "what": label,

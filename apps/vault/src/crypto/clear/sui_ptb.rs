@@ -66,6 +66,9 @@ pub struct SuiContext<'a> {
     pub packs: &'a dyn PackLookup,
     /// Device clock (unix seconds), None if unset; pack age (D3).
     pub now: Option<u64>,
+    /// Hashi deposits this device signed on Bitcoin: a Sui deposit request
+    /// naming one of these outpoints is checked against it.
+    pub hashi_deposits: &'a [crate::crypto::btc::hashi::DepositRecord],
 }
 
 static NO_PACKS: pack::NoPacks = pack::NoPacks;
@@ -73,7 +76,7 @@ static NO_PACKS: pack::NoPacks = pack::NoPacks;
 impl<'a> SuiContext<'a> {
     /// No packs, no BTC addresses, clock unknown.
     pub fn new(own_addresses: &'a [Address]) -> Self {
-        SuiContext { own_addresses, own_btc: &[], packs: &NO_PACKS, now: None }
+        SuiContext { own_addresses, own_btc: &[], packs: &NO_PACKS, now: None, hashi_deposits: &[] }
     }
 }
 
@@ -125,6 +128,15 @@ pub fn decode_tx(tx_bcs: &[u8]) -> Result<Transaction, SuiClearError> {
 }
 
 /// Build the review for a Sui transaction. See the module docs.
+/// A pack entry describing Hashi's `utxo::utxo(UtxoId, u64, Option<address>)`.
+fn is_hashi_utxo(protocol: &str, m: &MoveCall, params: &[ParamType]) -> bool {
+    protocol == "Hashi"
+        && m.module.as_str() == "utxo"
+        && m.function.as_str() == "utxo"
+        && matches!(params, [ParamType::MoveStruct { type_tag, .. }, ParamType::MoveU64, ParamType::MoveOption(o)]
+            if type_tag.ends_with("::utxo::UtxoId") && **o == ParamType::MoveAddress)
+}
+
 pub fn review_sui_tx(tx_bcs: &[u8], objects_bcs: &[Vec<u8>], ctx: &SuiContext) -> Result<Review, SuiClearError> {
     let tx = decode_tx(tx_bcs)?;
     let ptb = match &tx.kind {
@@ -293,9 +305,10 @@ enum Kind {
     Shared { id: Address, mutable: bool },
     Receiving(Address),
     Vector(Vec<Val>),
-    /// Built by a pack `Constructor` call: tag + formatted fields, and the
-    /// first integer argument (for `Format::TaggedAmount`).
-    Tagged { tag: String, lines: Vec<String>, amount: Option<u64> },
+    /// Built by a pack `Constructor` call: tag + formatted fields, the
+    /// first integer argument (for `Format::TaggedAmount`), and the decoded
+    /// pure arguments (None for objects), for checks that need raw values.
+    Tagged { tag: String, lines: Vec<String>, amount: Option<u64>, args: Vec<Option<MoveValue>> },
     /// `0x1::option::Option<T>` built in the PTB (None inside = empty).
     Opt(Option<Box<Val>>),
     /// Result of a call the device does not understand.
@@ -384,6 +397,7 @@ struct Analyzer<'a> {
     own_btc: &'a [String],
     packs: &'a dyn PackLookup,
     now: Option<u64>,
+    hashi_deposits: &'a [crate::crypto::btc::hashi::DepositRecord],
 }
 
 impl<'a> Analyzer<'a> {
@@ -412,6 +426,7 @@ impl<'a> Analyzer<'a> {
             own_btc: ctx.own_btc,
             packs: ctx.packs,
             now: ctx.now,
+            hashi_deposits: ctx.hashi_deposits,
         }
     }
 
@@ -1759,13 +1774,17 @@ impl<'a> Analyzer<'a> {
 
         if ctor {
             // The built value is shown in full wherever it is used.
-            let tagged = lines.split_off(1);
+            let mut tagged = lines.split_off(1);
+            if is_hashi_utxo(&e.protocol, m, &params) {
+                let extra = self.hashi_utxo_check(&decoded, m.arguments[0]);
+                tagged.extend(extra);
+            }
             lines.push("(shown where it is used)".into());
             let amount = decoded.iter().flatten().find_map(|mv| match mv {
                 MoveValue::Int(n) => n.to_u64(),
                 _ => None,
             });
-            let v = Val::new(Kind::Tagged { tag: title.clone(), lines: tagged, amount }, format!("#{}.0", k + 1));
+            let v = Val::new(Kind::Tagged { tag: title.clone(), lines: tagged, amount, args: decoded.clone() }, format!("#{}.0", k + 1));
             self.set_res(k, vec![v]);
         } else {
             let mut vals = Vec::new();
@@ -1795,6 +1814,77 @@ impl<'a> Analyzer<'a> {
             self.set_res(k, vals);
         }
         Some((format!("#{} {}: {} [pack]", k + 1, e.protocol, title), lines))
+    }
+
+    /// Hashi `utxo::utxo(utxo_id, amount, derivation_path)`, the value a Sui
+    /// deposit request carries (docs/hashi-deposit.md §3 Q3). Hashi mints hBTC
+    /// to `derivation_path` and mints nothing when it is None. When this
+    /// device signed the Bitcoin side, the outpoint, amount and recipient must
+    /// match what it signed. Returns lines added to the value's display.
+    fn hashi_utxo_check(&mut self, decoded: &[Option<MoveValue>], id_arg: Argument) -> Vec<String> {
+        use crate::crypto::btc::units::format_sats_as_btc;
+        let mut l = Vec::new();
+        let recipient = match decoded.get(2) {
+            Some(Some(MoveValue::Option(None))) => None,
+            Some(Some(MoveValue::Option(Some(v)))) => match **v {
+                MoveValue::Address(a) => Some(a),
+                _ => return l,
+            },
+            _ => return l,
+        };
+        let sats = match decoded.get(1) {
+            Some(Some(MoveValue::Int(n))) => n.to_u64(),
+            _ => None,
+        };
+        let outpoint = match self.get(id_arg).kind {
+            Kind::Tagged { args, .. } => match (args.get(0), args.get(1)) {
+                (Some(Some(MoveValue::Address(t))), Some(Some(MoveValue::Int(v)))) => {
+                    let mut r = *t;
+                    r.reverse();
+                    v.to_u64().and_then(|v| u32::try_from(v).ok()).map(|v| (hex::encode(r), v))
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        match recipient {
+            None => {
+                self.review.badge(Badge::HashiNoRecipient);
+                l.push("!! No recipient: Hashi mints no".into());
+                l.push("hBTC for this deposit".into());
+            }
+            Some(a) if !self.is_own(&Address::new(a)) => l.push("!! hBTC is minted to someone else".into()),
+            Some(_) => {}
+        }
+        let rec = outpoint
+            .as_ref()
+            .and_then(|(t, v)| self.hashi_deposits.iter().find(|r| &r.txid == t && r.vout == *v))
+            .cloned();
+        match rec {
+            None => {
+                l.push("BTC side not signed on this".into());
+                l.push("device: not checked".into());
+            }
+            Some(r) => {
+                let mut why = Vec::new();
+                if sats != Some(r.sats) {
+                    why.push(format!("amount (you sent {} BTC)", format_sats_as_btc(r.sats)));
+                }
+                if recipient != Some(r.sui) {
+                    why.push(format!("recipient (your BTC pays hBTC to {})", self.who(&Address::new(r.sui))));
+                }
+                if why.is_empty() {
+                    l.push("OK: matches the BTC deposit".into());
+                    l.push("this device signed".into());
+                } else {
+                    l.push("!! Does NOT match the BTC deposit".into());
+                    l.push("this device signed:".into());
+                    l.extend(why.iter().cloned());
+                    self.review.badge(Badge::HashiDepositMismatch(why.join("; ")));
+                }
+            }
+        }
+        l
     }
 
     fn generic_call(&mut self, k: usize, m: &MoveCall) -> (String, Vec<String>) {

@@ -102,11 +102,20 @@ mod pack_entry {
             binding: Binding::HashiDeposit { btc_network: 2 },
             protocol: "Hashi".into(),
             body: EntryBody::HashiDepositKeys { package: [5; 32], mpc_key: mpc, guardian_key: [0x1b; 32] },
-            expires_at: None,
+            expires_at: Some(NOW + 365 * 86_400),
             flags: 0,
             provenance: Provenance { source_hash: [0; 32], reviewers: vec![] },
         };
         let b = pack::build_bundle(hdr.clone(), vec![e.clone()], &pack::TEST_SIGNER_SEED);
+        assert!(pack::verify_bundle(&b, &[signer()], Some(NOW)).is_err());
+        // Good keys install only with their own expiry (backstop for a
+        // redeploy whose revocation never arrives).
+        let mut good = e.clone();
+        good.body = EntryBody::HashiDepositKeys { package: [5; 32], mpc_key: hex::decode("66074d25a751c4743342c90ad8ead9454daa00d9b9aed29bca321036d16c4b4d00").unwrap(), guardian_key: hex::decode("1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f").unwrap().try_into().unwrap() };
+        let b = pack::build_bundle(hdr.clone(), vec![good.clone()], &pack::TEST_SIGNER_SEED);
+        assert!(pack::verify_bundle(&b, &[signer()], Some(NOW)).is_ok());
+        good.expires_at = None;
+        let b = pack::build_bundle(hdr.clone(), vec![good], &pack::TEST_SIGNER_SEED);
         assert!(pack::verify_bundle(&b, &[signer()], Some(NOW)).is_err());
         // A Hashi binding with another body is refused too.
         let mut e2 = e;

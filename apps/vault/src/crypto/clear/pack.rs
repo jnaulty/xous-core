@@ -651,6 +651,12 @@ pub fn validate_entry(e: &Entry) -> Result<(), PackError> {
             if *btc_network > 2 {
                 return Err(bad("hashi network"));
             }
+            // Keys that derive where BTC goes carry their own expiry, a backstop
+            // for a redeploy whose revocation never reaches this device
+            // (docs/hashi-deposit.md §3 Q2).
+            if e.expires_at.is_none() {
+                return Err(bad("hashi keys need expires_at"));
+            }
             crate::crypto::btc::hashi::check_keys(mpc_key, guardian_key).map_err(|_| bad("hashi keys"))
         }
         (Binding::SuiName { .. }, _) | (Binding::SuiCoin { .. }, _) | (Binding::HashiDeposit { .. }, _) => {

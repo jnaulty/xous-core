@@ -36,6 +36,9 @@ mod packs;
 /// Pref-key prefix for cached public wallet addresses.
 #[cfg(feature = "crypto-wallet")]
 const ADDR_PREF_PREFIX: &str = "crypto.addr.";
+/// Hashi deposits this device signed on Bitcoin (crypto::btc::hashi::DepositRecord lines).
+#[cfg(feature = "crypto-wallet")]
+const HASHI_DEPOSITS_PREF: &str = "crypto.hashi.deposits";
 /// Pref-key prefix for the public keys behind those addresses.
 #[cfg(feature = "crypto-wallet")]
 const PUB_PREF_PREFIX: &str = "crypto.pub.";
@@ -2724,9 +2727,10 @@ impl<'a> ActionManager<'a> {
         self.show_paged(
             "Hashi deposit",
             &format!(
-                "{}Share your Hashi deposit address?\n\nNetwork: {}\nFor your Sui address:\n{}\n\nDeposit address (derived on\nthis device):\n{}\n\nCheck the computer shows the\nsame address.\n{}{}",
+                "{}Share your Hashi deposit address?\n\nNetwork: {}\nHashi deployment: {}\nFor your Sui address:\n{}\n\nDeposit address (derived on\nthis device):\n{}\n\nCheck the computer shows the\nsame address.\n{}{}",
                 header,
                 network.name(),
+                crate::crypto::btc::hashi::deployment_id(&d.package),
                 group4(&d.sui_address),
                 group4(&d.address),
                 d.source,
@@ -2743,6 +2747,7 @@ impl<'a> ActionManager<'a> {
             "address": d.address,
             "sui_address": d.sui_address,
             "network": network.name(),
+            "deployment": format!("0x{}", hex::encode(d.package)),
             "pack": {"signer": d.signer, "seq": d.seq, "fresh_until": d.valid_until},
         }))
     }
@@ -2838,7 +2843,7 @@ impl<'a> ActionManager<'a> {
             Freshness::ClockUnknown => Some(0),
             Freshness::Fresh => None,
         };
-        let EntryBody::HashiDepositKeys { mpc_key, guardian_key, .. } = &se.entry.body else {
+        let EntryBody::HashiDepositKeys { mpc_key, guardian_key, package } = &se.entry.body else {
             return Err("The Hashi pack entry is malformed.".into());
         };
         let sui = self
@@ -2850,7 +2855,42 @@ impl<'a> ActionManager<'a> {
             .ok_or_else(|| "Cached Sui address is malformed.".to_string())?;
         let address = hashi::deposit_address(mpc_key, guardian_key, &sui_bytes, net).map_err(|e| format!("{}", e))?;
         let script = hashi::deposit_script(mpc_key, guardian_key, &sui_bytes).map_err(|e| format!("{}", e))?;
-        Ok(HashiDeposit { address, script, sui_address: sui, source: se.source_line(), old_days, seq: se.seq, signer: se.signer_name.clone(), valid_until: se.valid_until })
+        Ok(HashiDeposit {
+            address,
+            script,
+            sui_address: sui,
+            source: se.source_line(),
+            old_days,
+            seq: se.seq,
+            signer: se.signer_name.clone(),
+            valid_until: se.valid_until,
+            package: *package,
+        })
+    }
+
+    /// A deposit record for one output paying `d`'s address.
+    #[cfg(feature = "crypto-wallet")]
+    fn hashi_record(&self, d: &HashiDeposit, txid: &str, vout: u32, sats: u64) -> Option<crate::crypto::btc::hashi::DepositRecord> {
+        let sui: [u8; 32] = std::convert::TryInto::try_into(hex::decode(d.sui_address.trim_start_matches("0x")).ok()?).ok()?;
+        Some(crate::crypto::btc::hashi::DepositRecord { txid: txid.to_ascii_lowercase(), vout, sats, sui, package: d.package })
+    }
+
+    /// Hashi deposits this device signed (docs/hashi-deposit.md §3 Q3).
+    #[cfg(feature = "crypto-wallet")]
+    fn hashi_deposit_records(&self) -> Vec<crate::crypto::btc::hashi::DepositRecord> {
+        crate::crypto::btc::hashi::parse_deposit_records(&self.get_pref(HASHI_DEPOSITS_PREF).unwrap_or_default())
+    }
+
+    #[cfg(feature = "crypto-wallet")]
+    fn remember_hashi_deposits(&self, recs: &[crate::crypto::btc::hashi::DepositRecord]) {
+        if recs.is_empty() {
+            return;
+        }
+        let stored = self.get_pref(HASHI_DEPOSITS_PREF).unwrap_or_default();
+        let next = crate::crypto::btc::hashi::add_deposit_records(&stored, recs);
+        if let Err(e) = self.set_pref(HASHI_DEPOSITS_PREF, &next) {
+            log::warn!("could not record Hashi deposit: {:?}", e);
+        }
     }
 
     /// Receive > Bitcoin > "Deposit to Hashi (hBTC)".
@@ -2872,9 +2912,10 @@ impl<'a> ActionManager<'a> {
         self.show_paged(
             "Hashi deposit (hBTC)",
             &format!(
-                "Wallet: {}\nNetwork: {}\n\nFor your Sui address:\n{}\n\nSend BTC to:\n{}\n\nDerived on this device from\nHashi's keys.\n{}{}\n\nAfter sending, record the deposit\non Sui (Hashi app) to mint hBTC.",
+                "Wallet: {}\nNetwork: {}\nHashi deployment: {}\n\nFor your Sui address:\n{}\n\nSend BTC to:\n{}\n\nDerived on this device from\nHashi's keys.\n{}{}\n\nAfter sending, record the deposit\non Sui (Hashi app) to mint hBTC.",
                 record.name,
                 self.get_btc_network().name(),
+                crate::crypto::btc::hashi::deployment_id(&d.package),
                 group4(&d.sui_address),
                 group4(&d.address),
                 d.source,
@@ -4632,9 +4673,26 @@ networks.", name));
                 return Outcome::Error(e.code().into());
             }
         };
-        if let Ok(d) = self.hashi_deposit(&record) {
-            psbt_mod::label_outputs(&mut rv, &d.script, &hashi_label(&d));
+        let hashi = self.hashi_deposit(&record).ok();
+        if let Some(d) = &hashi {
+            psbt_mod::label_outputs(&mut rv, &d.script, &hashi_label(d));
         }
+        // Outputs to the wallet's Hashi deposit address, remembered once signed
+        // so the Sui deposit request can be checked against them.
+        let deposits: Vec<crate::crypto::btc::hashi::DepositRecord> = match &hashi {
+            Some(d) => {
+                let want = hex::encode(&d.script);
+                let txid = p.tx.txid();
+                rv.outputs
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, o)| o.script_hex == want)
+                    .filter_map(|(i, o)| Some((u32::try_from(i).ok()?, o.value)))
+                    .filter_map(|(vout, sats)| self.hashi_record(d, &txid, vout, sats))
+                    .collect()
+            }
+            None => Vec::new(),
+        };
         self.show_paged(
             "Sign PSBT",
             &format!("{}Sign a Bitcoin transaction (PSBT)\n\n{}", header, psbt_mod::render(&rv, network)),
@@ -4666,6 +4724,7 @@ networks.", name));
         match psbt_mod::sign(&mut p, &rv, &key_for, finalize) {
             Ok(signed) => {
                 use base64ct::{Base64, Encoding};
+                self.remember_hashi_deposits(&deposits);
                 let mut out = json!({
                     "psbt_b64": Base64::encode_string(&signed.psbt),
                     "signed_inputs": signed.signed_inputs,
@@ -4731,7 +4790,14 @@ networks.", name));
             .collect();
         let own_btc = self.cached_addresses(&self.btc_addr_chain());
         let packs = packs::PddbPacks(self);
-        let ctx = SuiContext { own_addresses: &own, own_btc: &own_btc, packs: &packs, now: self.wallet_now() };
+        let hashi_deposits = self.hashi_deposit_records();
+        let ctx = SuiContext {
+            own_addresses: &own,
+            own_btc: &own_btc,
+            packs: &packs,
+            now: self.wallet_now(),
+            hashi_deposits: &hashi_deposits,
+        };
         let review = match review_sui_tx(tx_bcs, objects, &ctx) {
             Ok(r) => r,
             Err(e) => return Outcome::Error(e.code().into()),
@@ -5631,6 +5697,13 @@ networks.", name));
                 return;
             }
         };
+        // The recipient is output 0 (SpendPlan::outputs).
+        if let Ok(d) = self.hashi_deposit(&record) {
+            if d.script == recipient_spk {
+                let recs: Vec<_> = self.hashi_record(&d, &signed.txid, 0, amount).into_iter().collect();
+                self.remember_hashi_deposits(&recs);
+            }
+        }
         self.modals.dynamic_notification(Some("Broadcasting transaction..."), None).ok();
         let sent = api.broadcast(&signed.raw_hex());
         self.modals.dynamic_notification_close().ok();
@@ -6138,14 +6211,17 @@ pub(crate) struct HashiDeposit {
     pub seq: u64,
     pub signer: String,
     pub valid_until: u64,
+    /// The Hashi deployment (Sui package) the keys belong to.
+    pub package: [u8; 32],
 }
 
 /// How a review names an output to the wallet's own Hashi deposit address.
 #[cfg(feature = "crypto-wallet")]
 fn hashi_label(d: &HashiDeposit) -> String {
     format!(
-        "Hashi deposit -> hBTC for your\nSui address {}\n(address derived on this device;\n{})",
+        "Hashi deposit -> hBTC for your\nSui address {}\n(address derived on this device;\ndeployment {};\n{})",
         crate::crypto::display::group4(&d.sui_address),
+        crate::crypto::btc::hashi::deployment_id(&d.package),
         d.source
     )
 }

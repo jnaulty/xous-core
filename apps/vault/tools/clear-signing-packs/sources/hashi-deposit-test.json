@@ -3,7 +3,8 @@
   "source": "MystenLabs/hashi deposit-address-vectors.json",
   "notes": [
     "TEST KEYS ONLY: the keys of Hashi's own deposit-address test vectors (crates/hashi-types/src/bitcoin/fixtures/deposit-address-vectors.json), not Hashi's deployed keys. For the emulator and crypto-tests.",
-    "Real keys: MPC public key from the Hashi committee set (committee_set.move mpc_public_key, arkworks compressed, fixed after genesis DKG) and the guardian x-only BTC key from the Hashi config (guardian_btc_public_key, pinned). See apps/vault/docs/hashi-deposit.md."
+    "Real keys: MPC public key from the Hashi committee set (committee_set.move mpc_public_key, arkworks compressed, fixed after genesis DKG) and the guardian x-only BTC key from the Hashi config (guardian_btc_public_key, pinned). See apps/vault/docs/hashi-deposit.md.",
+    "expires_at: the date by which a reviewer re-checks these keys against the chain; the device refuses Hashi keys without one."
   ],
   "entries": [
     {
@@ -11,14 +12,16 @@
       "btc_network": "regtest",
       "package": "0x5e0b99c31f691742acea5de4ca1bf53c398d5639fed6503a51ffe8035dc68485",
       "mpc_public_key": "66074d25a751c4743342c90ad8ead9454daa00d9b9aed29bca321036d16c4b4d00",
-      "guardian_btc_public_key": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f"
+      "guardian_btc_public_key": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+      "expires_at": 1827619200
     },
     {
       "kind": "hashi_deposit",
       "btc_network": "signet",
       "package": "0x5e0b99c31f691742acea5de4ca1bf53c398d5639fed6503a51ffe8035dc68485",
       "mpc_public_key": "66074d25a751c4743342c90ad8ead9454daa00d9b9aed29bca321036d16c4b4d80",
-      "guardian_btc_public_key": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f"
+      "guardian_btc_public_key": "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+      "expires_at": 1827619200
     }
   ]
 }

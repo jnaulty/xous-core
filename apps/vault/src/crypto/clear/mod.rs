@@ -102,6 +102,11 @@ pub enum Badge {
     /// does not on its own force the typed confirmation (small sends on a
     /// busy chain legitimately hit it).
     FeeVsValue(String),
+    /// A Hashi deposit request with no recipient: Hashi mints no hBTC.
+    HashiNoRecipient,
+    /// A Hashi deposit request that differs from the Bitcoin deposit this
+    /// device signed for the same outpoint (what differs).
+    HashiDepositMismatch(String),
 }
 
 impl Badge {
@@ -137,6 +142,8 @@ impl Badge {
             Badge::FeesTotal(pct) => format!("Fees to third parties total up to {}", pct),
             Badge::HighFee(amount) => format!("HIGH NETWORK FEE: up to {}", amount),
             Badge::FeeVsValue(pct) => format!("Network fee can be up to {} of the amount sent", pct),
+            Badge::HashiNoRecipient => "NO hBTC MINTED: the deposit names no recipient".into(),
+            Badge::HashiDepositMismatch(why) => format!("DEPOSIT DIFFERS FROM THE BTC YOU SENT: {}", why),
         }
     }
 
@@ -154,7 +161,9 @@ impl Badge {
             | Badge::OldPack { .. }
             | Badge::ThirdPartySpender
             | Badge::FundsLeftInRouter
-            | Badge::HighFee(_) => 0,
+            | Badge::HighFee(_)
+            | Badge::HashiNoRecipient
+            | Badge::HashiDepositMismatch(_) => 0,
             Badge::UnknownContract
             | Badge::RecipientNotSelf
             | Badge::SelfIsContract

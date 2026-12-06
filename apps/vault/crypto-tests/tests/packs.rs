@@ -11,6 +11,7 @@ use vault_crypto_tests::crypto::clear::pack::{
     self, Binding, Entry, EntryBody, Freshness, PackBundle, PackError, PackHeader, PackSet, Provenance,
     TrustedSigner,
 };
+use vault_crypto_tests::crypto::btc::hashi::DepositRecord;
 use vault_crypto_tests::crypto::clear::policy::{confirmation, BlindSign, Confirm};
 use vault_crypto_tests::crypto::clear::sui_ptb::{decode_tx, review_sui_tx, SuiContext};
 use vault_crypto_tests::crypto::clear::{self, Badge, Coverage, Review};
@@ -42,7 +43,18 @@ fn installed() -> PackSet {
 }
 
 fn review(tx: &[u8], own: &[Address], own_btc: &[String], packs: &PackSet, now: Option<u64>) -> Review {
-    let ctx = SuiContext { own_addresses: own, own_btc, packs, now };
+    review_dep(tx, own, own_btc, packs, now, &[])
+}
+
+fn review_dep(
+    tx: &[u8],
+    own: &[Address],
+    own_btc: &[String],
+    packs: &PackSet,
+    now: Option<u64>,
+    hashi_deposits: &[DepositRecord],
+) -> Review {
+    let ctx = SuiContext { own_addresses: own, own_btc, packs, now, hashi_deposits };
     review_sui_tx(tx, &[], &ctx).expect("review")
 }
 
@@ -271,8 +283,8 @@ fn hashi_deposit_is_fully_decoded() {
         assert_eq!(r.coverage, Coverage::Full, "{}", t);
         assert!(flat(&r).contains("#3 Hashi: Register BTC deposit [pack]"), "{}", t);
         // txid wraps over two lines at 34 columns.
-        let flat = t.replace('\n', "");
-        assert!(flat.contains(&txid), "txid {} missing:\n{}", txid, t);
+        let joined = t.replace('\n', "");
+        assert!(joined.contains(&txid), "txid {} missing:\n{}", txid, t);
         let btc = format!("{}.{:08}", amount / 100_000_000, amount % 100_000_000);
         let btc = btc.trim_end_matches('0').trim_end_matches('.').to_string();
         assert!(t.contains(&format!("Amount: {} BTC", btc)), "{} BTC missing:\n{}", btc, t);
@@ -280,10 +292,58 @@ fn hashi_deposit_is_fully_decoded() {
         assert!(!r.badges.contains(&Badge::RecipientNotSelf));
         assert_fits(&r);
 
+        // Not signed on this device: said so, no warning.
+        assert!(flat(&r).contains("BTC side not signed on this device: not checked"), "{}", t);
+        assert!(!r.badges.iter().any(|b| matches!(b, Badge::HashiDepositMismatch(_) | Badge::HashiNoRecipient)));
+
         // Minting to someone else is flagged.
         let r = review(&tx, &[Address::new([0x11; 32])], &[], &set, Some(NOW));
         assert!(r.badges.contains(&Badge::RecipientNotSelf));
+        assert!(flat(&r).contains("!! hBTC is minted to someone else"));
         assert_eq!(confirmation(&r, BlindSign::Off), Confirm::Typed("yes"));
+
+        // The device signed this BTC deposit: outpoint, amount and recipient match.
+        let vout = match &ptb.inputs[1] {
+            sui_sdk_types::Input::Pure(v) => u32::from_le_bytes(v[..4].try_into().unwrap()),
+            _ => unreachable!(),
+        };
+        let signed = DepositRecord { txid: txid.clone(), vout, sats: amount, sui: mint.into_inner(), package: [5; 32] };
+        let r = review_dep(&tx, &[mint], &[], &set, Some(NOW), &[signed.clone()]);
+        assert!(flat(&r).contains("OK: matches the BTC deposit this device signed"), "{}", text(&r));
+        assert!(!r.badges.iter().any(|b| matches!(b, Badge::HashiDepositMismatch(_))));
+        assert_fits(&r);
+
+        // Same outpoint, different amount or recipient: a warning that forces "yes".
+        let mut other = signed.clone();
+        other.sats += 1;
+        let r = review_dep(&tx, &[mint], &[], &set, Some(NOW), &[other]);
+        assert!(r.badges.iter().any(|b| matches!(b, Badge::HashiDepositMismatch(w) if w.starts_with("amount"))), "{:?}", r.badges);
+        assert_eq!(confirmation(&r, BlindSign::Off), Confirm::Typed("yes"));
+        assert_fits(&r);
+        let mut other = signed.clone();
+        other.sui = [0x22; 32];
+        let r = review_dep(&tx, &[mint, Address::new([0x22; 32])], &[], &set, Some(NOW), &[other]);
+        assert!(r.badges.iter().any(|b| matches!(b, Badge::HashiDepositMismatch(w) if w.contains("recipient"))), "{:?}", r.badges);
+        assert!(flat(&r).contains("you (account #1)"), "{}", text(&r));
+        assert_fits(&r);
+        // A record for another outpoint does not apply.
+        let mut other = signed.clone();
+        other.vout += 1;
+        let r = review_dep(&tx, &[mint], &[], &set, Some(NOW), &[other]);
+        assert!(flat(&r).contains("not checked"));
+
+        // No recipient: Hashi would mint nothing.
+        let mut t2 = decode_tx(&tx).unwrap();
+        if let TransactionKind::ProgrammableTransaction(p) = &mut t2.kind {
+            p.inputs[3] = sui_sdk_types::Input::Pure(vec![0]);
+        }
+        let tx2 = bcs::to_bytes(&t2).unwrap();
+        let r = review_dep(&tx2, &[mint], &[], &set, Some(NOW), &[signed]);
+        assert!(r.badges.contains(&Badge::HashiNoRecipient), "{:?}", r.badges);
+        assert!(r.badges.iter().any(|b| matches!(b, Badge::HashiDepositMismatch(w) if w.contains("recipient"))));
+        assert!(flat(&r).contains("No recipient: Hashi mints no hBTC"), "{}", text(&r));
+        assert_eq!(confirmation(&r, BlindSign::Off), Confirm::Typed("yes"));
+        assert_fits(&r);
     }
 }
 
