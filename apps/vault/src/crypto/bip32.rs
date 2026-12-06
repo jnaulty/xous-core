@@ -359,6 +359,10 @@ impl DerivationPath {
 
                 let num: u32 = num_str.parse()
                     .map_err(|_| CryptoError::InvalidPath(format!("Invalid index: {}", s)))?;
+                // 2^31 and up would alias: "2147483648'" == "0'".
+                if num >= 0x8000_0000 {
+                    return Err(CryptoError::InvalidPath(format!("Index out of range: {}", s)));
+                }
 
                 if hardened {
                     Ok(num | 0x8000_0000)

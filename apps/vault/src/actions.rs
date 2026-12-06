@@ -4664,6 +4664,9 @@ networks.", name));
                 let why = match &e {
                     psbt_mod::PsbtError::NoInputsOurs => "none of its inputs belong to\nthis wallet".to_string(),
                     psbt_mod::PsbtError::MissingUtxo(i) => format!("input #{} has no amount\n(witness_utxo missing)", i),
+                    psbt_mod::PsbtError::MissingPrevTx(i) => {
+                        format!("input #{} lacks its previous\ntransaction (non_witness_utxo),\nneeded to prove its amount", i)
+                    }
                     psbt_mod::PsbtError::BadUtxo(i) => format!("input #{}'s previous transaction\ndoesn't match its amount", i),
                     psbt_mod::PsbtError::UnsupportedSighash(i) => format!("input #{} asks for a sighash\ntype other than ALL", i),
                     psbt_mod::PsbtError::NegativeFee => "outputs exceed inputs".to_string(),
@@ -5604,7 +5607,7 @@ networks.", name));
 
         self.modals.dynamic_notification(Some(&format!("Contacting Bitcoin {}...", network.name())), None).ok();
         let api = EsploraClient::new(network);
-        let state = api.confirmed_utxos(&from).and_then(|u| api.fee_rates().map(|f| (u, f)));
+        let state = api.confirmed_utxos(&from, &signer.script_pubkey()).and_then(|u| api.fee_rates().map(|f| (u, f)));
         self.modals.dynamic_notification_close().ok();
         let (utxos, fees) = match state {
             Ok(v) => v,

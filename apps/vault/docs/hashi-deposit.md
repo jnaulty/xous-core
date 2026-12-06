@@ -199,7 +199,8 @@ Decided 2026-12-05.
      - **Recipient not this wallet.** The existing "Recipient is not your
        account" badge, plus a line "hBTC is minted to someone else".
      - **This device signed the outpoint.** The amount and recipient must match
-       the record: "OK: matches the BTC deposit this device signed".
+       the record: "OK: matches the BTC deposit this device signed (not proof it
+       was broadcast)". Records are saved at signing, not at broadcast.
        Otherwise there is a badge "DEPOSIT DIFFERS FROM THE BTC YOU SENT", with
        what differs, and a typed confirmation.
      - **Outpoint unknown** (BTC sent from another wallet). The review says

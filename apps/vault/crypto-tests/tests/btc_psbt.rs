@@ -163,18 +163,31 @@ fn tampering_is_refused() {
     e.1[n - 10] ^= 1;
     let p = reparse(&p).unwrap();
     assert_eq!(review(&p, &OurKeys::first_only(hardhat().pubkey_hash()), NET).unwrap_err(), PsbtError::BadUtxo(0));
-    // missing witness_utxo
+    // missing witness_utxo: the amount comes from the full previous tx
     let mut p = Psbt::parse(&bytes).unwrap();
     p.input_entries_mut(1).retain(|(k, _)| k != &vec![0x01]);
-    assert_eq!(review(&reparse(&p).unwrap(), &OurKeys::first_only(hardhat().pubkey_hash()), NET).unwrap_err(), PsbtError::MissingUtxo(1));
-    // witness_utxo lowered (and no full prev tx to contradict it): outputs exceed inputs
+    assert!(review(&reparse(&p).unwrap(), &OurKeys::first_only(hardhat().pubkey_hash()), NET).is_ok());
+    // Segwit fee attack: witness_utxo lowered and no full prev tx. Refused,
+    // even though BIP-143 would make the signature on the lied-about input
+    // invalid: a second session lying about the other input would complete it.
     let mut p = Psbt::parse(&bytes).unwrap();
     for i in 0..2 {
         p.input_entries_mut(i).retain(|(k, _)| k != &vec![0x00]);
         let e = p.input_entries_mut(i).iter_mut().find(|(k, _)| k == &vec![0x01]).unwrap();
         e.1[..8].copy_from_slice(&1000u64.to_le_bytes());
     }
-    assert_eq!(review(&reparse(&p).unwrap(), &OurKeys::first_only(hardhat().pubkey_hash()), NET).unwrap_err(), PsbtError::NegativeFee);
+    assert_eq!(review(&reparse(&p).unwrap(), &OurKeys::first_only(hardhat().pubkey_hash()), NET).unwrap_err(), PsbtError::MissingPrevTx(0));
+    // Same lie with the full prev tx present: it contradicts witness_utxo.
+    let mut p = Psbt::parse(&bytes).unwrap();
+    let e = p.input_entries_mut(1).iter_mut().find(|(k, _)| k == &vec![0x01]).unwrap();
+    e.1[..8].copy_from_slice(&1000u64.to_le_bytes());
+    assert_eq!(review(&reparse(&p).unwrap(), &OurKeys::first_only(hardhat().pubkey_hash()), NET).unwrap_err(), PsbtError::BadUtxo(1));
+    // An already-final input of ours also needs its prev tx (its claimed
+    // amount would otherwise set the fee shown).
+    let mut p = Psbt::parse(&bytes).unwrap();
+    p.input_entries_mut(1).retain(|(k, _)| k != &vec![0x00]);
+    p.input_entries_mut(1).push((vec![0x08], vec![0x01, 0x01, 0x00]));
+    assert_eq!(review(&reparse(&p).unwrap(), &OurKeys::first_only(hardhat().pubkey_hash()), NET).unwrap_err(), PsbtError::MissingPrevTx(1));
 }
 
 #[test]

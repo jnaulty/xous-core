@@ -10,10 +10,13 @@
 //! (`/0/0`, matched directly) or a key whose `bip32_derivation` entry carries
 //! our master fingerprint and the path m/84'/coin'/account'/{0|1}/i, and which
 //! public derivation from the account xpub reproduces. Outputs to such keys
-//! are "back to you". Only SIGHASH_ALL is signed. Every input
-//! must carry `witness_utxo` (BIP-143 commits to the amount, so the fee shown
-//! is exact for our inputs); a `non_witness_utxo`, when present, must hash to
-//! the prevout txid and agree with `witness_utxo`.
+//! are "back to you". Only SIGHASH_ALL is signed. Every input must carry
+//! `non_witness_utxo`, the full previous transaction, which must hash to the
+//! prevout txid; the amount and script come from it (and `witness_utxo`, when
+//! present, must agree). BIP-143 signs only the amount of the input being
+//! signed, so `witness_utxo` alone lets a host lie about another input's
+//! amount and collect signatures over two sessions that each show a small fee
+//! (the "segwit fee attack"). No amount may exceed the 21M BTC supply.
 
 use std::convert::TryInto;
 
@@ -23,6 +26,13 @@ use super::xpub::{Xpub, MAX_INDEX};
 use crate::crypto::error::{CryptoError, Result};
 
 const MAGIC: &[u8; 5] = b"psbt\xff";
+
+/// 21 million BTC in sats: no real amount is larger.
+pub const MAX_MONEY: u64 = 21_000_000 * 100_000_000;
+
+/// Change (or receive) indexes above this need a typed confirmation: funds
+/// sent there are beyond any wallet's address gap and look lost.
+pub const CHANGE_INDEX_WARN: u32 = 1000;
 
 // Key types.
 const GLOBAL_UNSIGNED_TX: u8 = 0x00;
@@ -49,6 +59,8 @@ pub enum PsbtError {
     /// PSBT version 2 (or any version but 0).
     Version2,
     MissingUtxo(usize),
+    /// Input has no `non_witness_utxo` (full previous transaction).
+    MissingPrevTx(usize),
     BadUtxo(usize),
     UnsupportedSighash(usize),
     NoInputsOurs,
@@ -61,6 +73,7 @@ impl PsbtError {
             PsbtError::Malformed(_) => "bad_psbt",
             PsbtError::Version2 => "psbt_v2_unsupported",
             PsbtError::MissingUtxo(_) => "psbt_missing_utxo",
+            PsbtError::MissingPrevTx(_) => "psbt_missing_prev_tx",
             PsbtError::BadUtxo(_) => "psbt_bad_utxo",
             PsbtError::UnsupportedSighash(_) => "psbt_unsupported_sighash",
             PsbtError::NoInputsOurs => "psbt_no_inputs_ours",
@@ -375,22 +388,25 @@ impl Psbt {
     #[allow(dead_code)]
     pub fn output_entries_mut(&mut self, i: usize) -> &mut Vec<(Vec<u8>, Vec<u8>)> { &mut self.outputs[i] }
 
+    /// The output input `i` spends, proven by the full previous transaction.
     fn input_utxo(&self, i: usize) -> std::result::Result<TxOut, PsbtError> {
         let m = &self.inputs[i];
-        let wu = get(m, &[IN_WITNESS_UTXO]).ok_or(PsbtError::MissingUtxo(i))?;
-        let wu = parse_txout(wu).map_err(|_| PsbtError::BadUtxo(i))?;
-        if let Some(nw) = get(m, &[IN_NON_WITNESS_UTXO]) {
-            let prev = Tx::parse(nw, true).map_err(|_| PsbtError::BadUtxo(i))?;
-            let txin = &self.tx.inputs[i];
-            if sha256d(&prev.serialize_stripped()) != txin.prev_txid {
+        let nw = get(m, &[IN_NON_WITNESS_UTXO]).ok_or(PsbtError::MissingPrevTx(i))?;
+        let prev = Tx::parse(nw, true).map_err(|_| PsbtError::BadUtxo(i))?;
+        let txin = &self.tx.inputs[i];
+        if sha256d(&prev.serialize_stripped()) != txin.prev_txid {
+            return Err(PsbtError::BadUtxo(i));
+        }
+        let out = prev.outputs.get(txin.vout as usize).ok_or(PsbtError::BadUtxo(i))?.clone();
+        if let Some(wu) = get(m, &[IN_WITNESS_UTXO]) {
+            if parse_txout(wu).map_err(|_| PsbtError::BadUtxo(i))? != out {
                 return Err(PsbtError::BadUtxo(i));
             }
-            match prev.outputs.get(txin.vout as usize) {
-                Some(o) if *o == wu => {}
-                _ => return Err(PsbtError::BadUtxo(i)),
-            }
         }
-        Ok(wu)
+        if out.value > MAX_MONEY {
+            return Err(PsbtError::BadUtxo(i));
+        }
+        Ok(out)
     }
 
     fn is_final(&self, i: usize) -> bool {
@@ -594,6 +610,9 @@ pub fn review(p: &Psbt, keys: &OurKeys, network: BtcNetwork) -> std::result::Res
     let mut outputs = Vec::new();
     let (mut total_out, mut send, mut change) = (0u64, 0u64, 0u64);
     for (j, o) in p.tx.outputs.iter().enumerate() {
+        if o.value > MAX_MONEY {
+            return Err(PsbtError::Malformed("output amount over 21M BTC"));
+        }
         total_out = total_out.checked_add(o.value).ok_or(PsbtError::Malformed("amount overflow"))?;
         let path = keys.match_script(&o.script_pubkey, &p.outputs[j], OUT_BIP32_DERIVATION);
         let is_change = path.is_some();
@@ -619,6 +638,10 @@ pub fn review(p: &Psbt, keys: &OurKeys, network: BtcNetwork) -> std::result::Res
     }
     if send > 0 && fee.saturating_mul(10) > send {
         warnings.push("Network fee is more than 10% of the amount sent".into());
+    }
+    let far: Vec<u32> = outputs.iter().filter_map(|o| o.path).filter(|&(_, i)| i > CHANGE_INDEX_WARN).map(|(_, i)| i).collect();
+    if let Some(i) = far.iter().max() {
+        warnings.push(format!("Change goes to address #{}, far past any used one: wallets may not find it", i));
     }
     if fee > FEE_TYPED_ABOVE {
         warnings.push(format!("HIGH NETWORK FEE: {}", format!("{} BTC", super::units::format_sats_as_btc(fee))));
@@ -650,7 +673,7 @@ pub fn render(r: &PsbtReview, network: BtcNetwork) -> String {
     }
     s.push_str(&format!("Network: {}\n\n", network.name()));
     s.push_str(&format!("You send: {}\n", format_btc(r.send)));
-    let rate10 = if r.vsize > 0 { r.fee * 10 / r.vsize } else { 0 };
+    let rate10 = if r.vsize > 0 { r.fee.saturating_mul(10) / r.vsize } else { 0 };
     s.push_str(&format!("Network fee: {}\n({} sats, ~{}.{} sat/vB, ~{} vB)\n", format_btc(r.fee), r.fee, rate10 / 10, rate10 % 10, r.vsize));
     if r.change > 0 {
         s.push_str(&format!("Change back to you: {}\n", format_btc(r.change)));

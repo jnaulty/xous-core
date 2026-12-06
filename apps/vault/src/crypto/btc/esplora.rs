@@ -1,7 +1,10 @@
 //! Blocking Esplora REST client (mempool.space) for UTXOs, fee rates, broadcast.
 //!
-//! Untrusted for safety: BIP-143 signatures commit to every input amount, so
-//! wrong UTXO values only make the tx invalid; fee rates are capped by the
+//! Untrusted: each UTXO's amount and script are taken from its full previous
+//! transaction, checked against the txid, not from the server's UTXO list.
+//! (BIP-143 signs only the amount of the input being signed, so a server
+//! lying about one input per attempt could otherwise collect signatures that
+//! combine into a transaction with a hidden fee.) Fee rates are capped by the
 //! caller; the transaction is built and signed locally.
 
 use serde_json::Value;
@@ -30,9 +33,10 @@ impl EsploraClient {
         Self { base: network.esplora_base(), agent }
     }
 
-    /// Confirmed UTXOs of `address` (unconfirmed ones are skipped so a sender
-    /// cannot double-spend funds out from under us).
-    pub fn confirmed_utxos(&self, address: &str) -> Result<Vec<Utxo>> {
+    /// Confirmed UTXOs of `address` paying `script` (unconfirmed ones are
+    /// skipped so a sender cannot double-spend funds out from under us). Each
+    /// value comes from the verified previous transaction.
+    pub fn confirmed_utxos(&self, address: &str, script: &[u8]) -> Result<Vec<Utxo>> {
         let v: Value = self.agent.get(&format!("{}/address/{}/utxo", self.base, address)).call()?.into_json()?;
         let arr = v.as_array().ok_or_else(|| CryptoError::RpcError("utxo list is not an array".into()))?;
         let mut out = Vec::new();
@@ -44,10 +48,41 @@ impl EsploraClient {
             let mut txid = [0u8; 32];
             hex::decode_to_slice(txid_hex, &mut txid).map_err(|_| CryptoError::RpcError("bad txid".into()))?;
             let vout = u["vout"].as_u64().ok_or_else(|| CryptoError::RpcError("bad vout".into()))? as u32;
-            let value = u["value"].as_u64().ok_or_else(|| CryptoError::RpcError("bad value".into()))?;
+            let value = self.verified_output(&txid, vout, script)?;
             out.push(Utxo { txid, vout, value });
         }
         Ok(out)
+    }
+
+    /// The value of output `vout` of `txid` (display order), from the raw
+    /// transaction, after checking it hashes to `txid` and pays `script`.
+    fn verified_output(&self, txid: &[u8; 32], vout: u32, script: &[u8]) -> Result<u64> {
+        // Larger than any transaction a phone-sized wallet should be funded by,
+        // and small enough for the device's RAM.
+        const MAX_TX_HEX: usize = 400_000;
+        let url = format!("{}/tx/{}/hex", self.base, hex::encode(txid));
+        let mut body = String::new();
+        std::io::Read::read_to_string(
+            &mut std::io::Read::take(self.agent.get(&url).call()?.into_reader(), MAX_TX_HEX as u64 + 1),
+            &mut body,
+        )
+        .map_err(|e| CryptoError::RpcError(format!("tx {}: {}", hex::encode(txid), e)))?;
+        let body = body.trim();
+        if body.len() > MAX_TX_HEX {
+            return Err(CryptoError::RpcError("previous transaction too large".into()));
+        }
+        let raw = hex::decode(body).map_err(|_| CryptoError::RpcError("bad tx hex".into()))?;
+        let tx = super::psbt::Tx::parse(&raw, true).map_err(|_| CryptoError::RpcError("bad previous transaction".into()))?;
+        let mut h = super::message::sha256d(&tx.serialize_stripped());
+        h.reverse();
+        if &h != txid {
+            return Err(CryptoError::RpcError("server sent a transaction that does not match its txid".into()));
+        }
+        let o = tx.outputs.get(vout as usize).ok_or_else(|| CryptoError::RpcError("UTXO output missing".into()))?;
+        if o.script_pubkey != script || o.value > super::psbt::MAX_MONEY {
+            return Err(CryptoError::RpcError("UTXO does not pay this wallet".into()));
+        }
+        Ok(o.value)
     }
 
     pub fn fee_rates(&self) -> Result<FeeRates> {

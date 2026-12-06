@@ -1876,6 +1876,8 @@ impl<'a> Analyzer<'a> {
                 if why.is_empty() {
                     l.push("OK: matches the BTC deposit".into());
                     l.push("this device signed".into());
+                    // Signed is not broadcast: the host may have kept it.
+                    l.push("(not proof it was broadcast)".into());
                 } else {
                     l.push("!! Does NOT match the BTC deposit".into());
                     l.push("this device signed:".into());

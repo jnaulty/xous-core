@@ -95,6 +95,9 @@ pub fn plan_spend(
     if amount < DUST_LIMIT_P2WPKH {
         return Err(CryptoError::Other(format!("Amount is below the dust limit ({} sats)", DUST_LIMIT_P2WPKH)));
     }
+    if amount > super::psbt::MAX_MONEY {
+        return Err(CryptoError::Other("Amount is over 21 million BTC".into()));
+    }
     let mut sorted: Vec<Utxo> = utxos.to_vec();
     sorted.sort_by(|a, b| b.value.cmp(&a.value));
 
@@ -106,7 +109,7 @@ pub fn plan_spend(
 
         // Try with a change output first.
         let vsize_change = estimate_vsize(chosen.len(), &[recipient_spk.len(), change_spk.len()]);
-        let fee_change = vsize_change * feerate;
+        let fee_change = vsize_change.saturating_mul(feerate);
         if let Some(change) = total.checked_sub(amount).and_then(|r| r.checked_sub(fee_change)) {
             if change >= DUST_LIMIT_P2WPKH {
                 return Ok(SpendPlan {
@@ -120,8 +123,8 @@ pub fn plan_spend(
         }
         // Otherwise without change: any small remainder goes to the fee.
         let vsize_nochange = estimate_vsize(chosen.len(), &[recipient_spk.len()]);
-        let fee_min = vsize_nochange * feerate;
-        if total >= amount + fee_min {
+        let fee_min = vsize_nochange.saturating_mul(feerate);
+        if total >= amount.saturating_add(fee_min) {
             return Ok(SpendPlan {
                 inputs: chosen,
                 recipient: TxOut { value: amount, script_pubkey: recipient_spk },
