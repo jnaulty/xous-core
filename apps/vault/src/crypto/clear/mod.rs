@@ -241,17 +241,27 @@ impl Review {
 /// Render a field: short single-line values share the label's line; long or
 /// multi-line ones (addresses, hashes, lists) go on their own lines so they
 /// wrap at a predictable place.
+///
+/// A label is always one line: control characters in it (a newline from a
+/// host-chosen name would start a fake review line) are shown escaped.
+/// Values from the host must be escaped by the reviewer that builds them
+/// (see `display::escape_text`); device-written values may span lines.
 fn push_field(out: &mut String, f: &Field) {
-    if f.label.is_empty() {
+    let label: std::borrow::Cow<str> = if f.label.chars().any(|c| c.is_control()) {
+        crate::crypto::display::escape_text(&f.label, false).into()
+    } else {
+        f.label.as_str().into()
+    };
+    if label.is_empty() {
         out.push_str(&f.value);
     } else if !f.value.contains('\n')
-        && f.label.len() + 2 + f.value.chars().count() <= crate::crypto::display::WRAP_CHARS
+        && label.chars().count() + 2 + f.value.chars().count() <= crate::crypto::display::WRAP_CHARS
     {
-        out.push_str(&f.label);
+        out.push_str(&label);
         out.push_str(": ");
         out.push_str(&f.value);
     } else {
-        out.push_str(&f.label);
+        out.push_str(&label);
         out.push_str(":\n");
         out.push_str(&f.value);
     }

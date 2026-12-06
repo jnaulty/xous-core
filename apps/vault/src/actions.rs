@@ -123,6 +123,9 @@ pub struct ActionManager<'a> {
     /// Id of the bridge request being handled (for cancel / expiry checks).
     #[cfg(feature = "crypto-wallet")]
     bridge_id: core::cell::Cell<u32>,
+    /// A bridge request is on screen: paging stops if the host cancels it.
+    #[cfg(feature = "crypto-wallet")]
+    bridge_active: core::cell::Cell<bool>,
     pddb: RefCell<pddb::Pddb>,
     tt: ticktimer_server::Ticktimer,
     action_active: Arc<AtomicBool>,
@@ -178,6 +181,8 @@ impl<'a> ActionManager<'a> {
             bridge_note: RefCell::new(None),
             #[cfg(feature = "crypto-wallet")]
             bridge_id: core::cell::Cell::new(0),
+            #[cfg(feature = "crypto-wallet")]
+            bridge_active: core::cell::Cell::new(false),
             pddb: RefCell::new(pddb::Pddb::new()),
             tt: ticktimer_server::Ticktimer::new().unwrap(),
             action_active,
@@ -2592,10 +2597,12 @@ impl<'a> ActionManager<'a> {
         };
         let shown = self.get_pref(&Self::addr_pref_key(record, &key)).unwrap_or_else(|| address.to_string());
         self.modals.show_notification(&format!("Verify: {} address", label), Some(&shown)).ok();
-        self.show_paged(
+        if let Err(o) = self.bridge_paged(
             "Verify address",
             &format!("{}{}", header, self.address_details(record, &key, &label, &shown)),
-        );
+        ) {
+            return o;
+        }
         if let Err(o) = self.bridge_live() {
             return o;
         }
@@ -2664,7 +2671,9 @@ impl<'a> ActionManager<'a> {
         let path = address_path(self.get_btc_network(), record.default_account, chain, index);
         self.modals.show_notification(&format!("Verify: {} address #{}", label, index), Some(&shown)).ok();
         let details = self.btc_address_details(record, &label, chain, index).unwrap_or_default();
-        self.show_paged("Verify address", &format!("{}{}", header, details));
+        if let Err(o) = self.bridge_paged("Verify address", &format!("{}{}", header, details)) {
+            return o;
+        }
         if let Err(o) = self.bridge_live() {
             return o;
         }
@@ -2712,6 +2721,10 @@ impl<'a> ActionManager<'a> {
             Err(o) => return o,
         };
         let header = header.replace("Signing with wallet:", "Wallet:");
+        // No unlock here: check the host's account against cached data.
+        if let Err(o) = self.bridge_check_btc_cached(&record, hint) {
+            return o;
+        }
         let d = match self.hashi_deposit(&record) {
             Ok(d) => d,
             Err(why) => {
@@ -2724,7 +2737,7 @@ impl<'a> ActionManager<'a> {
             Some(n) => format!("\n!! OLD PACK: expired {} days ago.", n),
             None => String::new(),
         };
-        self.show_paged(
+        if let Err(o) = self.bridge_paged(
             "Hashi deposit",
             &format!(
                 "{}Share your Hashi deposit address?\n\nNetwork: {}\nHashi deployment: {}\nFor your Sui address:\n{}\n\nDeposit address (derived on\nthis device):\n{}\n\nCheck the computer shows the\nsame address.\n{}{}",
@@ -2736,7 +2749,9 @@ impl<'a> ActionManager<'a> {
                 d.source,
                 old
             ),
-        );
+        ) {
+            return o;
+        }
         if let Err(o) = self.bridge_live() {
             return o;
         }
@@ -2768,12 +2783,21 @@ impl<'a> ActionManager<'a> {
         let header = header.replace("Signing with wallet:", "Wallet:");
         let acct = account.unwrap_or(record.default_account);
         let xpub = match self.btc_account_xpub(&record, acct) {
-            Some(x) => x,
+            Some(x) => {
+                // No unlock: check the host's account against cached data.
+                if let Err(o) = self.bridge_check_btc_cached(&record, hint) {
+                    return o;
+                }
+                x
+            }
             None => {
                 let seed = match self.bridge_unlock(&record) {
                     Ok(s) => s,
                     Err(o) => return o,
                 };
+                if let Err(o) = self.bridge_check_btc_seed(&record, &seed[..], hint) {
+                    return o;
+                }
                 match self.cache_btc_xpub(&record, &seed[..], acct) {
                     Some(x) => x,
                     None => return Outcome::Error("key_derivation".into()),
@@ -2783,7 +2807,7 @@ impl<'a> ActionManager<'a> {
         let enc = xpub.encode_for(network);
         let fp = hex::encode(record.fingerprint);
         let path = account_path(network, acct);
-        self.show_paged(
+        if let Err(o) = self.bridge_paged(
             "Share xpub",
             &format!(
                 "{}Share extended public key?\n\nNetwork: {}\nAccount {}, path {}\nFingerprint: {}\n\n{}\n\n!! Anyone with it can see every\naddress and balance of this\naccount, past and future.\nIt cannot spend.",
@@ -2794,7 +2818,9 @@ impl<'a> ActionManager<'a> {
                 fp,
                 enc
             ),
-        );
+        ) {
+            return o;
+        }
         if let Err(o) = self.bridge_live() {
             return o;
         }
@@ -4018,9 +4044,42 @@ impl<'a> ActionManager<'a> {
     /// review must go through this.
     #[cfg(feature = "crypto-wallet")]
     fn show_paged(&self, title: &str, text: &str) {
-        for page in crate::crypto::display::paginate(title, text) {
-            self.modals.show_notification(&page, None).ok();
+        for (i, page) in crate::crypto::display::paginate(title, text).iter().enumerate() {
+            // During a bridge request, a host cancel (or expiry) stops the
+            // paging; the caller's own live check then reports it.
+            if i > 0 && self.bridge_active.get() && self.bridge_still_live().is_err() {
+                return;
+            }
+            self.modals.show_notification(page, None).ok();
         }
+    }
+
+    /// `show_paged` for a wallet-bridge review: refuses a review longer
+    /// than MAX_BRIDGE_PAGES pages (a host could otherwise bury the approval
+    /// under hundreds of screens) and stops as soon as the host cancels.
+    #[cfg(feature = "crypto-wallet")]
+    fn bridge_paged(&self, title: &str, text: &str) -> Result<(), crate::crypto::bridge::Outcome> {
+        use crate::crypto::display::{paginate, MAX_BRIDGE_PAGES};
+        let pages = paginate(title, text);
+        if pages.len() > MAX_BRIDGE_PAGES {
+            self.bridge_note(&format!(
+                "Not signed: this request's review\nis {} pages long (the limit is\n{}). It was not shown.",
+                pages.len(),
+                MAX_BRIDGE_PAGES
+            ));
+            return Err(crate::crypto::bridge::Outcome::Error("review_too_long".into()));
+        }
+        for page in &pages {
+            self.bridge_live()?;
+            self.modals.show_notification(page, None).ok();
+        }
+        self.bridge_live()
+    }
+
+    /// Is the current bridge request still live (no note on failure)?
+    #[cfg(feature = "crypto-wallet")]
+    fn bridge_still_live(&self) -> Result<(), &'static str> {
+        crate::wallet_bridge().lock().unwrap_or_else(|e| e.into_inner()).live(self.bridge_id.get())
     }
 
     /// Process the queued wallet-bridge request (if any) and record its outcome.
@@ -4033,7 +4092,9 @@ impl<'a> ActionManager<'a> {
         };
         self.bridge_note.replace(None);
         self.bridge_id.set(id);
+        self.bridge_active.set(true);
         let outcome = self.bridge_outcome(&req);
+        self.bridge_active.set(false);
         let signed = matches!(outcome, crate::crypto::bridge::Outcome::Ok(_));
         let delivered = crate::wallet_bridge().lock().unwrap_or_else(|e| e.into_inner()).complete(id, outcome);
         let note = if delivered {
@@ -4170,6 +4231,54 @@ impl<'a> ActionManager<'a> {
                 Err(crate::crypto::bridge::Outcome::Error("wrong_account".into()))
             }
             _ => Ok(()),
+        }
+    }
+
+    /// After unlocking a Bitcoin wallet for a bridge request: its first
+    /// receive address (BIP-84, the wallet's account) must be the one the
+    /// host asked for (`bridge_wallet` lets a single wallet whose address
+    /// isn't remembered yet through, to be checked here).
+    #[cfg(feature = "crypto-wallet")]
+    fn bridge_check_btc_seed(
+        &self,
+        record: &storage::CryptoSeedRecord,
+        seed: &[u8],
+        hint: Option<&str>,
+    ) -> Result<(), crate::crypto::bridge::Outcome> {
+        use crate::crypto::{ExtendedKey, KeyDerivationType};
+        if hint.is_none() {
+            return Ok(());
+        }
+        let net = self.get_btc_network();
+        let addr = ExtendedKey::from_seed(seed, KeyDerivationType::Secp256k1)
+            .and_then(|m| m.derive_path(&net.bip84_path(record.default_account, 0)))
+            .and_then(|k| crate::crypto::btc::BtcSigner::new(&k))
+            .and_then(|s| s.address_for(net))
+            .map_err(|_| crate::crypto::bridge::Outcome::Error("key_derivation".into()))?;
+        self.bridge_check_account(hint, &addr)
+    }
+
+    /// The same check without unlocking (requests that never ask for the
+    /// password): the remembered address, else the first address of the
+    /// cached account xpub; with neither the request is refused.
+    #[cfg(feature = "crypto-wallet")]
+    fn bridge_check_btc_cached(
+        &self,
+        record: &storage::CryptoSeedRecord,
+        hint: Option<&str>,
+    ) -> Result<(), crate::crypto::bridge::Outcome> {
+        if hint.is_none() {
+            return Ok(());
+        }
+        let addr = self
+            .get_pref(&Self::addr_pref_key(record, &self.btc_addr_chain()))
+            .or_else(|| self.btc_derived_address(record, 0, 0).map(|(a, _)| a));
+        match addr {
+            Some(a) => self.bridge_check_account(hint, &a),
+            None => {
+                self.bridge_note("Not shared: this wallet's Bitcoin\naddress is not known yet, so it\ncan't be checked against the\none the computer asked for.\nOpen Receive > Bitcoin once.");
+                Err(crate::crypto::bridge::Outcome::Error("wrong_account".into()))
+            }
         }
     }
 
@@ -4333,28 +4442,13 @@ networks.", name));
         let (summary, needs_typed_yes) = match &req.method {
             Method::GetAccounts { chain } => (format!("Share your {} address with the host?", chain.name()), false),
             Method::SignMessage { chain, message, btc_format } => {
-                let shown = match core::str::from_utf8(message) {
-                    Ok(t) if !t.chars().any(|c| c.is_control() && c != '\n') => t.to_string(),
-                    _ => format!("(binary, {} bytes)\n0x{}", message.len(), hex::encode(message)),
-                };
-                let fmt = match (chain, btc_format) {
-                    (BChain::Btc, BtcFormat::Legacy) => " (legacy format)",
-                    (BChain::Btc, BtcFormat::Bip322) => " (BIP-322)",
-                    _ => "",
-                };
-                // Same value the computer tells the user to expect on the last page.
-                let digest = match chain {
-                    BChain::Eth => format!(
-                        "\n\nEIP-191 digest:\n0x{}",
-                        hex::encode(crate::crypto::eth::signer::personal_message_digest(message))
-                    ),
-                    _ => String::new(),
-                };
-                (format!("Sign a {} message{}:\n\n{}{}", chain.name(), fmt, shown, digest), false)
+                crate::crypto::bridge::sign_message_review(*chain, *btc_format, message)
             }
             _ => return Outcome::Error("unexpected".into()),
         };
-        self.show_paged("Wallet request", &format!("{}{}", header, summary));
+        if let Err(o) = self.bridge_paged("Wallet request", &crate::crypto::display::badges_first(&header, &summary)) {
+            return o;
+        }
         let approved = if needs_typed_yes {
             match self
                 .modals
@@ -4471,7 +4565,8 @@ networks.", name));
             self.modals.show_notification(&format!("{}{}", header, BLIND_OFF_MESSAGE), None).ok();
             return Err(Outcome::Error("blind_sign_disabled".into()));
         }
-        self.show_paged(&review.title, &format!("{}{}", header, crate::crypto::clear::render(review)));
+        // Badges before the header: host text (origin) can't push them down.
+        self.bridge_paged(&review.title, &crate::crypto::display::badges_first(header, &crate::crypto::clear::render(review)))?;
         let approved = match confirm {
             Confirm::YesNo => self.yes_no_approval("Approve this request?"),
             Confirm::Typed(word) => self.typed_confirmation(word),
@@ -4523,10 +4618,12 @@ networks.", name));
         let pubkey = self
             .get_pref(&Self::pub_pref_key(&record, &key_chain))
             .filter(|h| hex::decode(h).map(|b| b.len() == expected_len).unwrap_or(false));
-        self.show_paged(
+        if let Err(o) = self.bridge_paged(
             "Share address",
             &format!("{}Wallet: {}\n\nShare your {} address with the host?\n\n{}", header, record.name, chain.name(), addr),
-        );
+        ) {
+            return Ok(o);
+        }
         if !self.yes_no_approval("Share this address?") {
             return Ok(Outcome::Rejected);
         }
@@ -4640,6 +4737,9 @@ networks.", name));
                     Ok(s) => s,
                     Err(o) => return o,
                 };
+                if let Err(o) = self.bridge_check_btc_seed(&record, &seed[..], account) {
+                    return o;
+                }
                 let x = match self.cache_btc_xpub(&record, &seed[..], acct) {
                     Some(x) => x,
                     None => return Outcome::Error("key_derivation".into()),
@@ -4696,10 +4796,15 @@ networks.", name));
             }
             None => Vec::new(),
         };
-        self.show_paged(
+        if let Err(o) = self.bridge_paged(
             "Sign PSBT",
-            &format!("{}Sign a Bitcoin transaction (PSBT)\n\n{}", header, psbt_mod::render(&rv, network)),
-        );
+            &crate::crypto::display::badges_first(
+                &format!("{}Sign a Bitcoin transaction (PSBT)\n\n", header),
+                &psbt_mod::render(&rv, network),
+            ),
+        ) {
+            return o;
+        }
         let approved = if rv.warnings.is_empty() {
             self.yes_no_approval("Sign this transaction?")
         } else {
@@ -4715,6 +4820,9 @@ networks.", name));
                 Err(o) => return o,
             },
         };
+        if let Err(o) = self.bridge_check_btc_seed(&record, &seed[..], account) {
+            return o;
+        }
         // The review was computed from the cached xpub: it must be this key's.
         if self.cache_btc_xpub(&record, &seed[..], acct).as_ref() != Some(&xpub) {
             self.bridge_note("Not signed: this wallet's key is not\nthe one the review was shown for.");

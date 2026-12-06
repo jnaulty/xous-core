@@ -8,7 +8,7 @@ use sui_sdk_types::{Address, Input, TransactionKind};
 use vault_crypto_tests::crypto::clear::pack::{self, Entry, EntryBody, PackSet, PackError, TrustedSigner};
 use vault_crypto_tests::crypto::clear::sui_ptb::{decode_tx, review_sui_tx, SuiContext};
 use vault_crypto_tests::crypto::clear::{self, Badge, Coverage, Review};
-use vault_crypto_tests::crypto::display::{ROWS_PER_PAGE, WRAP_CHARS};
+use vault_crypto_tests::crypto::display::{line_px, ROWS_PER_PAGE, TEXT_WIDTH_PX};
 
 const PACK: &[u8] = include_bytes!("data/packs/fluid-test.bcs");
 const PACK_INDEX: &str = include_str!("data/packs/fluid-test.json");
@@ -51,7 +51,7 @@ fn assert_fits(r: &Review) {
         let lines: Vec<&str> = p.lines().collect();
         assert!(lines.len() <= ROWS_PER_PAGE + 1, "page too long:\n{}", p);
         for l in lines {
-            assert!(l.chars().count() <= WRAP_CHARS, "line too wide: {:?}", l);
+            assert!(line_px(l) <= TEXT_WIDTH_PX, "line too wide: {:?}", l);
         }
     }
 }

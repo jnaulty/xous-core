@@ -368,7 +368,7 @@ All messages are one JSON object. Every request carries `id` (u32, unique per po
 |---|---|---|
 | `hello` | `proto: 1`, `ext_version` | `{proto:1, host_version, os, transports:["hid"]}`. Host refuses (`proto_mismatch`) if unsupported. |
 | `device.status` | – | `{state:"absent"\|"ready"\|"no_bridge"\|"multiple", info?:<get_info.result>}` |
-| `bridge.call` | `method`, `params`, `origin?` (≤ 128 printable ASCII), `timeout_ms` (default 600000, max 1800000), `binary?` (map, below) | device `result` object, unchanged |
+| `bridge.call` | `method`, `params`, `origin?` (≤ 64 printable ASCII; the device refuses anything else with `bad_origin`), `timeout_ms` (default 600000, max 1800000), `binary?` (map, below) | device `result` object, unchanged |
 | `bridge.resume` | `request` (device id R), `method`, `timeout_ms` | as `bridge.call` |
 | `cancel` | `target` (id) | `{state:"dropped"\|"abandoned"\|"unknown"}` (v2: host also sends device cancel if FB-6 lands) |
 
@@ -771,7 +771,7 @@ Preset bundles, e.g. **Sui DeFi** = DeepBook v3, Cetus (CLMM, integrate, aggrega
 |---|---|---|
 | Device JSON max | 7,609 B | CTAPHID message limit [V `bridge.rs`] |
 | `sign_message` max | 2,048 B | device [V] |
-| Origin string | ≤ 128 chars, printable | device `bad_origin` [V] |
+| Origin string | ≤ 64 chars, printable ASCII | device `bad_origin` [V] |
 | Blob chunk | 5,120 B raw | fits base64 + envelope |
 | Blob total | ≤ 256 KiB | device spec §1.7 |
 | Poll interval | 500 ms | existing client [V] |
@@ -923,7 +923,7 @@ Settled by the owner (device spec §10) and reflected above: D1 blind signing pe
 
 Verified 2026-11-30 unless marked.
 
-- Repo: `apps/vault/src/crypto/bridge.rs` (v1 protocol, 7,609 B, single slot, `busy`, result-once, origin ≤ 128), `apps/vault/src/actions.rs` `bridge_outcome` (per-request approval, wallet chooser, password, default account, result shapes), `apps/vault/tools/wallet-bridge/{README.md, precursor_wallet.py, test_precursor_wallet.py}`, `services/usb-device-xous/src/main_hw.rs` (VID:PID `1209:3613`), `apps/vault/docs/clear-signing-spec.md`, `clear-signing-research.md`.
+- Repo: `apps/vault/src/crypto/bridge.rs` (v1 protocol, 7,609 B, single slot, `busy`, result-once, origin ≤ 64 printable ASCII), `apps/vault/src/actions.rs` `bridge_outcome` (per-request approval, wallet chooser, password, default account, result shapes), `apps/vault/tools/wallet-bridge/{README.md, precursor_wallet.py, test_precursor_wallet.py}`, `services/usb-device-xous/src/main_hw.rs` (VID:PID `1209:3613`), `apps/vault/docs/clear-signing-spec.md`, `clear-signing-research.md`.
 - Chrome native messaging (limits, framing, manifest paths, argv, `allowed_origins`): https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging
 - Chrome SW lifecycle (native port keeps SW alive since 105; WebSockets extend lifetime since 116; 30 s idle; 5 min per request): https://developer.chrome.com/docs/extensions/develop/concepts/service-workers/lifecycle
 - Firefox native manifests and messaging (`allowed_extensions`, paths, registry keys, 1 MB / 4 GB, argv): https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Native_manifests , https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Native_messaging

@@ -15,7 +15,7 @@ use vault_crypto_tests::crypto::btc::hashi::DepositRecord;
 use vault_crypto_tests::crypto::clear::policy::{confirmation, BlindSign, Confirm};
 use vault_crypto_tests::crypto::clear::sui_ptb::{decode_tx, review_sui_tx, SuiContext};
 use vault_crypto_tests::crypto::clear::{self, Badge, Coverage, Review};
-use vault_crypto_tests::crypto::display::{ROWS_PER_PAGE, WRAP_CHARS};
+use vault_crypto_tests::crypto::display::{line_px, ROWS_PER_PAGE, TEXT_WIDTH_PX};
 
 const PACK: &[u8] = include_bytes!("data/packs/hashi-test.bcs");
 const PACK_INDEX: &str = include_str!("data/packs/hashi-test.json");
@@ -71,7 +71,7 @@ fn assert_fits(r: &Review) {
         let lines: Vec<&str> = p.lines().collect();
         assert!(lines.len() <= ROWS_PER_PAGE + 1, "page too long:\n{}", p);
         for l in lines {
-            assert!(l.chars().count() <= WRAP_CHARS, "line too wide: {:?}", l);
+            assert!(line_px(l) <= TEXT_WIDTH_PX, "line too wide: {:?}", l);
         }
     }
 }

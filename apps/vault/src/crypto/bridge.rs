@@ -45,6 +45,10 @@
 //! exist but none lists the request's chain among its networks),
 //! "sender_mismatch".
 //!
+//! Replies that would not fit one CTAPHID message become error
+//! "reply_too_large"; error details are printable ASCII, ≤ 160 characters.
+//! `origin` must be printable ASCII, ≤ 64 characters ("bad_origin").
+//!
 //! Trust model: the host is untrusted. The device re-parses and displays
 //! everything it signs; `origin` is shown but labelled "reported by host"
 //! because the device cannot verify it.
@@ -61,8 +65,9 @@
 //! Protocol v2 (requests with "v":2; v1 requests keep working):
 //!   blob_put         {blob:<sha256 hex>, offset, total, data_b64} -> immediate {received}
 //!                    Stages payloads bigger than one CTAPHID message. RAM only,
-//!                    one blob at a time, ≤ 256 KiB, chunks in order; the
-//!                    finished blob must hash to its name.
+//!                    at most 2 blobs staged, ≤ 256 KiB declared in total (a new
+//!                    blob evicts the oldest), chunks in order; the finished
+//!                    blob must hash to its name.
 //!   sign_transaction eth: {chain:"eth", tx_hex | blob}
 //!                         unsigned EIP-1559 payload (0x02 || rlp(...)) -> {address, raw_tx, tx_hash}
 //!                    sui: {chain:"sui", tx_b64 | blob, objects_b64?:[..] | objects_blob?}
@@ -91,6 +96,7 @@
 //!                    are added on the device (Crypto menu > Pack signers).
 //!   signer_remove    {fingerprint}                       -> {removed}
 
+use std::convert::TryFrom;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -106,6 +112,14 @@ pub const MAX_SUI_OBJECTS: usize = 64;
 pub const MAX_MESSAGE_BYTES: usize = 7609;
 /// Longest message accepted for sign_message (must fit on review screens).
 pub const MAX_SIGN_MESSAGE_BYTES: usize = 2048;
+/// Longest `origin` accepted (printable ASCII only): it is host text shown on
+/// the review screen, so it must not crowd the review off the page.
+pub const MAX_ORIGIN_CHARS: usize = 64;
+/// Most blobs staged at once (a Sui transaction may use two: the transaction
+/// and its objects).
+pub const MAX_STAGED_BLOBS: usize = 2;
+/// Longest error detail echoed to the host (keeps every error reply small).
+pub const MAX_ERROR_CHARS: usize = 160;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Chain {
@@ -229,8 +243,21 @@ pub struct Request {
     pub account: Option<String>,
 }
 
+/// Error text as sent to the host: printable ASCII ('?' for anything else),
+/// at most MAX_ERROR_CHARS characters (details may echo host input).
+fn error_text(msg: &str) -> String {
+    msg.chars().take(MAX_ERROR_CHARS).map(|c| if (' '..='~').contains(&c) { c } else { '?' }).collect()
+}
+
 pub fn error_response(msg: &str) -> Vec<u8> {
-    json!({"v": PROTOCOL_VERSION, "status": "error", "error": msg}).to_string().into_bytes()
+    json!({"v": PROTOCOL_VERSION, "status": "error", "error": error_text(msg)}).to_string().into_bytes()
+}
+
+/// A reply that would not fit one CTAPHID message (MAX_MESSAGE_BYTES) is
+/// replaced by a short `reply_too_large` error, so the transport never drops
+/// it (or hands the request to another vendor-command handler).
+pub fn cap_reply(reply: Vec<u8>) -> Vec<u8> {
+    if reply.len() > MAX_MESSAGE_BYTES { error_response("reply_too_large") } else { reply }
 }
 
 /// A display-pack signer the device trusts, as `get_info` reports it.
@@ -294,8 +321,9 @@ pub fn parse_request(payload: &[u8]) -> Result<Request, String> {
     let origin = match v.get("origin") {
         None | Some(Value::Null) => None,
         Some(Value::String(s)) => {
-            // Shown on screen: keep it short and printable.
-            if s.len() > 128 || s.chars().any(|c| c.is_control()) {
+            // Shown on screen: short, printable ASCII (no look-alike or
+            // invisible Unicode, nothing wide enough to crowd the review).
+            if s.len() > MAX_ORIGIN_CHARS || !s.bytes().all(|c| (0x20..0x7f).contains(&c)) {
                 return Err("bad_origin".into());
             }
             Some(s.clone())
@@ -358,9 +386,9 @@ pub fn parse_request(payload: &[u8]) -> Result<Request, String> {
                 return Err("bad_chain".into());
             }
             let td = params.get("typed_data").ok_or("missing_typed_data")?;
-            let typed = TypedData::from_json(td).map_err(|e| format!("bad_typed_data: {:?}", e))?;
+            let typed = TypedData::from_json(td).map_err(|e| format!("bad_typed_data: {}", e))?;
             // Fail now rather than after the user approves.
-            typed.signing_hash().map_err(|e| format!("bad_typed_data: {:?}", e))?;
+            typed.signing_hash().map_err(|e| format!("bad_typed_data: {}", e))?;
             Method::SignTypedData { typed }
         }
         "blob_put" | "sign_transaction" | "sign_psbt" | "get_xpub" | "hashi_deposit_address" | "pack_install" | "pack_list" | "pack_remove" | "signer_add"
@@ -444,7 +472,7 @@ pub fn parse_request(payload: &[u8]) -> Result<Request, String> {
         }
         "blob_put" => {
             let name = blob_name(params.get("blob")).ok_or("bad_blob")?;
-            let num = |k: &str| params.get(k).and_then(|x| x.as_u64()).map(|x| x as usize).ok_or_else(|| "bad_blob".to_string());
+            let num = |k: &str| params.get(k).and_then(|x| x.as_u64()).and_then(|x| usize::try_from(x).ok()).ok_or_else(|| "bad_blob".to_string());
             let (offset, total) = (num("offset")?, num("total")?);
             let data = params
                 .get("data_b64")
@@ -499,6 +527,45 @@ pub fn parse_request(payload: &[u8]) -> Result<Request, String> {
     Ok(Request { method, origin, account })
 }
 
+/// The review text for `sign_message` and whether it needs a typed "yes".
+///
+/// Host text is shown so it cannot pass for device text: the EIP-191
+/// digest (Ethereum) comes BEFORE the message, so a message that contains a
+/// fake "digest" line cannot take its place; anything but printable ASCII and
+/// newlines (invisible, bidi, look-alike Unicode) is shown escaped
+/// (`\u{200b}`) under a warning badge, and then a typed "yes" is required.
+/// Binary messages (not UTF-8, or with control characters) are shown in hex.
+pub fn sign_message_review(chain: Chain, btc_format: BtcFormat, message: &[u8]) -> (String, bool) {
+    use super::display::{escape_text, needs_escape};
+    let mut out = String::new();
+    let mut typed = false;
+    let shown = match core::str::from_utf8(message) {
+        Ok(t) if !t.chars().any(|c| c.is_control() && c != '\n') => {
+            if needs_escape(t) {
+                out.push_str("!! Message has non-ASCII or invisible\ncharacters, shown as \\u{..} codes.\n");
+                typed = true;
+            }
+            escape_text(t, true)
+        }
+        _ => format!("(binary, {} bytes)\n0x{}", message.len(), hex::encode(message)),
+    };
+    let fmt = match (chain, btc_format) {
+        (Chain::Btc, BtcFormat::Legacy) => " (legacy format)",
+        (Chain::Btc, BtcFormat::Bip322) => " (BIP-322)",
+        _ => "",
+    };
+    out.push_str(&format!("Sign a {} message{}:\n\n", chain.name(), fmt));
+    if chain == Chain::Eth {
+        // The value the computer shows for comparison.
+        out.push_str(&format!(
+            "EIP-191 digest:\n0x{}\n\n",
+            hex::encode(super::eth::signer::personal_message_digest(message))
+        ));
+    }
+    out.push_str(&format!("Message ({} bytes):\n{}\n-- end of message --", message.len(), shown));
+    (out, typed)
+}
+
 /// Reject PSBTs that are malformed, or whose signed result could not be
 /// returned in one bridge message (USB: MAX_MESSAGE_BYTES).
 pub fn precheck_psbt(bytes: &[u8]) -> Result<(), String> {
@@ -551,10 +618,11 @@ pub fn split_objects_blob(mut b: &[u8]) -> Result<Vec<Vec<u8>>, String> {
         if b.len() < 4 {
             return Err("bad_objects".into());
         }
-        let n = u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize;
-        let item = b.get(4..4 + n).ok_or("bad_objects")?;
+        let n = usize::try_from(u32::from_le_bytes([b[0], b[1], b[2], b[3]])).map_err(|_| "bad_objects")?;
+        let end = n.checked_add(4).ok_or("bad_objects")?;
+        let item = b.get(4..end).ok_or("bad_objects")?;
         out.push(item.to_vec());
-        b = &b[4 + n..];
+        b = &b[end..];
         if out.len() > MAX_SUI_OBJECTS {
             return Err("too_complex".into());
         }
@@ -671,7 +739,8 @@ pub const REQUEST_TTL: Duration = Duration::from_secs(10 * 60);
 pub struct BridgeState {
     slot: Slot,
     next_id: u32,
-    /// Finished blobs (by name) plus at most one in progress.
+    /// Staged blobs (finished or in progress), oldest first; at most
+    /// MAX_STAGED_BLOBS, declared sizes together at most MAX_BLOB_BYTES.
     blobs: Vec<Blob>,
     ttl: Duration,
     /// Trusted pack signers for `get_info`, kept current by the UI thread
@@ -714,9 +783,24 @@ impl BridgeState {
         }
     }
 
-    fn staged_bytes(&self) -> usize { self.blobs.iter().map(|b| b.data.len()).sum() }
+    /// Bytes the staged blobs may grow to: their declared totals, not what
+    /// has arrived so far (a blob is budgeted in full when it starts).
+    fn staged_bytes(&self) -> usize { self.blobs.iter().map(|b| b.total).sum() }
+
+    /// Memory held or promised by staged blobs: (count, declared bytes,
+    /// allocated bytes). For tests.
+    #[allow(dead_code)]
+    pub fn staging_usage(&self) -> (usize, usize, usize) {
+        (self.blobs.len(), self.staged_bytes(), self.blobs.iter().map(|b| b.data.capacity()).sum())
+    }
 
     /// USB thread: store one `blob_put` chunk. Immediate response.
+    ///
+    /// Memory is bounded without user interaction: at most MAX_STAGED_BLOBS
+    /// blobs whose declared totals sum to at most MAX_BLOB_BYTES; starting a
+    /// new blob evicts the oldest ones to make room (only the host's own
+    /// uploads suffer). Nothing is reserved up front: a blob holds only the
+    /// bytes received.
     pub fn blob_put(&mut self, name: [u8; 32], offset: usize, total: usize, data: &[u8]) -> Vec<u8> {
         let ok = |received: usize| {
             json!({"v": PROTOCOL_VERSION, "status": "ok", "result": {"received": received}}).to_string().into_bytes()
@@ -724,10 +808,15 @@ impl BridgeState {
         if offset == 0 {
             // (Re)start this blob.
             self.blobs.retain(|b| b.name != name);
-            if total > MAX_BLOB_BYTES || self.staged_bytes() + total > MAX_BLOB_BYTES {
+            if total > MAX_BLOB_BYTES {
                 return error_response("blob_too_large");
             }
-            self.blobs.push(Blob { name, total, data: Vec::with_capacity(total) });
+            while !self.blobs.is_empty()
+                && (self.blobs.len() >= MAX_STAGED_BLOBS || self.staged_bytes() + total > MAX_BLOB_BYTES)
+            {
+                self.blobs.remove(0);
+            }
+            self.blobs.push(Blob { name, total, data: Vec::new() });
         }
         let blob = match self.blobs.iter_mut().find(|b| b.name == name) {
             Some(b) => b,
@@ -736,7 +825,7 @@ impl BridgeState {
         if offset != blob.data.len() || total != blob.total {
             return error_response("blob_out_of_order");
         }
-        if blob.data.len() + data.len() > blob.total {
+        if data.len() > blob.total - blob.data.len() {
             return error_response("blob_too_large");
         }
         blob.data.extend_from_slice(data);
@@ -870,7 +959,7 @@ impl BridgeState {
                 let resp = match outcome {
                     Outcome::Ok(result) => json!({"v": PROTOCOL_VERSION, "status": "ok", "result": result}),
                     Outcome::Rejected => json!({"v": PROTOCOL_VERSION, "status": "rejected"}),
-                    Outcome::Error(e) => json!({"v": PROTOCOL_VERSION, "status": "error", "error": e}),
+                    Outcome::Error(e) => return error_response(e),
                 };
                 resp.to_string().into_bytes()
             }
