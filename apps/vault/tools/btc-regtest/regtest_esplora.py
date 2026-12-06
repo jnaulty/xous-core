@@ -9,6 +9,7 @@ hosted emulator can receive and send bitcoin with no internet:
   GET  /api/v1/fees/recommended     mempool.space fee shape (fixed, sat/vB)
   POST /api/tx                      broadcast raw hex -> txid; a block is mined
                                     AUTO_MINE_S seconds later
+  GET  /api/tx/<txid>/hex           raw transaction (bitcoind needs txindex=1)
   GET  /tx/<txid>, /address/<addr>  explorer pages (HTML)
   POST /faucet?address=A&amount=BTC send from the node's "faucet" wallet, mine 1
   POST /mine?blocks=N               mine N blocks
@@ -166,6 +167,10 @@ class H(BaseHTTPRequestHandler):
                 if not ADDR_RE.match(m.group(1)):
                     return self.send(400, "bad address", "text/plain")
                 return self.send(200, json.dumps(utxos(m.group(1))))
+            if m := re.fullmatch(r"/api/tx/([0-9a-f]{64})/hex", p):
+                # Raw transaction (needs txindex=1): wallets put it in PSBTs
+                # as non_witness_utxo, which the Precursor requires.
+                return self.send(200, rpc("getrawtransaction", m.group(1)), "text/plain")
             if p == "/api/v1/fees/recommended":
                 return self.send(200, json.dumps({"fastestFee": 3, "halfHourFee": 2, "hourFee": 2, "economyFee": 1, "minimumFee": 1}))
             if p == "/":
