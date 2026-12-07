@@ -47,6 +47,10 @@ const PUB_PREF_PREFIX: &str = "crypto.pub.";
 /// password).
 #[cfg(feature = "crypto-wallet")]
 const XPUB_PREF_PREFIX: &str = "crypto.xpub.";
+/// How far ahead a verified receive address may move the device's own
+/// Receive index (BIP-44 gap limit: wallets stop scanning after 20 unused).
+#[cfg(feature = "crypto-wallet")]
+const BTC_RECEIVE_SYNC_GAP: u32 = 20;
 /// Pref-key prefix for the Bitcoin receive index Receive shows.
 #[cfg(feature = "crypto-wallet")]
 const BTC_INDEX_PREF_PREFIX: &str = "crypto.btcidx.";
@@ -2464,9 +2468,14 @@ impl<'a> ActionManager<'a> {
             self.modals
                 .show_notification(
                     &format!(
-                        "{}\n\n{}\n\nCompare it group by group.\nNext: the same address as a\nQR code.",
+                        "{}\n\n{}\n\nCompare it group by group.{}\nNext: the same address as a\nQR code.",
                         title,
-                        crate::crypto::display::group4(&address)
+                        crate::crypto::display::group4(&address),
+                        if is_btc {
+                            "\nUse each address once: after\na payment, choose Next address."
+                        } else {
+                            ""
+                        }
                     ),
                     None,
                 )
@@ -2711,17 +2720,34 @@ impl<'a> ActionManager<'a> {
         const NO: &str = "No, it's different";
         self.modals.add_list(vec![YES, NO]).expect("couldn't build list");
         match self.modals.get_radiobutton("Does it match the address\non your computer screen?").as_deref() {
-            Ok(YES) => Outcome::Ok(serde_json::json!({
-                "chain": "btc",
-                "address": shown,
-                "public_key": hex::encode(pk),
-                "path": path,
-                "index": index,
-                "change": chain == 1,
-                "account": record.default_account,
-                "wallet": record.name,
-                "matches": true,
-            })),
+            Ok(YES) => {
+                // The extension asks to verify its next unused receive address.
+                // Move the device's own Receive index up to it, so the device
+                // doesn't hand out an address that was already paid (reuse
+                // links payments and, once spent, exposes the public key).
+                // Forward only, and at most a gap limit ahead.
+                if chain == 0 {
+                    let pref = Self::btc_index_pref_key(record, &key);
+                    let cur = self.get_pref(&pref).and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
+                    if index > cur
+                        && index <= cur.saturating_add(BTC_RECEIVE_SYNC_GAP)
+                        && index < crate::crypto::btc::xpub::MAX_INDEX
+                    {
+                        self.set_pref(&pref, &index.to_string()).ok();
+                    }
+                }
+                Outcome::Ok(serde_json::json!({
+                    "chain": "btc",
+                    "address": shown,
+                    "public_key": hex::encode(pk),
+                    "path": path,
+                    "index": index,
+                    "change": chain == 1,
+                    "account": record.default_account,
+                    "wallet": record.name,
+                    "matches": true,
+                }))
+            }
             _ => {
                 self.bridge_note("You said the addresses differ.\nDon't use the address the\ncomputer shows: it may be\ncompromised.");
                 Outcome::Rejected
@@ -2850,7 +2876,7 @@ impl<'a> ActionManager<'a> {
         if let Err(o) = self.bridge_paged(
             "Share xpub",
             &format!(
-                "{}Share extended public key?\n\nNetwork: {}\nAccount {}, path {}\nFingerprint: {}\n\n{}\n\n!! Anyone with it can see every\naddress and balance of this\naccount, past and future.\nIt cannot spend.",
+                "{}Share extended public key?\n\nNetwork: {}\nAccount {}, path {}\nFingerprint: {}\n\n{}\n\n!! Anyone with it can see every\naddress and balance of this\naccount, past and future.\nIt cannot spend today, but it\nreveals every public key: a\nfuture quantum computer could\nturn those into spending keys.\nShare it only with software\nyou trust.",
                 header,
                 network.name(),
                 acct,
@@ -3034,7 +3060,7 @@ impl<'a> ActionManager<'a> {
         self.show_paged(
             "Watch-only export",
             &format!(
-                "Wallet: {}\nNetwork: {}\nAccount {}, path {}\nFingerprint: {}\n\nExtended public key:\n{}\n\nReceive descriptor:\n{}\n\n!! Anyone with it can see every\naddress and balance of this\naccount, past and future.\nIt cannot spend.\n\nNext: as a QR code.",
+                "Wallet: {}\nNetwork: {}\nAccount {}, path {}\nFingerprint: {}\n\nExtended public key:\n{}\n\nReceive descriptor:\n{}\n\n!! Anyone with it can see every\naddress and balance of this\naccount, past and future.\nIt cannot spend today, but it\nreveals every public key: a\nfuture quantum computer could\nturn those into spending keys.\nShare it only with software\nyou trust.\n\nNext: as a QR code.",
                 record.name,
                 network.name(),
                 acct,

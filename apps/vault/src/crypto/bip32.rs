@@ -12,6 +12,14 @@ use crate::crypto::error::{CryptoError, Result};
 
 type HmacSha512 = Hmac<Sha512>;
 
+/// Purpose `m/94'` is reserved for post-quantum keys (Sui ML-DSA accounts use
+/// `m/94'/784'/...`). No elliptic-curve key may ever be derived under it: if a
+/// classical key there were used and its public key published, a quantum
+/// attacker who recovers that private key would also hold the seed material of
+/// the post-quantum key derived at the same path. The future post-quantum
+/// derivation gets its own entry point; `derive_child` refuses this branch.
+pub const PQ_RESERVED_PURPOSE: u32 = 94;
+
 /// Derive the 32-byte Ed25519 public key from a SLIP-0010 private key.
 ///
 /// In SLIP-0010 the 32 bytes stored as the Ed25519 "private key" are the Ed25519
@@ -139,6 +147,13 @@ impl ExtendedKey {
     /// Derive a child key at the given index
     pub fn derive_child(&self, index: u32) -> Result<Self> {
         let is_hardened = index >= 0x8000_0000;
+
+        if self.depth == 0 && index & 0x7FFF_FFFF == PQ_RESERVED_PURPOSE {
+            return Err(CryptoError::InvalidPath(format!(
+                "m/{}' is reserved for post-quantum keys",
+                PQ_RESERVED_PURPOSE
+            )));
+        }
 
         if !self.key.is_private() && is_hardened {
             return Err(CryptoError::DerivationFailed("Cannot derive hardened child from public key".into()));
@@ -650,5 +665,19 @@ mod tests {
             hex::encode(&pubkey),
             "0339a36013301597daef41fbe593a02cc513d0b55527ec2df1050e2e8ff49c85c2"
         );
+    }
+
+    #[test]
+    fn pq_purpose_is_reserved() {
+        let seed = hex::decode("000102030405060708090a0b0c0d0e0f").unwrap();
+        for kind in [KeyDerivationType::Secp256k1, KeyDerivationType::Ed25519] {
+            let master = ExtendedKey::from_seed(&seed, kind).unwrap();
+            for path in ["m/94'/784'/0'/0'/0'", "m/94'", "m/94"] {
+                assert!(matches!(master.derive_path(path), Err(CryptoError::InvalidPath(_))), "{path}");
+            }
+            // Only the purpose level is reserved: 94 deeper in a path is fine.
+            let ok = if kind == KeyDerivationType::Ed25519 { "m/44'/94'" } else { "m/44'/94'/0/94" };
+            assert!(master.derive_path(ok).is_ok(), "{ok}");
+        }
     }
 }
