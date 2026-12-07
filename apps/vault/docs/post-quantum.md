@@ -24,11 +24,11 @@ important property the wallet already has.
 ## 2. What the wallet does now
 
 - **`m/94'` is reserved.** `ExtendedKey::derive_child` refuses purpose 94 at
-  the master level for every curve. Sui's ML-DSA keys live under
-  `m/94'/784'`; if an elliptic-curve key were ever derived and published
-  there, a quantum attacker who recovered it would also hold the seed material
-  of the post-quantum key at the same path. The post-quantum derivation will
-  get its own entry point.
+  the master level for every curve, so no classical address is ever shown or
+  signed for under the path Sui wallets read as ML-DSA-65 (§5). Sui derives
+  ML-DSA keys from their own SLIP-0010 master key, so an elliptic-curve key
+  there could not leak them; the reservation is about the path meaning one
+  thing.
 - **xpub export warns about quantum exposure.** An account xpub reveals every
   public key of the account; both export screens (device menu and bridge
   `get_xpub`) say so.
@@ -52,8 +52,8 @@ Public-key exposure today:
 ## 3. Next
 
 1. ~~Measure ML-DSA-65 on RV32IMAC.~~ Done 2026-12-07 (see §4).
-2. When Sui's testnet ships the ML-DSA account format: Sui ML-DSA accounts
-   (derivation, signing, review screen, bridge, alias rotation).
+2. Sui ML-DSA-65 accounts (derivation, signing, review screen, bridge, alias
+   rotation). The format is final and live on testnet (§5).
 3. Q1 2027, if Solana support is still planned: register Solana recovery keys.
 4. Ethereum and Bitcoin once their formats are decided.
 
@@ -81,3 +81,45 @@ assumes 100 MHz at 2–4 cycles per instruction.
 - `fips204` keeps everything on the stack: the signing thread needs at least
   160 KiB of stack (256 KiB to be safe). No heap.
 - Code size: about 26 KiB including SHA-3.
+
+## 5. Sui ML-DSA-65: the format (checked 2026-12-07)
+
+Sources: `MystenLabs/sui` `crates/sui-keys/src/key_derive.rs` and
+`crates/sui-protocol-config`; `MystenLabs/fastcrypto` `fastcrypto-pq/src/slip10.rs`;
+`MystenLabs/sui-rust-sdk` `sui-crypto` 0.5.0 (2026-12-01, feature `mldsa65`);
+`MystenLabs/ts-sdks` `packages/sui/src/keypairs/mldsa65`.
+
+| Item | Value |
+|---|---|
+| Scheme flag | `0x07` (`SignatureScheme::MlDsa65`) |
+| Path | `m/94'/784'/{account}'/0'/{index}'`, all hardened; default `m/94'/784'/0'/0'/0'` |
+| Derivation | SLIP-0010 hardened, master HMAC-SHA512 key `"ML-DSA-65 seed"` (proposed in satoshilabs/slips#1968), from the BIP39 seed; the 32-byte node secret is the FIPS 204 keygen seed ξ |
+| Private key | the 32-byte seed; `suiprivkey` Bech32 of `0x07 ‖ seed` |
+| Public key | 1,952 bytes |
+| Address | as for the other schemes: Blake2b-256(`0x07 ‖ public key`) |
+| What is signed | pure ML-DSA-65, **empty context**, over the 32-byte Blake2b-256 digest of the intent message (the same digest Ed25519 signs) |
+| Randomness | hedged: 32 fresh random bytes per signature (needs the TRNG); signatures differ every time |
+| Serialized signature | `0x07 ‖ signature (3,309) ‖ public key (1,952)` = 5,262 bytes |
+| Multisig | allowed as a member in the new multisig format; rejected in legacy multisig from protocol 145 |
+
+Network status (protocol config, GraphQL `protocolConfigs`):
+
+| Network | Protocol version | `mldsa65_auth` |
+|---|---|---|
+| devnet | 146 | on |
+| testnet | 144 | **on** |
+| mainnet | 144 | off; protocol 145 turns it on for every network |
+
+Test vectors (TS SDK, cross-checked there against the Sui keytool and the
+Rust signer): `mldsa65-keypair.test.ts` has three mnemonic → seed →
+`suiprivkey` → address cases at the default path, and one signature pinned
+with zero signing randomness (`sha256(signature) = f9f8849d…5efb`).
+
+Device notes:
+- The Blake2b intent digest the device already computes for Ed25519 is the
+  message; nothing about transaction review changes.
+- The 5,262-byte signature is larger than the bridge's Ed25519 reply; check
+  the bridge reply limit.
+- Stack: about 145 KiB for signing with `fips204` (§4).
+- The existing Ed25519 address stays the account's identity; Sui's address
+  aliases point it at the ML-DSA key (to be checked when implementing).

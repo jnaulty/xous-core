@@ -12,12 +12,14 @@ use crate::crypto::error::{CryptoError, Result};
 
 type HmacSha512 = Hmac<Sha512>;
 
-/// Purpose `m/94'` is reserved for post-quantum keys (Sui ML-DSA accounts use
-/// `m/94'/784'/...`). No elliptic-curve key may ever be derived under it: if a
-/// classical key there were used and its public key published, a quantum
-/// attacker who recovers that private key would also hold the seed material of
-/// the post-quantum key derived at the same path. The future post-quantum
-/// derivation gets its own entry point; `derive_child` refuses this branch.
+/// Purpose `m/94'` is reserved for post-quantum keys: Sui derives ML-DSA-65
+/// accounts at `m/94'/784'/a'/0'/i'` (SLIP-0010 with its own master key,
+/// HMAC key "ML-DSA-65 seed"; the node secret is the FIPS 204 keygen seed).
+/// Elliptic-curve keys derive from different master keys, so they could not
+/// collide with those secrets; the reservation keeps the path meaning one
+/// thing, so no classical address is ever shown or signed for under a path
+/// other wallets read as ML-DSA. The ML-DSA derivation gets its own entry
+/// point; `derive_child` refuses this branch.
 pub const PQ_RESERVED_PURPOSE: u32 = 94;
 
 /// Derive the 32-byte Ed25519 public key from a SLIP-0010 private key.
