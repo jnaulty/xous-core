@@ -51,9 +51,7 @@ Public-key exposure today:
 
 ## 3. Next
 
-1. Measure ML-DSA-65 keygen/sign/verify on RV32IMAC (instruction counts under
-   Unicorn, as for Argon2). Estimate from Cortex-M4 figures: 0.2–0.5 s per
-   signature, under 100 KB RAM; signature 3,309 bytes, public key 1,952 bytes.
+1. ~~Measure ML-DSA-65 on RV32IMAC.~~ Done 2026-12-07 (see §4).
 2. When Sui's testnet ships the ML-DSA account format: Sui ML-DSA accounts
    (derivation, signing, review screen, bridge, alias rotation).
 3. Q1 2027, if Solana support is still planned: register Solana recovery keys.
@@ -61,3 +59,25 @@ Public-key exposure today:
 
 Candidate crate: `fips204` (pure Rust, no_std, no heap, constant-time
 checked; no third-party audit found).
+
+## 4. Measured: ML-DSA-65 on RV32IMAC
+
+`fips204` 0.5.0 (ML-DSA-65 only), built for `riscv32imac-unknown-none-elf`
+with opt-level "s" and fat LTO, instructions counted under Unicorn. Time
+assumes 100 MHz at 2–4 cycles per instruction.
+
+| Operation | Instructions | Time (CPI 2–4) | Peak stack |
+|---|---|---|---|
+| Keygen from seed | 6.5 M | 0.13–0.26 s | 140 KiB |
+| Sign, median of 40 | 14.6 M | 0.29–0.58 s | 145 KiB |
+| Sign, mean of 40 | 17.2 M | 0.34–0.69 s | 145 KiB |
+| Sign, worst seen (18 attempts) | 45.5 M | 0.91–1.8 s | 145 KiB |
+| Verify | 4.75 M | 0.10–0.19 s | 110 KiB |
+| For comparison: secp256k1 key + ECDSA sign | 6.5 M | 0.13–0.26 s | 11 KiB |
+
+- Signing is 4.3 M of setup plus 2.3 M per rejection-loop attempt; the number
+  of attempts is random (about 5 on average, no fixed maximum). Expect an
+  occasional signature over 1 s. All of it is small next to the 9–18 s unlock.
+- `fips204` keeps everything on the stack: the signing thread needs at least
+  160 KiB of stack (256 KiB to be safe). No heap.
+- Code size: about 26 KiB including SHA-3.
