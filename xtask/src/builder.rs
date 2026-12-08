@@ -1402,6 +1402,9 @@ impl Builder {
             if !status.success() {
                 return Err("kernel image sign failed".into());
             }
+            if self.utra_target.starts_with("precursor") {
+                check_precursor_image_size(&xous_img_path)?;
+            }
 
             println!();
             println!("Signed loader at {}", loader_bin.display());
@@ -1670,6 +1673,51 @@ impl Builder {
     }
 }
 
+/// Room for the signed kernel + services image (xous.img) in Precursor's
+/// FLASH: half of `KERNEL_LEN` (0x140_0000) at `KERNEL_LOC`, the other half
+/// being kept for the backup kernel and updates (see
+/// libs/precursor-hal/src/board/precursor.rs and docs/flash.md). Nothing
+/// else checks this: the updater writes whatever it is given.
+const PRECURSOR_IMAGE_MAX: u64 = 0xA0_0000;
+/// Warn when an image uses more than this share of `PRECURSOR_IMAGE_MAX`.
+const PRECURSOR_IMAGE_WARN_PERCENT: u64 = 95;
+
+/// Fail the build if xous.img would not fit its FLASH region; warn when it
+/// is close. `XOUS_IGNORE_IMAGE_SIZE=1` turns the error into a warning (for
+/// experiments that will never be flashed).
+fn check_precursor_image_size(img: &Path) -> Result<(), DynError> {
+    let len = std::fs::metadata(img)?.len();
+    let used = len * 100 / PRECURSOR_IMAGE_MAX;
+    let free = PRECURSOR_IMAGE_MAX as i64 - len as i64;
+    let summary = format!(
+        "{}: {} bytes of {} ({}%, {} KiB {})",
+        img.display(),
+        len,
+        PRECURSOR_IMAGE_MAX,
+        used,
+        free.unsigned_abs() / 1024,
+        if free >= 0 { "free" } else { "over" }
+    );
+    if len > PRECURSOR_IMAGE_MAX {
+        if env::var("XOUS_IGNORE_IMAGE_SIZE").is_ok_and(|v| v == "1") {
+            println!("WARNING: image too large for the FLASH kernel region (ignored): {}", summary);
+            return Ok(());
+        }
+        return Err(format!(
+            "image too large for the FLASH kernel region: {}. Remove features/apps, or set \
+             XOUS_IGNORE_IMAGE_SIZE=1 for an image that will not be flashed.",
+            summary
+        )
+        .into());
+    }
+    if used >= PRECURSOR_IMAGE_WARN_PERCENT {
+        println!("WARNING: image is close to the FLASH kernel region limit: {}", summary);
+    } else {
+        println!("Image size: {}", summary);
+    }
+    Ok(())
+}
+
 pub fn cargo(configs: &[String]) -> Command {
     let mut cmd = Command::new(env::var("CARGO").unwrap_or_else(|_| "cargo".to_string()));
     for path in configs {
@@ -1729,4 +1777,26 @@ pub fn search_in_file(filename: &str, search: &str) -> io::Result<bool> {
         }
     }
     Ok(false)
+}
+
+#[cfg(test)]
+mod image_size_tests {
+    use super::*;
+
+    fn image_of(len: u64) -> PathBuf {
+        let p = env::temp_dir().join(format!("xtask-image-size-{}-{}.img", std::process::id(), len));
+        std::fs::File::create(&p).unwrap().set_len(len).unwrap();
+        p
+    }
+
+    #[test]
+    fn fits_and_overflows() {
+        let ok = image_of(PRECURSOR_IMAGE_MAX);
+        assert!(check_precursor_image_size(&ok).is_ok());
+        let big = image_of(PRECURSOR_IMAGE_MAX + 1);
+        let e = check_precursor_image_size(&big).unwrap_err().to_string();
+        assert!(e.contains("too large") && e.contains("0 KiB over"), "{e}");
+        std::fs::remove_file(ok).ok();
+        std::fs::remove_file(big).ok();
+    }
 }
