@@ -161,6 +161,8 @@ pub struct SuiMlDsa65Signer {
 impl SuiMlDsa65Signer {
     /// From the FIPS 204 keygen seed (see `derive_seed`). The argument is
     /// copied to the heap and wiped when it drops here.
+    /// (Used by the vector tests; the vault derives from the BIP39 seed.)
+    #[allow(dead_code)]
     pub fn from_seed(seed: Zeroizing<[u8; 32]>) -> Result<Self> {
         let mut boxed = boxed_seed();
         boxed.copy_from_slice(&seed[..]);
