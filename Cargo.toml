@@ -181,6 +181,13 @@ incremental = true
 #panic = "abort" # Remove panic output, which can reduce file size
 opt-level = "s" # z,s: Optimize for size instead of performance; 1 for easier debugging; comment out for "best performance" (but in Rust 1.72 this causes regressions)
 
+# The vault (crypto wallet) is the largest process in the Precursor image and
+# xous.img is close to its 10 MiB FLASH region (xtask checks it). "z" saves
+# ~150 KiB of vault code for no measurable cost: its heavy crypto lives in
+# dependencies, which keep "s".
+[profile.release.package.vault]
+opt-level = "z"
+
 # prefer hardware-accelerated versions of services
 [patch.crates-io]
 sha2 = { git = "https://github.com/betrusted-io/hashes.git", branch = "sha2-v0.10.8-xous" }

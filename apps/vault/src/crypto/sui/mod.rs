@@ -10,6 +10,5 @@ pub mod rpc;
 pub mod signer;
 pub mod transaction;
 
-pub use rpc::{CoinObject, GetCoinsResponse, SuiNetwork, SuiRpcClient};
 pub use signer::SuiEd25519Signer;
 pub use transaction::{build_transfer_transaction, parse_address, sign_transaction};

@@ -144,12 +144,17 @@ crypto-wallet = [
     "sui-sdk-types",
     "sui-crypto",
     "sui-transaction-builder",
-    "ureq",
     "serde",
     "serde_json",
     "qrcode",
     "base64ct",
     "bcs",
     "fips204",
-] # BIP39/BIP32 HD wallet + Sui signing (sync RPC with ureq, no tokio)
+] # BIP39/BIP32 HD wallet + Sui/ETH/BTC signing; the browser extension does all network work over USB
+# On-device sends over Wi-Fi ("Send..." and "View Gas Objects" in the item
+# menu): the device fetches coins/nonces/UTXOs and fees and broadcasts itself.
+# Adds an HTTPS client (ureq + rustls + ring + webpki, ~320 KiB of code, also
+# held in RAM) and network-facing parsers to the process that holds the seeds,
+# so it is off unless asked for.
+crypto-wallet-net = ["crypto-wallet", "ureq"]
 default = ["with_ctap1", "ed25519", "xous"] # testing removed for release tag

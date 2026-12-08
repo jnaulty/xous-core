@@ -215,6 +215,8 @@ Verify network switching to Testnet for testing.
 
 ## TC4: View Gas Objects
 
+> **Build feature:** on-device sends and "View Gas Objects" (the device fetching from the network over Wi-Fi and broadcasting itself) are only in builds with `crypto-wallet-net` (`hosted: `--features crypto-wallet-net,hosted``). The default `crypto-wallet` build leaves out the HTTPS stack; the browser extension does the network work and the device reviews and signs over USB.
+
 ### Objective
 Verify gas object fetching from Sui network.
 

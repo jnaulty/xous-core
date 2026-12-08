@@ -5,6 +5,7 @@
 //! transaction is built and signed locally, so a malicious node can at worst
 //! make a transfer fail or report a wrong balance. It cannot redirect funds.
 
+#[cfg_attr(not(feature = "crypto-wallet-net"), allow(unused_imports))]
 use serde_json::{Value, json};
 
 use crate::crypto::error::{CryptoError, Result};
@@ -71,11 +72,14 @@ pub fn parse_quantity(v: &Value) -> Result<u128> {
     u128::from_str_radix(hex, 16).map_err(|_| CryptoError::RpcError(format!("bad quantity {}", s)))
 }
 
+/// On-device sends only.
+#[cfg(feature = "crypto-wallet-net")]
 pub struct EthRpcClient {
     endpoint: String,
     agent: ureq::Agent,
 }
 
+#[cfg(feature = "crypto-wallet-net")]
 impl EthRpcClient {
     pub fn new(endpoint: &str) -> Self {
         let agent = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(30)).build();
@@ -151,6 +155,7 @@ mod tests {
     /// Live: the hard-coded chain ids must match what the public endpoints report.
     #[test]
     #[ignore]
+    #[cfg(feature = "crypto-wallet-net")]
     fn test_live_chain_ids() {
         for net in [EthNetwork::Mainnet, EthNetwork::Sepolia] {
             let id = EthRpcClient::new(net.endpoint()).chain_id().expect("chain id");

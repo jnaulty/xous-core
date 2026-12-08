@@ -11,8 +11,8 @@
 //! preserved; only the wire protocol changed.
 
 use serde::{Deserialize, Serialize};
+#[cfg_attr(not(feature = "crypto-wallet-net"), allow(unused_imports))]
 use serde_json::{Value, json};
-use ureq;
 
 use crate::crypto::error::{CryptoError, Result};
 
@@ -115,7 +115,8 @@ pub struct GetCoinsResponse {
     pub has_next_page: bool,
 }
 
-/// Sui RPC client for synchronous network calls
+/// Sui RPC client for synchronous network calls (on-device sends only).
+#[cfg(feature = "crypto-wallet-net")]
 pub struct SuiRpcClient {
     /// RPC endpoint URL
     endpoint: String,
@@ -123,6 +124,7 @@ pub struct SuiRpcClient {
     agent: ureq::Agent,
 }
 
+#[cfg(feature = "crypto-wallet-net")]
 impl SuiRpcClient {
     /// Create a new RPC client
     ///
@@ -349,7 +351,7 @@ impl SuiRpcClient {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "crypto-wallet-net"))]
 mod tests {
     use super::*;
 

@@ -72,15 +72,15 @@ pub enum ActionOp {
     MenuViewAddressStage2,
     #[cfg(feature = "crypto-wallet")]
     MenuSignMessageStage2,
-    #[cfg(feature = "crypto-wallet")]
+    #[cfg(feature = "crypto-wallet-net")]
     MenuViewGasObjectsStage2,
-    #[cfg(feature = "crypto-wallet")]
+    #[cfg(feature = "crypto-wallet-net")]
     MenuTransferSuiStage2,
-    #[cfg(feature = "crypto-wallet")]
+    #[cfg(feature = "crypto-wallet-net")]
     MenuTransferEthStage2,
-    #[cfg(feature = "crypto-wallet")]
+    #[cfg(feature = "crypto-wallet-net")]
     MenuTransferBtcStage2,
-    #[cfg(feature = "crypto-wallet")]
+    #[cfg(feature = "crypto-wallet-net")]
     MenuSendStage2,
     #[cfg(feature = "crypto-wallet")]
     MenuConfigureRpc,
@@ -3381,7 +3381,7 @@ impl<'a> ActionManager<'a> {
         log::debug!("***CRYPTO*** Sign Message completed!");
     }
 
-    #[cfg(feature = "crypto-wallet")]
+    #[cfg(feature = "crypto-wallet-net")]
     pub(crate) fn menu_view_gas_objects_stage2(&mut self, entry: SelectedEntry) {
         use crate::crypto::{
             Chain, EncryptedSeed, ExtendedKey, KeyDerivationType, SeedEncryption, SuiEd25519Signer,
@@ -3579,7 +3579,7 @@ impl<'a> ActionManager<'a> {
         log::debug!("***CRYPTO*** View Gas Objects completed!");
     }
 
-    #[cfg(feature = "crypto-wallet")]
+    #[cfg(feature = "crypto-wallet-net")]
     pub(crate) fn menu_transfer_sui_stage2(&mut self, entry: SelectedEntry) {
         use crate::crypto::{
             Chain, EncryptedSeed, ExtendedKey, KeyDerivationType, SeedEncryption, SuiEd25519Signer,
@@ -5404,7 +5404,7 @@ networks.",
 
     /// "Send..." in the item menu: one entry for the three transfer flows, so
     /// the menu fits on the screen.
-    #[cfg(feature = "crypto-wallet")]
+    #[cfg(feature = "crypto-wallet-net")]
     pub(crate) fn menu_send_stage2(&mut self, entry: SelectedEntry) {
         const SUI: &str = "Send SUI";
         const ETH: &str = "Send ETH";
@@ -5772,7 +5772,7 @@ networks.",
     }
 
     /// Send ETH: EIP-1559 value transfer, signed on-device and broadcast.
-    #[cfg(feature = "crypto-wallet")]
+    #[cfg(feature = "crypto-wallet-net")]
     pub(crate) fn menu_transfer_eth_stage2(&mut self, entry: SelectedEntry) {
         use crate::crypto::eth::{
             self, Eip1559Tx, EthRpcClient, TRANSFER_GAS, format_wei_as_eth, format_wei_as_gwei,
@@ -6082,7 +6082,7 @@ networks.",
     }
 
     /// Send BTC from the account's first BIP-84 address; change returns to it.
-    #[cfg(feature = "crypto-wallet")]
+    #[cfg(feature = "crypto-wallet-net")]
     pub(crate) fn menu_transfer_btc_stage2(&mut self, entry: SelectedEntry) {
         use crate::crypto::btc::esplora::EsploraClient;
         use crate::crypto::btc::tx::{plan_spend, sign_spend};
@@ -6574,7 +6574,7 @@ pub(crate) fn name_validator(input: &TextEntryPayload) -> Option<String> {
 /// Parse a decimal SUI amount string into MIST (1 SUI = 1e9 MIST) using exact
 /// integer fixed-point arithmetic. Avoids the float rounding of `(x * 1e9) as u64`,
 /// which can mis-send funds for amounts not exactly representable in f64.
-#[cfg(feature = "crypto-wallet")]
+#[cfg(feature = "crypto-wallet-net")]
 fn parse_sui_to_mist(s: &str) -> core::result::Result<u64, &'static str> {
     const DECIMALS: usize = 9;
     let s = s.trim();
@@ -6606,7 +6606,7 @@ fn parse_sui_to_mist(s: &str) -> core::result::Result<u64, &'static str> {
 
 /// Break a `0x`-prefixed hex address into 4-char groups (e.g. `0x5e93 a736 ...`)
 /// so a human can compare it against the intended recipient chunk by chunk.
-#[cfg(feature = "crypto-wallet")]
+#[cfg(feature = "crypto-wallet-net")]
 fn group_hex_address(addr: &str) -> String {
     let hex = addr.strip_prefix("0x").unwrap_or(addr);
     let groups: Vec<&str> = hex.as_bytes().chunks(4).map(|c| core::str::from_utf8(c).unwrap_or("")).collect();

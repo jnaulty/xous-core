@@ -7,6 +7,7 @@
 //! - mempool.space Esplora client for UTXOs, fee rates and broadcast (`esplora`)
 
 pub mod address;
+#[cfg(feature = "crypto-wallet-net")]
 pub mod esplora;
 pub mod hashi;
 pub mod message;

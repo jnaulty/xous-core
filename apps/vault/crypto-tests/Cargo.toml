@@ -15,9 +15,11 @@ publish = false
 # with the `crypto-wallet` feature deps in `../Cargo.toml`.
 
 [features]
-default = ["crypto-wallet"]
+default = ["crypto-wallet", "crypto-wallet-net"]
 # Mirrors vault's `crypto-wallet` feature gate so the Sui + QR modules compile.
 crypto-wallet = []
+# Mirrors vault's `crypto-wallet-net` (the on-device RPC clients).
+crypto-wallet-net = []
 
 [dependencies]
 # Versions intentionally match ../Cargo.toml (vault) so the real source compiles

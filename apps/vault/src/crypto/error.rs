@@ -102,6 +102,7 @@ impl From<ed25519_compact::Error> for CryptoError {
 }
 
 #[cfg(feature = "crypto-wallet")]
+#[cfg(feature = "crypto-wallet-net")]
 impl From<ureq::Error> for CryptoError {
     fn from(e: ureq::Error) -> Self { CryptoError::RpcError(format!("HTTP error: {}", e)) }
 }

@@ -354,6 +354,7 @@ mod tests {
     /// default — requires network and consumes testnet gas.
     #[test]
     #[ignore]
+    #[cfg(feature = "crypto-wallet-net")]
     fn test_live_testnet_transfer_roundtrip() {
         use crate::crypto::KeyDerivationType;
         use crate::crypto::sui::rpc::{CoinObject, SuiNetwork, SuiRpcClient};

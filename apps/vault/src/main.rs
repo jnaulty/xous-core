@@ -384,7 +384,7 @@ fn main() -> ! {
                         manager.menu_sign_message_stage2(entry);
                         manager.deactivate();
                     }
-                    #[cfg(feature = "crypto-wallet")]
+                    #[cfg(feature = "crypto-wallet-net")]
                     Some(ActionOp::MenuViewGasObjectsStage2) => {
                         let buffer =
                             unsafe { Buffer::from_memory_message(msg.body.memory_message().unwrap()) };
@@ -393,7 +393,7 @@ fn main() -> ! {
                         manager.menu_view_gas_objects_stage2(entry);
                         manager.deactivate();
                     }
-                    #[cfg(feature = "crypto-wallet")]
+                    #[cfg(feature = "crypto-wallet-net")]
                     Some(ActionOp::MenuTransferSuiStage2) => {
                         let buffer =
                             unsafe { Buffer::from_memory_message(msg.body.memory_message().unwrap()) };
@@ -402,7 +402,7 @@ fn main() -> ! {
                         manager.menu_transfer_sui_stage2(entry);
                         manager.deactivate();
                     }
-                    #[cfg(feature = "crypto-wallet")]
+                    #[cfg(feature = "crypto-wallet-net")]
                     Some(ActionOp::MenuTransferBtcStage2) => {
                         let buffer =
                             unsafe { Buffer::from_memory_message(msg.body.memory_message().unwrap()) };
@@ -411,7 +411,7 @@ fn main() -> ! {
                         manager.menu_transfer_btc_stage2(entry);
                         manager.deactivate();
                     }
-                    #[cfg(feature = "crypto-wallet")]
+                    #[cfg(feature = "crypto-wallet-net")]
                     Some(ActionOp::MenuTransferEthStage2) => {
                         let buffer =
                             unsafe { Buffer::from_memory_message(msg.body.memory_message().unwrap()) };
@@ -420,7 +420,7 @@ fn main() -> ! {
                         manager.menu_transfer_eth_stage2(entry);
                         manager.deactivate();
                     }
-                    #[cfg(feature = "crypto-wallet")]
+                    #[cfg(feature = "crypto-wallet-net")]
                     Some(ActionOp::MenuSendStage2) => {
                         let buffer =
                             unsafe { Buffer::from_memory_message(msg.body.memory_message().unwrap()) };
@@ -1133,7 +1133,7 @@ fn main() -> ! {
                     allow_totp_rendering.store(true, Ordering::SeqCst);
                 }
             }
-            #[cfg(feature = "crypto-wallet")]
+            #[cfg(feature = "crypto-wallet-net")]
             Some(VaultOp::MenuViewGasObjectsStage1) => {
                 // stage 1 happens here because the filtered list and selection entry are in the responsive UX
                 // section.
@@ -1152,7 +1152,7 @@ fn main() -> ! {
                     allow_totp_rendering.store(true, Ordering::SeqCst);
                 }
             }
-            #[cfg(feature = "crypto-wallet")]
+            #[cfg(feature = "crypto-wallet-net")]
             Some(VaultOp::MenuTransferSuiStage1) => {
                 // stage 1 happens here because the filtered list and selection entry are in the responsive UX
                 // section.
@@ -1171,7 +1171,7 @@ fn main() -> ! {
                     allow_totp_rendering.store(true, Ordering::SeqCst);
                 }
             }
-            #[cfg(feature = "crypto-wallet")]
+            #[cfg(feature = "crypto-wallet-net")]
             Some(VaultOp::MenuTransferBtcStage1) => {
                 if let Some(entry) = vaultux.selected_entry() {
                     let buf = Buffer::into_buf(entry).expect("IPC error");
@@ -1183,7 +1183,7 @@ fn main() -> ! {
                     allow_totp_rendering.store(true, Ordering::SeqCst);
                 }
             }
-            #[cfg(feature = "crypto-wallet")]
+            #[cfg(feature = "crypto-wallet-net")]
             Some(VaultOp::MenuSendStage1) => {
                 if let Some(entry) = vaultux.selected_entry() {
                     let buf = Buffer::into_buf(entry).expect("IPC error");
@@ -1195,7 +1195,7 @@ fn main() -> ! {
                     allow_totp_rendering.store(true, Ordering::SeqCst);
                 }
             }
-            #[cfg(feature = "crypto-wallet")]
+            #[cfg(feature = "crypto-wallet-net")]
             Some(VaultOp::MenuTransferEthStage1) => {
                 // Stage 1 runs here because the selection lives in the responsive UX thread.
                 if let Some(entry) = vaultux.selected_entry() {

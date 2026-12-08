@@ -36,11 +36,23 @@ Largest contributors to the vault's growth (code, from the ELF symbol table):
 Read-only data grows from 92 to 588 KiB, and the unwind tables from 146 to
 435 KiB.
 
-**If memory runs out:** the cheapest cut is the on-device HTTPS stack. The
-device uses it only for its own Send screens (Sui RPC, Esplora, Ethereum RPC).
-The extension does all network work for bridge signing. Putting `ureq` and its
-dependencies behind a separate feature (e.g. `crypto-wallet-net`) would save
-an estimated 0.5 MiB or more, at the cost of on-device sends.
+**Update 2026-12-08: the on-device HTTPS stack is now optional.** The
+device used it only for its own Send screens (Sui GraphQL, Esplora, Ethereum
+RPC); the extension does all network work for bridge signing. It is now behind
+`crypto-wallet-net`, which the default `crypto-wallet` build leaves out, and the
+vault is built at `opt-level = "z"`. Results (`xous.img` must fit a 10 MiB FLASH
+region, which `cargo xtask` now checks):
+
+| Build | xous.img | Free in the 10 MiB region | Vault code + data |
+|---|---|---|---|
+| `crypto-wallet` before (opt "s", HTTPS in) | 10.29 MB | 195 KiB | ≈3.2 MiB |
+| `crypto-wallet` now | **9.08 MB** | **1,375 KiB** | **≈2.1 MiB** |
+| `crypto-wallet-net` (on-device sends) | 10.19 MB | 283 KiB | |
+
+The default build also drops the device's own transaction builders (BTC
+spend planning, the ETH and Sui transfers), which only those Send screens used,
+so it saves about 1.1 MiB of RAM as well as FLASH. Flash the default build for
+the first hardware test.
 
 ### Speed
 

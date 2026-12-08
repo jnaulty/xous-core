@@ -4,6 +4,8 @@
 
 This document describes the Sui wallet functionality in the Xous Vault application for **Precursor** users. The vault provides secure Sui wallet management with BIP39/BIP32 hierarchical deterministic key derivation.
 
+> **Build feature:** on-device sends and "View Gas Objects" (the device fetching from the network over Wi-Fi and broadcasting itself) are only in builds with `crypto-wallet-net` (`cargo xtask app-image vault --feature crypto-wallet-net`). The default `crypto-wallet` build leaves out the HTTPS stack; the browser extension does the network work and the device reviews and signs over USB.
+
 ## Current Implementation Status
 
 **Implemented:**

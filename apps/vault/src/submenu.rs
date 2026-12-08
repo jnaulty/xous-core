@@ -88,7 +88,7 @@ pub fn create_submenu(vault_conn: xous::CID, actions_conn: xous::CID, menu_mgr: 
         action_payload: MenuPayload::Scalar([0, 0, 0, 0]),
         close_on_select: true,
     });
-    #[cfg(feature = "crypto-wallet")]
+    #[cfg(feature = "crypto-wallet-net")]
     menu_items.push(MenuItem {
         name: String::from("View Gas Objects"),
         action_conn: Some(vault_conn),
@@ -96,7 +96,7 @@ pub fn create_submenu(vault_conn: xous::CID, actions_conn: xous::CID, menu_mgr: 
         action_payload: MenuPayload::Scalar([0, 0, 0, 0]),
         close_on_select: true,
     });
-    #[cfg(feature = "crypto-wallet")]
+    #[cfg(feature = "crypto-wallet-net")]
     menu_items.push(MenuItem {
         name: String::from("Send..."),
         action_conn: Some(vault_conn),

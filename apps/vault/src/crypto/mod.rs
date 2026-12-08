@@ -2,6 +2,14 @@
 //
 // This module provides hierarchical deterministic wallet functionality
 // supporting Bitcoin, Ethereum, Solana, and Sui networks.
+//
+// Without `crypto-wallet-net` the device builds no transactions of its own
+// (the browser extension builds them and the device reviews and signs), so the
+// transfer builders here (BTC spend planning, the ETH transfer, the Sui
+// transfer, amount parsers) are unused in that build. They stay compiled for
+// the -net build and the host tests (crypto-tests enables both features), so
+// check dead-code warnings with `--feature crypto-wallet-net`.
+#![cfg_attr(not(feature = "crypto-wallet-net"), allow(dead_code, unused_imports))]
 
 pub mod addresses;
 pub mod bip32;
@@ -42,7 +50,9 @@ pub use seed_encryption::{EncryptedSeed, SeedEncryption};
 // Re-export signing trait
 pub use signing::Signer;
 #[cfg(feature = "crypto-wallet")]
-pub use sui::rpc::{SuiNetwork, SuiRpcClient};
+pub use sui::rpc::SuiNetwork;
+#[cfg(feature = "crypto-wallet-net")]
+pub use sui::rpc::SuiRpcClient;
 // Re-export Sui types (when feature is enabled)
 #[cfg(feature = "crypto-wallet")]
 pub use sui::signer::SuiEd25519Signer;
