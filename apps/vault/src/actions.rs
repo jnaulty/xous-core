@@ -47,10 +47,6 @@ const PUB_PREF_PREFIX: &str = "crypto.pub.";
 /// password).
 #[cfg(feature = "crypto-wallet")]
 const XPUB_PREF_PREFIX: &str = "crypto.xpub.";
-/// How far ahead a verified receive address may move the device's own
-/// Receive index (BIP-44 gap limit: wallets stop scanning after 20 unused).
-#[cfg(feature = "crypto-wallet")]
-const BTC_RECEIVE_SYNC_GAP: u32 = 20;
 /// Pref-key prefix for the Bitcoin receive index Receive shows.
 #[cfg(feature = "crypto-wallet")]
 const BTC_INDEX_PREF_PREFIX: &str = "crypto.btcidx.";
@@ -2523,6 +2519,9 @@ impl<'a> ActionManager<'a> {
                     NEXT => {
                         let next = index.saturating_add(1).min(crate::crypto::btc::xpub::MAX_INDEX - 1);
                         self.set_pref(&Self::btc_index_pref_key(&record, &key), &next.to_string()).ok();
+                        // The user's own step: the base a computer's sync
+                        // is measured from (see `xpub::receive_index_sync`).
+                        self.set_pref(&Self::btc_own_index_pref_key(&record, &key), &next.to_string()).ok();
                         break;
                     }
                     XPUB => self.show_btc_xpub(&record),
@@ -2754,15 +2753,24 @@ impl<'a> ActionManager<'a> {
                 // Move the device's own Receive index up to it, so the device
                 // doesn't hand out an address that was already paid (reuse
                 // links payments and, once spent, exposes the public key).
-                // Forward only, and at most a gap limit ahead.
+                // Forward only, and less than a gap limit past the index the
+                // user reached on the device, so repeated approvals can't walk
+                // it forward (`xpub::receive_index_sync`).
                 if chain == 0 {
                     let pref = Self::btc_index_pref_key(record, &key);
+                    let own_pref = Self::btc_own_index_pref_key(record, &key);
                     let cur = self.get_pref(&pref).and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
-                    if index > cur
-                        && index <= cur.saturating_add(BTC_RECEIVE_SYNC_GAP)
-                        && index < crate::crypto::btc::xpub::MAX_INDEX
-                    {
-                        self.set_pref(&pref, &index.to_string()).ok();
+                    // Wallets from before the base existed: start it at the
+                    // current index and store it, so syncs can't move it.
+                    let own = match self.get_pref(&own_pref).and_then(|v| v.parse::<u32>().ok()) {
+                        Some(o) => o,
+                        None => {
+                            self.set_pref(&own_pref, &cur.to_string()).ok();
+                            cur
+                        }
+                    };
+                    if let Some(next) = crate::crypto::btc::xpub::receive_index_sync(cur, own, index) {
+                        self.set_pref(&pref, &next.to_string()).ok();
                     }
                 }
                 Outcome::Ok(serde_json::json!({
@@ -4072,6 +4080,14 @@ impl<'a> ActionManager<'a> {
             record.default_account,
             chain
         )
+    }
+
+    /// Pref key for the receive index the user reached with Receive's own
+    /// "Next address" (the base a computer's sync is measured from). Shares
+    /// the receive-index prefix, so deleting the wallet purges it too.
+    #[cfg(feature = "crypto-wallet")]
+    fn btc_own_index_pref_key(record: &storage::CryptoSeedRecord, chain: &str) -> String {
+        format!("{}.own", Self::btc_index_pref_key(record, chain))
     }
 
     /// The cached account xpub for the current Bitcoin network.

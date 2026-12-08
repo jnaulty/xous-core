@@ -227,5 +227,20 @@ not know about aliases will sign with the old key, which fails after step 3.
   1,952-byte key does not fit on the screen). The reply must carry the
   public key the extension cached for that address, or the result is a
   mismatch. Popup only: sites still never see the ML-DSA account.
-- Still open: the BTC receive-index sync can be walked forward 20 at a time
-  (each needs an approval); stack copies of the ML-DSA seed are not wiped.
+- BTC receive-index sync: a verified `show_address` used to move the
+  device's Receive index up to 20 past its current value, so repeated
+  approvals could walk it forward 20 at a time, leaving a run of unused
+  addresses a gap-limit-20 recovery would stop at. The step is now measured
+  from the index the user reached with Receive's own "Next address" (stored
+  next to the receive index; syncs never move it), and must stay below
+  20 past it (`xpub::receive_index_sync`, tested in `btc_xpub.rs`). Wallets
+  from before this start that base at their current index.
+- ML-DSA seed copies: every copy of the seed (and the signing randomness) is
+  now a heap `Box<Zeroizing<..>>`, so moving it into the signing thread moves
+  only a pointer; `derive_seed` writes each SLIP-0010 node in place instead
+  of returning or assigning it by value; the expanded private key is dropped
+  (fips204 0.5's `PrivateKey` is `ZeroizeOnDrop`) right after signing. Not
+  wiped: the HMAC/SHA-512 states inside `derive_seed` (`hmac`/`sha2` have no
+  zeroize), any copy the compiler leaves when fips204 returns the key pair by
+  value, and the signing thread's stack beyond what fips204 itself scrubs.
+- Still open: re-measure the ML-DSA stack peak on hardware (hardware-test-plan step 13).

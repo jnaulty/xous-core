@@ -100,3 +100,68 @@ fn descriptors_match_bitcoin_core() {
 // Recorded from Bitcoin Core (see the test's println output for the bodies).
 const CORE_RECV_CHECKSUM: &str = "wm44xmnk";
 const CORE_CHANGE_CHECKSUM: &str = "l0s5mwrw";
+
+mod receive_index_sync {
+    use vault_crypto_tests::crypto::btc::xpub::{GAP_LIMIT, MAX_INDEX, receive_index_sync};
+
+    #[test]
+    fn moves_forward_within_the_gap_from_the_users_own_index() {
+        // Fresh wallet: the computer handed out a few addresses of its own.
+        assert_eq!(receive_index_sync(0, 0, 5), Some(5));
+        // Up to GAP_LIMIT - 1 past the user's own index: at most 19 unused
+        // addresses (own..requested) before it, so a gap-20 scan finds it.
+        assert_eq!(receive_index_sync(0, 0, GAP_LIMIT - 1), Some(GAP_LIMIT - 1));
+        assert_eq!(receive_index_sync(30, 30, 30 + GAP_LIMIT - 1), Some(30 + GAP_LIMIT - 1));
+    }
+
+    #[test]
+    fn refuses_a_full_gap_or_more() {
+        // 0..19 all unused is a run of 20: a gap-20 scan would stop before 20.
+        assert_eq!(receive_index_sync(0, 0, GAP_LIMIT), None);
+        assert_eq!(receive_index_sync(0, 0, 1000), None);
+        assert_eq!(receive_index_sync(0, 0, u32::MAX), None);
+        assert_eq!(receive_index_sync(u32::MAX - 1, u32::MAX - 1, u32::MAX), None);
+    }
+
+    #[test]
+    fn forward_only() {
+        assert_eq!(receive_index_sync(7, 0, 7), None);
+        assert_eq!(receive_index_sync(7, 0, 3), None);
+    }
+
+    #[test]
+    fn repeated_approvals_cannot_walk_the_index() {
+        // Each approved show_address syncs `current`; `own` only moves with
+        // the user's own "Next address", so the walk stops below the gap.
+        let own = 0;
+        let mut current = 0;
+        let mut steps = 0;
+        while let Some(n) = receive_index_sync(current, own, current + GAP_LIMIT - 1) {
+            current = n;
+            steps += 1;
+            assert!(steps < 100);
+        }
+        assert_eq!(steps, 1);
+        assert_eq!(current, GAP_LIMIT - 1);
+        // Smaller steps don't help either.
+        for i in 0..1000 {
+            if let Some(n) = receive_index_sync(current, own, current + 1 + i % 3) {
+                current = n;
+            }
+        }
+        assert!(current < own + GAP_LIMIT);
+    }
+
+    #[test]
+    fn users_next_reopens_the_window() {
+        // The user paid to 19 and pressed Next: own = current = 20.
+        assert_eq!(receive_index_sync(20, 20, 20 + GAP_LIMIT - 1), Some(20 + GAP_LIMIT - 1));
+        assert_eq!(receive_index_sync(20, 20, 20 + GAP_LIMIT), None);
+    }
+
+    #[test]
+    fn stays_below_max_index() {
+        assert_eq!(receive_index_sync(MAX_INDEX - 5, MAX_INDEX - 5, MAX_INDEX), None);
+        assert_eq!(receive_index_sync(MAX_INDEX - 5, MAX_INDEX - 5, MAX_INDEX - 1), Some(MAX_INDEX - 1));
+    }
+}

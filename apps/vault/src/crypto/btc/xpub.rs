@@ -166,6 +166,35 @@ pub fn address_path(network: BtcNetwork, account: u32, chain: u32, index: u32) -
     format!("{}/{}/{}", account_path(network, account), chain, index)
 }
 
+/// BIP-44 gap limit: a recovering wallet stops scanning a chain after this
+/// many unused addresses in a row.
+pub const GAP_LIMIT: u32 = 20;
+
+/// Where a verified `show_address` may move the device's own Receive index.
+///
+/// - `current`: the receive index the device's Receive screen shows now.
+/// - `own`: the index the user reached with Receive's own "Next address" (each press means "the address
+///   before was paid"), so every index below it is used or was skipped by the user; 0 on a fresh wallet.
+/// - `requested`: the receive index the computer just had verified.
+///
+/// The computer shows its next unused address, which can be ahead of the
+/// device's because it handed out addresses of its own; moving up to it keeps
+/// Receive from reusing them. But the device cannot see which addresses were
+/// paid, so a computer could ask to verify ever higher unused addresses and,
+/// if each step were measured from `current`, walk the index forward one gap
+/// per approval: a later payment to Receive would then sit past a run of 20+
+/// unused addresses, and a gap-limit-20 recovery would miss it.
+///
+/// So the step is measured from `own`, which only the user moves: at most
+/// `GAP_LIMIT - 1` addresses (`own..requested`) can be unused before the new
+/// index, and a payment there is still found by a gap-limit scan. Syncs never
+/// move `own`, so repeated approvals cannot walk past it. Forward only.
+/// Returns the new index, or None to leave it as it is.
+pub fn receive_index_sync(current: u32, own: u32, requested: u32) -> Option<u32> {
+    (requested > current && requested < own.saturating_add(GAP_LIMIT) && requested < MAX_INDEX)
+        .then_some(requested)
+}
+
 /// `wpkh([fp/84h/c'h/ah]xpub/chain/*)#checksum` (BIP-380/382/389-free form).
 pub fn descriptor(master_fp: [u8; 4], network: BtcNetwork, account: u32, xpub: &Xpub, chain: u32) -> String {
     let body = format!(

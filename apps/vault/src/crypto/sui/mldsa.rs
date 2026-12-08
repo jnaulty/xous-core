@@ -52,29 +52,46 @@ pub fn path(account: u32, index: u32) -> String {
     format!("m/{}'/{}'/{}'/0'/{}'", PURPOSE, COIN_TYPE, account, index)
 }
 
+/// A 32-byte secret kept on the heap, so moving it (into the signing
+/// thread's closure, out of a function) copies only the pointer, never the
+/// bytes. It is wiped when dropped.
+pub type BoxedSeed = Box<Zeroizing<[u8; 32]>>;
+
+/// A zeroed `BoxedSeed` to copy a secret into.
+fn boxed_seed() -> BoxedSeed { Box::new(Zeroizing::new([0u8; 32])) }
+
+/// HMAC-SHA512 of `parts` under `key`, written straight into `out` (no
+/// unwiped copy of the result). The HMAC and SHA-512 states themselves are
+/// not wiped: `hmac`/`sha2` 0.10 have no zeroize support.
+fn hmac_sha512_into(key: &[u8], parts: &[&[u8]], out: &mut [u8; 64]) -> Result<()> {
+    use hmac::digest::FixedOutput;
+    use hmac::digest::generic_array::GenericArray;
+    let mut m = <Hmac<Sha512> as Mac>::new_from_slice(key)
+        .map_err(|_| CryptoError::DerivationFailed("hmac key".into()))?;
+    for p in parts {
+        m.update(p);
+    }
+    m.finalize_into(GenericArray::from_mut_slice(&mut out[..]));
+    Ok(())
+}
+
 /// SLIP-0010 hardened derivation with the "ML-DSA-65 seed" master key.
 /// Returns the FIPS 204 keygen seed for `m/94'/784'/{account}'/0'/{index}'`.
-pub fn derive_seed(bip39_seed: &[u8], account: u32, index: u32) -> Result<Zeroizing<[u8; 32]>> {
+/// Each chain node is written in place into a wiped-on-drop buffer (never
+/// returned or assigned by value, which would leave unwiped copies).
+pub fn derive_seed(bip39_seed: &[u8], account: u32, index: u32) -> Result<BoxedSeed> {
     if account >= HARDENED || index >= HARDENED {
         return Err(CryptoError::InvalidPath("index out of range".into()));
     }
-    let hmac = |key: &[u8], parts: &[&[u8]]| -> Result<Zeroizing<[u8; 64]>> {
-        let mut m = <Hmac<Sha512> as Mac>::new_from_slice(key)
-            .map_err(|_| CryptoError::DerivationFailed("hmac key".into()))?;
-        for p in parts {
-            m.update(p);
-        }
-        let mut out = Zeroizing::new([0u8; 64]);
-        out.copy_from_slice(&m.finalize().into_bytes());
-        Ok(out)
-    };
-    let mut node = hmac(MASTER_KEY, &[bip39_seed])?;
+    let mut node = Zeroizing::new([0u8; 64]);
+    let mut next = Zeroizing::new([0u8; 64]);
+    hmac_sha512_into(MASTER_KEY, &[bip39_seed], &mut node)?;
     for i in [PURPOSE, COIN_TYPE, account, 0, index] {
         let (k, c) = node.split_at(32);
-        let next = hmac(c, &[&[0u8], k, &(i | HARDENED).to_be_bytes()])?;
-        node = next;
+        hmac_sha512_into(c, &[&[0u8], k, &(i | HARDENED).to_be_bytes()], &mut next)?;
+        node.copy_from_slice(&next[..]);
     }
-    let mut seed = Zeroizing::new([0u8; 32]);
+    let mut seed = boxed_seed();
     seed.copy_from_slice(&node[..32]);
     Ok(seed)
 }
@@ -127,28 +144,46 @@ pub fn personal_message_digest(message: &[u8]) -> [u8; 32] {
 }
 
 /// One ML-DSA-65 account key. Holds only the 32-byte seed (the expanded
-/// private key is rebuilt on the signing thread and dropped there).
+/// private key is rebuilt on the signing thread and dropped there, which
+/// wipes it: fips204's `PrivateKey` is `ZeroizeOnDrop`).
+///
+/// Every copy of the seed is a `BoxedSeed` (heap, wiped on drop); only
+/// pointers move. Not wiped: copies the compiler may leave when fips204
+/// returns the key pair by value, the HMAC/SHA-512 states in `derive_seed`,
+/// and the signing thread's stack (fips204 wipes its own working data, FIPS
+/// 204 §3.6.3, but not every spilled register or `sha3` frame).
 pub struct SuiMlDsa65Signer {
-    seed: Zeroizing<[u8; 32]>,
+    seed: BoxedSeed,
     public_key: Box<[u8; PUBLIC_KEY_LEN]>,
     address: [u8; 32],
 }
 
 impl SuiMlDsa65Signer {
-    /// From the FIPS 204 keygen seed (see `derive_seed`).
+    /// From the FIPS 204 keygen seed (see `derive_seed`). The argument is
+    /// copied to the heap and wiped when it drops here.
     pub fn from_seed(seed: Zeroizing<[u8; 32]>) -> Result<Self> {
-        let s = Zeroizing::new(*seed);
-        let pk = on_big_stack(move || {
-            let (pk, _sk) = ml_dsa_65::KG::keygen_from_seed(&s);
-            Box::new(pk.into_bytes())
-        })?;
-        let address = address_of(&pk[..]);
-        Ok(Self { seed, public_key: pk, address })
+        let mut boxed = boxed_seed();
+        boxed.copy_from_slice(&seed[..]);
+        Self::from_boxed_seed(boxed)
     }
 
     /// The account at `m/94'/784'/{account}'/0'/{index}'` of a BIP39 seed.
     pub fn derive(bip39_seed: &[u8], account: u32, index: u32) -> Result<Self> {
-        Self::from_seed(derive_seed(bip39_seed, account, index)?)
+        Self::from_boxed_seed(derive_seed(bip39_seed, account, index)?)
+    }
+
+    fn from_boxed_seed(seed: BoxedSeed) -> Result<Self> {
+        // The thread needs 'static data: give it its own heap copy.
+        let mut s = boxed_seed();
+        s.copy_from_slice(&seed[..]);
+        let pk = on_big_stack(move || {
+            let (pk, sk) = ml_dsa_65::KG::keygen_from_seed(&s);
+            drop(sk); // ZeroizeOnDrop: the expanded private key is wiped here
+            drop(s);
+            Box::new(pk.into_bytes())
+        })?;
+        let address = address_of(&pk[..]);
+        Ok(Self { seed, public_key: pk, address })
     }
 
     pub fn public_key(&self) -> &[u8; PUBLIC_KEY_LEN] { &self.public_key }
@@ -162,11 +197,20 @@ impl SuiMlDsa65Signer {
     /// (fresh TRNG bytes; all zeros gives the deterministic variant).
     /// Returns the serialized signature flag || sig || pk.
     pub fn sign_digest(&self, digest: &[u8; 32], rnd: Zeroizing<[u8; 32]>) -> Result<Vec<u8>> {
-        let seed = Zeroizing::new(*self.seed);
+        // Heap copies: only the pointers move into the closure.
+        let mut seed = boxed_seed();
+        seed.copy_from_slice(&self.seed[..]);
+        let mut r = boxed_seed();
+        r.copy_from_slice(&rnd[..]);
+        drop(rnd);
         let d = *digest;
         let sig = on_big_stack(move || -> core::result::Result<Box<[u8; SIGNATURE_LEN]>, &'static str> {
             let (pk, sk) = ml_dsa_65::KG::keygen_from_seed(&seed);
-            let sig = sk.try_sign_with_seed(&rnd, &d, &[])?;
+            drop(seed);
+            let sig = sk.try_sign_with_seed(&r, &d, &[]);
+            drop(sk); // ZeroizeOnDrop: the expanded private key is wiped here
+            drop(r);
+            let sig = sig?;
             // Check before it leaves the device (a fault would otherwise go
             // unnoticed until the network rejects it).
             if !pk.verify(&d, &sig, &[]) {
