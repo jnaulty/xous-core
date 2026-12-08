@@ -46,6 +46,15 @@ pub fn confirmation(review: &super::Review, setting: BlindSign) -> Confirm {
     match (review.coverage, setting) {
         (Blind, BlindSign::Off) => Confirm::RefuseBlindOff,
         (Blind, BlindSign::On) => Confirm::Typed("blind"),
+        // Handing control of the account to another key: its own word, so it
+        // is never approved by habit (the same "yes" as a fee warning).
+        _ if review
+            .badges
+            .iter()
+            .any(|b| matches!(b, super::Badge::AliasNotYours | super::Badge::AliasMixed)) =>
+        {
+            Confirm::Typed("control")
+        }
         (Generic, _) => Confirm::Typed("yes"),
         (Full, _) if review.needs_typed_confirm() => Confirm::Typed("yes"),
         (Full, _) => Confirm::YesNo,

@@ -801,12 +801,29 @@ impl<'a> ActionManager<'a> {
                         self.modals.show_notification(&format!("could not delete UX {}", &key), None).ok();
                     }; */
                 }
-                match self.storage.borrow_mut().delete(choice, guid) {
-                    Ok(_) => self
-                        .modals
-                        .show_notification(t!("vault.completed", locales::LANG), None)
+                // A deleted wallet must stop counting as "yours" in reviews:
+                // remember its fingerprint to drop its cached public data.
+                #[cfg(feature = "crypto-wallet")]
+                let crypto_fp = if entry.mode == VaultMode::Crypto {
+                    self.storage
+                        .borrow()
+                        .get_record::<storage::CryptoSeedRecord>(&choice, guid)
                         .ok()
-                        .unwrap(),
+                        .map(|r| r.fingerprint)
+                } else {
+                    None
+                };
+                match self.storage.borrow_mut().delete(choice, guid) {
+                    Ok(_) => {
+                        #[cfg(feature = "crypto-wallet")]
+                        if let Some(fp) = crypto_fp {
+                            self.purge_wallet_cache(fp);
+                        }
+                        self.modals
+                            .show_notification(t!("vault.completed", locales::LANG), None)
+                            .ok()
+                            .unwrap()
+                    }
                     Err(e) => self.report_err(t!("vault.error.internal_error", locales::LANG), Some(e)),
                 }
             }
@@ -4139,6 +4156,33 @@ impl<'a> ActionManager<'a> {
         format!("{}{}.{}.{}", PUB_PREF_PREFIX, hex::encode(record.fingerprint), record.default_account, chain)
     }
 
+    /// Drop the cached addresses, public keys, xpubs and receive indexes of a
+    /// deleted wallet, unless another wallet with the same seed remains.
+    #[cfg(feature = "crypto-wallet")]
+    fn purge_wallet_cache(&self, fingerprint: [u8; 4]) {
+        use crate::storage::VAULT_CRYPTO_PREFS_DICT;
+        let still_used = self
+            .storage
+            .borrow()
+            .all::<storage::CryptoSeedRecord>(storage::ContentKind::CryptoSeed)
+            .map(|rs| rs.iter().any(|r| r.fingerprint == fingerprint))
+            .unwrap_or(true);
+        if still_used {
+            return;
+        }
+        let fp = format!("{}.", hex::encode(fingerprint));
+        let pddb = self.pddb.borrow();
+        let keys = pddb.list_keys(VAULT_CRYPTO_PREFS_DICT, None).unwrap_or_default();
+        for k in keys {
+            let prefixed = [ADDR_PREF_PREFIX, PUB_PREF_PREFIX, XPUB_PREF_PREFIX, BTC_INDEX_PREF_PREFIX]
+                .iter()
+                .any(|p| k.strip_prefix(p).map(|rest| rest.starts_with(&fp)).unwrap_or(false));
+            if prefixed {
+                pddb.delete_key(VAULT_CRYPTO_PREFS_DICT, &k, None).ok();
+            }
+        }
+    }
+
     /// Every cached address for `chain` across all wallets.
     #[cfg(feature = "crypto-wallet")]
     fn cached_addresses(&self, chain: &str) -> Vec<String> {
@@ -5197,24 +5241,8 @@ networks.",
         let own_btc = self.cached_addresses(&self.btc_addr_chain());
         let packs = packs::PddbPacks(self);
         let hashi_deposits = self.hashi_deposit_records();
-        let own_pq: Vec<sui_sdk_types::Address> = self
-            .cached_addresses("sui-mldsa65")
-            .iter()
-            .filter_map(|a| crate::crypto::sui::transaction::parse_address(a).ok())
-            .collect();
-        let ctx = SuiContext {
-            own_pq: &own_pq,
-            own_addresses: &own,
-            own_btc: &own_btc,
-            packs: &packs,
-            now: self.wallet_now(),
-            hashi_deposits: &hashi_deposits,
-        };
-        let review = match review_sui_tx(tx_bcs, objects, &ctx) {
-            Ok(r) => r,
-            Err(e) => return Outcome::Error(e.code().into()),
-        };
-        // review_sui_tx already decoded these exact bytes canonically.
+        // Decode first: the sender picks the wallet, and only that wallet's
+        // own post-quantum key counts as "yours" in an address alias.
         let tx = match decode_tx(tx_bcs) {
             Ok(t) => t,
             Err(e) => return Outcome::Error(e.code().into()),
@@ -5233,6 +5261,23 @@ networks.",
                 self.bridge_note("Not signed: the transaction's sender\nis not a wallet on this device.");
                 return Outcome::Error("sender_mismatch".into());
             }
+        };
+        let own_pq: Vec<sui_sdk_types::Address> = self
+            .get_pref(&Self::addr_pref_key(&record, "sui-mldsa65"))
+            .and_then(|a| crate::crypto::sui::transaction::parse_address(&a).ok())
+            .into_iter()
+            .collect();
+        let ctx = SuiContext {
+            own_pq: &own_pq,
+            own_addresses: &own,
+            own_btc: &own_btc,
+            packs: &packs,
+            now: self.wallet_now(),
+            hashi_deposits: &hashi_deposits,
+        };
+        let review = match review_sui_tx(tx_bcs, objects, &ctx) {
+            Ok(r) => r,
+            Err(e) => return Outcome::Error(e.code().into()),
         };
         let header = if pq_alias {
             format!(

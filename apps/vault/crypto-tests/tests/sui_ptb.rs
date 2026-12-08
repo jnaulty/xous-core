@@ -602,7 +602,7 @@ fn alias_add_own_post_quantum_key() {
     assert_eq!(r.coverage, Coverage::Full);
     assert!(r.badges.is_empty(), "{:?}", r.badges);
     assert!(t.contains("ADD ACCOUNT SIGNER [framework]"));
-    assert!(t.contains("= your POST-QUANTUM key"));
+    assert!(t.contains("= this account's POST-QUANTUM"));
 }
 
 #[test]
@@ -679,4 +679,85 @@ fn address_aliases_id_matches_sui_types() {
     // Same value from @mysten/sui deriveObjectID and an independent Python
     // computation (chelon packages/sui alias.ts test).
     assert_eq!(want.to_string(), "0x80210f05519a421fe76967ed2fc4d7b67873d6ad6e82a631d022b8175cd48d3c");
+}
+
+// --- review findings: values changed by an earlier command ----------------
+
+use vault_crypto_tests::crypto::clear::policy::{confirmation, BlindSign, Confirm};
+
+#[test]
+fn alias_list_mutated_by_push_back_is_unknown_and_flagged() {
+    // push_back(&mut v, ATTACKER) then replace_all(aliases, v): the device must
+    // not show v's original bytes as the new list.
+    let (mut b, gas) = builder(ME);
+    let al = aliases_obj(&mut b, ME);
+    let v = b.pure(&vec![ME, PQ]);
+    let atk = b.pure(&OTHER);
+    b.move_call(func(Address::from_static("0x1"), "vector", "push_back", vec![TypeTag::Address]), vec![v, atk]);
+    b.move_call(func(Address::TWO, "address_alias", "replace_all", vec![]), vec![al, v]);
+    let r = alias_review(&b.try_build().unwrap(), &gas);
+    let t = text(&r);
+    println!("{}", clear::pages(&r).join("\n----\n"));
+    assert!(r.badges.contains(&Badge::AliasNotYours), "{:?}", r.badges);
+    assert!(r.badges.contains(&Badge::AliasMixed), "{:?}", r.badges);
+    assert!(!t.contains("= this account's POST-QUANTUM"), "{}", t);
+    assert!(t.contains("List computed on chain (UNKNOWN)"));
+    assert_eq!(confirmation(&r, BlindSign::Off), Confirm::Typed("control"));
+}
+
+#[test]
+fn alias_list_from_makemovevec_then_push_back_is_flagged() {
+    let (mut b, gas) = builder(ME);
+    let al = aliases_obj(&mut b, ME);
+    let p = b.pure(&PQ);
+    let v = b.make_move_vec(Some(TypeTag::Address), vec![p]);
+    let atk = b.pure(&OTHER);
+    b.move_call(func(Address::from_static("0x1"), "vector", "push_back", vec![TypeTag::Address]), vec![v, atk]);
+    b.move_call(func(Address::TWO, "address_alias", "replace_all", vec![]), vec![al, v]);
+    let r = alias_review(&b.try_build().unwrap(), &gas);
+    assert!(r.badges.contains(&Badge::AliasNotYours), "{:?}", r.badges);
+    assert!(!text(&r).contains("= this account's POST-QUANTUM"));
+}
+
+#[test]
+fn alias_add_after_unknown_call_on_the_address_is_flagged() {
+    let (mut b, gas) = builder(ME);
+    let al = aliases_obj(&mut b, ME);
+    let a = b.pure(&PQ);
+    b.move_call(func(Address::new([0x55; 32]), "m", "f", vec![]), vec![a]);
+    b.move_call(func(Address::TWO, "address_alias", "add", vec![]), vec![al, a]);
+    let r = alias_review(&b.try_build().unwrap(), &gas);
+    let t = text(&r);
+    assert!(r.badges.contains(&Badge::AliasNotYours), "{:?}", r.badges);
+    assert!(t.contains("address computed on chain"), "{}", t);
+    assert_eq!(confirmation(&r, BlindSign::Off), Confirm::Typed("control"));
+}
+
+#[test]
+fn alias_add_another_wallets_address_is_flagged() {
+    // ME2 is on this device but is not this account's post-quantum key.
+    let (mut b, gas) = builder(ME);
+    let al = aliases_obj(&mut b, ME);
+    let a = b.pure(&ME2);
+    b.move_call(func(Address::TWO, "address_alias", "add", vec![]), vec![al, a]);
+    let r = alias_review(&b.try_build().unwrap(), &gas);
+    assert!(r.badges.contains(&Badge::AliasNotYours), "{:?}", r.badges);
+    assert!(text(&r).contains("NOT this account's PQ key"));
+}
+
+#[test]
+fn recipient_mutated_by_unknown_call_is_not_shown_as_decoded() {
+    // The same root cause on an ordinary transfer: a pure recipient changed
+    // by an earlier call must not be shown from its original bytes.
+    let (mut b, gas) = builder(ME);
+    let to = b.pure(&ME);
+    b.move_call(func(Address::new([0x55; 32]), "m", "f", vec![]), vec![to]);
+    let g = b.gas();
+    let amt = b.pure(&1_000u64);
+    let parts = b.split_coins(g, vec![amt]);
+    b.transfer_objects(vec![parts[0]], to);
+    let r = review(&b.try_build().unwrap(), &[&gas]);
+    let t = text(&r);
+    println!("{}", t);
+    assert!(t.contains("recipient computed on chain"), "{}", t);
 }

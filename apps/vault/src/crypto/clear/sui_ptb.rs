@@ -804,14 +804,37 @@ impl<'a> Analyzer<'a> {
     /// under this device's control.
     fn alias_target(&self, a: Option<Address>) -> (Vec<String>, bool) {
         match a {
+            Some(a) if a == self.tx.sender => (vec![a.to_string(), "= this account's own key".into()], true),
             Some(a) if self.own_pq.contains(&a) => (
-                vec![a.to_string(), "= your POST-QUANTUM key".into(), "  (ML-DSA-65, on this device)".into()],
+                vec![
+                    a.to_string(),
+                    "= this account's POST-QUANTUM".into(),
+                    "  key (ML-DSA-65, this device)".into(),
+                ],
                 true,
             ),
-            Some(a) if self.is_own(&a) => (vec![a.to_string(), format!("= {}", self.who(&a))], true),
+            Some(a) if self.is_own(&a) => (
+                vec![
+                    a.to_string(),
+                    "another address of this device,".into(),
+                    "NOT this account's PQ key".into(),
+                ],
+                false,
+            ),
             Some(a) => (vec![a.to_string(), "NOT an address of this device".into()], false),
             None => (vec!["address computed on chain".into(), "   (UNKNOWN)".into()], false),
         }
+    }
+
+    /// Every command is an address_alias call. An alias call next to other
+    /// commands is flagged: they could change what it receives.
+    fn alias_only_ptb(&self) -> bool {
+        self.ptb.commands.iter().all(|c| match c {
+            Command::MoveCall(m) => {
+                fw::framework_pkg(&m.package) == Some(2) && m.module.as_str() == "address_alias"
+            }
+            _ => false,
+        })
     }
 
     fn pure_vec_u64(&self, arg: Argument) -> Result<Vec<Option<u64>>, ()> {
@@ -1315,6 +1338,13 @@ impl<'a> Analyzer<'a> {
             (c, part)
         };
 
+        let alias_call =
+            matches!(e.kind, Fw::AliasEnable | Fw::AliasAdd | Fw::AliasRemove | Fw::AliasReplaceAll);
+        if alias_call && !self.alias_only_ptb() {
+            self.review.badge(Badge::AliasMixed);
+            lines.push("!! With other commands, which".into());
+            lines.push("may change what it receives.".into());
+        }
         match e.kind {
             Fw::PaySplit | Fw::PayDivideAndKeep => {
                 let n = self.pure_u64(args[1]).unwrap_or(None);
@@ -1598,9 +1628,8 @@ impl<'a> Analyzer<'a> {
                 if a == Some(self.tx.sender) {
                     lines.push(format!("{} (the account's own key)", self.tx.sender));
                     lines.push("After this, only its aliases".into());
-                    lines.push("(e.g. your post-quantum key) can".into());
-                    lines.push("sign for it. The device cannot".into());
-                    lines.push("see the current alias list.".into());
+                    lines.push("can sign for it. The device".into());
+                    lines.push("cannot see the current list.".into());
                     self.review.badge(Badge::AliasDropsOwnKey);
                 } else {
                     lines.extend(self.alias_target(a).0);
@@ -1608,6 +1637,10 @@ impl<'a> Analyzer<'a> {
                 self.set_res(k, vec![]);
             }
             Fw::AliasReplaceAll => {
+                if matches!(self.get(args[1]).kind, Kind::Unknown) {
+                    lines.push("List computed on chain (UNKNOWN)".into());
+                    self.review.badge(Badge::AliasNotYours);
+                }
                 let v = self.pure_vec_address(args[1]).unwrap_or_default();
                 lines.push(format!("From now on ONLY these sign for {}:", self.who(&self.tx.sender)));
                 let mut all_mine = !v.is_empty();
@@ -2259,6 +2292,18 @@ impl<'a> Analyzer<'a> {
                 }
             }
             if !v.holds_value() {
+                // Unknown signature: a plain value (pure input, a vector of
+                // them, a result) passed here may be taken by `&mut` and
+                // changed, and later commands would see the changed value.
+                // Never decode it again from its original bytes.
+                if matches!(v.kind, Kind::Pure(_) | Kind::Vector(_) | Kind::Opt(_) | Kind::Tagged { .. })
+                    && self.slots(*a).iter().any(|s| self.used_after(*s, k))
+                {
+                    lines.push("  may be modified (used again later)".into());
+                    let mut nv = v.clone();
+                    nv.kind = Kind::Unknown;
+                    self.set(*a, nv);
+                }
                 continue;
             }
             if v.gas {

@@ -115,6 +115,8 @@ pub enum Badge {
     /// An alias change that removes the account's own key: from then on only
     /// its aliases can sign for it.
     AliasDropsOwnKey,
+    /// An address_alias call in a transaction that also does other things.
+    AliasMixed,
 }
 
 impl Badge {
@@ -154,7 +156,8 @@ impl Badge {
             Badge::FeeVsValue(pct) => format!("Network fee can be up to {} of the amount sent", pct),
             Badge::HashiNoRecipient => "NO hBTC MINTED: the deposit names no recipient".into(),
             Badge::HashiDepositMismatch(why) => format!("DEPOSIT DIFFERS FROM THE BTC YOU SENT: {}", why),
-            Badge::AliasNotYours => "GIVES CONTROL OF THIS ACCOUNT TO AN ADDRESS NOT ON THIS DEVICE".into(),
+            Badge::AliasNotYours => "GIVES CONTROL OF THIS ACCOUNT TO ANOTHER KEY".into(),
+            Badge::AliasMixed => "ACCOUNT SIGNER CHANGE MIXED WITH OTHER COMMANDS".into(),
             Badge::AliasDropsOwnKey => "Retires this account's own key".into(),
         }
     }
@@ -176,7 +179,8 @@ impl Badge {
             | Badge::HighFee(_)
             | Badge::HashiNoRecipient
             | Badge::HashiDepositMismatch(_)
-            | Badge::AliasNotYours => 0,
+            | Badge::AliasNotYours
+            | Badge::AliasMixed => 0,
             Badge::UnknownContract
             | Badge::RecipientNotSelf
             | Badge::SelfIsContract

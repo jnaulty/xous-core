@@ -199,3 +199,25 @@ from X is then refused ("Required Signature from 0xa3d6… is absent").
 
 Not covered: other wallets reading an aliased account. A wallet that does
 not know about aliases will sign with the old key, which fails after step 3.
+
+### Adversarial review (2026-12-08), fixed
+
+- **Critical, device:** a host could change an alias list or address after
+  the device decoded it: `0x1::vector::push_back(&mut list, ATTACKER)` then
+  `replace_all(aliases, list)` showed only the user's keys, with no badge.
+  Now any plain value an undecoded call receives and a later command uses is
+  marked unknown (affects every review, e.g. recipients and amounts too); an
+  alias call next to any other command gets "ACCOUNT SIGNER CHANGE MIXED WITH
+  OTHER COMMANDS"; account handovers need the typed word "control".
+- Only the signing account's own post-quantum key (or the sender) counts as
+  "yours" in an alias; other wallets on the device are flagged. Deleting a
+  wallet purges its cached addresses, keys, xpubs and receive indexes.
+- Extension: alias state is per network and names the ML-DSA address; it is
+  read from the fullnode (type-checked BCS), not GraphQL; it survives
+  refreshes and service-worker restarts; unknown extra signers stop the
+  upgrade; personal messages use the ML-DSA key only after the old key is
+  retired; the ML-DSA account is no longer handed to sites; alias calls are
+  checked again on the built bytes.
+- Still open: "Verify on Precursor" for the ML-DSA address; the BTC
+  receive-index sync can be walked forward 20 at a time (each needs an
+  approval); stack copies of the ML-DSA seed are not wiped.
