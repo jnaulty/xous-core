@@ -4585,8 +4585,15 @@ networks.",
             Method::SignPsbt { psbt, finalize } => {
                 return self.bridge_sign_psbt(psbt, *finalize, &header, req.account.as_deref());
             }
-            Method::SignTransaction { chain, tx, objects, .. } => {
-                return self.bridge_sign_transaction(*chain, tx, objects, &header, req.account.as_deref());
+            Method::SignTransaction { chain, tx, objects, pq_alias, .. } => {
+                return self.bridge_sign_transaction(
+                    *chain,
+                    tx,
+                    objects,
+                    *pq_alias,
+                    &header,
+                    req.account.as_deref(),
+                );
             }
             Method::SignTypedData { typed } => {
                 return self.bridge_sign_typed_data(typed, &header, req.account.as_deref());
@@ -4930,6 +4937,7 @@ networks.",
         chain: crate::crypto::bridge::Chain,
         tx: &crate::crypto::bridge::Payload,
         objects: &[Vec<u8>],
+        pq_alias: bool,
         header: &str,
         account: Option<&str>,
     ) -> crate::crypto::bridge::Outcome {
@@ -4940,7 +4948,7 @@ networks.",
         };
         match chain {
             BChain::Eth => self.bridge_sign_eth_tx(bytes, header, account),
-            BChain::Sui => self.bridge_sign_sui_tx(bytes, objects, header),
+            BChain::Sui => self.bridge_sign_sui_tx(bytes, objects, pq_alias, header),
             // Parsing turns sui-mldsa65 into Sui: the sender picks the key.
             BChain::Btc | BChain::SuiMlDsa => Outcome::Error("bad_chain".into()),
         }
@@ -5172,6 +5180,7 @@ networks.",
         &self,
         tx_bcs: &[u8],
         objects: &[Vec<u8>],
+        pq_alias: bool,
         header: &str,
     ) -> crate::crypto::bridge::Outcome {
         use serde_json::json;
@@ -5188,7 +5197,13 @@ networks.",
         let own_btc = self.cached_addresses(&self.btc_addr_chain());
         let packs = packs::PddbPacks(self);
         let hashi_deposits = self.hashi_deposit_records();
+        let own_pq: Vec<sui_sdk_types::Address> = self
+            .cached_addresses("sui-mldsa65")
+            .iter()
+            .filter_map(|a| crate::crypto::sui::transaction::parse_address(a).ok())
+            .collect();
         let ctx = SuiContext {
+            own_pq: &own_pq,
             own_addresses: &own,
             own_btc: &own_btc,
             packs: &packs,
@@ -5207,6 +5222,10 @@ networks.",
         let sender = tx.sender.to_string();
         // A sender that is a remembered ML-DSA address signs with ML-DSA.
         let mldsa = self.cached_addresses("sui-mldsa65").iter().any(|a| a.eq_ignore_ascii_case(&sender));
+        if pq_alias && mldsa {
+            return Outcome::Error("bad_signer".into());
+        }
+        // pq_alias: the sender is the wallet's Ed25519 address; its ML-DSA key signs.
         let key = if mldsa { "sui-mldsa65" } else { "sui" };
         let (record, header) = match self.bridge_wallet(header, key, Some(sender.as_str())) {
             Ok(x) => x,
@@ -5215,6 +5234,14 @@ networks.",
                 return Outcome::Error("sender_mismatch".into());
             }
         };
+        let header = if pq_alias {
+            format!(
+                "{}Signed with your POST-QUANTUM key\n(ML-DSA-65), an address alias\nof this account.\n\n",
+                header
+            )
+        } else {
+            header
+        };
         if let Err(o) = self.bridge_confirm(&header, &review) {
             return o;
         }
@@ -5222,8 +5249,21 @@ networks.",
             Ok(s) => s,
             Err(o) => return o,
         };
-        if mldsa {
-            return self.bridge_sign_sui_tx_mldsa(&seed[..], record.default_account, &tx, tx_bcs);
+        if pq_alias {
+            // The sender must be this wallet's own Ed25519 address.
+            let own_ed = ExtendedKey::from_seed(&seed[..], KeyDerivationType::Ed25519)
+                .and_then(|m| m.derive_path(&Chain::Sui.standard_path(record.default_account, 0, 0)))
+                .and_then(|k| SuiEd25519Signer::new(&k));
+            match own_ed {
+                Ok(s) if *s.sui_address() == tx.sender => {}
+                _ => {
+                    self.bridge_note("Not signed: the transaction's sender\nis not this wallet's address.");
+                    return Outcome::Error("sender_mismatch".into());
+                }
+            }
+        }
+        if mldsa || pq_alias {
+            return self.bridge_sign_sui_tx_mldsa(&seed[..], record.default_account, &tx, tx_bcs, pq_alias);
         }
         let signer = match ExtendedKey::from_seed(&seed[..], KeyDerivationType::Ed25519)
             .and_then(|m| m.derive_path(&Chain::Sui.standard_path(record.default_account, 0, 0)))
@@ -5258,6 +5298,7 @@ networks.",
         account: u32,
         tx: &sui_sdk_types::Transaction,
         tx_bcs: &[u8],
+        alias: bool,
     ) -> crate::crypto::bridge::Outcome {
         use base64ct::{Base64, Encoding};
         use serde_json::json;
@@ -5268,7 +5309,7 @@ networks.",
             Ok(s) => s,
             Err(e) => return Outcome::Error(format!("{:?}", e)),
         };
-        if tx.sender != sui_sdk_types::Address::new(signer.address()) {
+        if !alias && tx.sender != sui_sdk_types::Address::new(signer.address()) {
             self.bridge_note("Not signed: the transaction's sender\nis not this wallet's address.");
             return Outcome::Error("sender_mismatch".into());
         }
@@ -5279,7 +5320,8 @@ networks.",
             Ok((sig, _digest)) => {
                 self.bridge_note("Signed (ML-DSA). The signature\nwas sent to the host.");
                 Outcome::Ok(json!({
-                    "address": signer.address_string(),
+                    "address": tx.sender.to_string(),
+                    "signer": signer.address_string(),
                     "signature": Base64::encode_string(&sig),
                     "digest": tx.digest().to_string(),
                     "scheme": "mldsa65",

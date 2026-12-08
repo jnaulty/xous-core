@@ -35,7 +35,7 @@ fn installed() -> PackSet {
 }
 
 fn review(tx: &[u8], own: &[Address], packs: &PackSet) -> Review {
-    let ctx = SuiContext { own_addresses: own, own_btc: &[], packs, now: Some(NOW), hashi_deposits: &[] };
+    let ctx = SuiContext { own_addresses: own, own_btc: &[], packs, now: Some(NOW), hashi_deposits: &[], own_pq: &[] };
     review_sui_tx(tx, &[], &ctx).expect("review")
 }
 

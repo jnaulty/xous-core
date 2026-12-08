@@ -187,10 +187,14 @@ class WalletBridge:
             if offset >= len(data):
                 return name
 
-    def sign_transaction(self, chain, tx: bytes, objects=None, **kw):
+    def sign_transaction(self, chain, tx: bytes, objects=None, signer=None, **kw):
         """eth: unsigned EIP-1559 payload (0x02 || rlp). sui: TransactionData
-        BCS, plus the owned objects it uses (BCS) so amounts can be shown."""
+        BCS, plus the owned objects it uses (BCS) so amounts can be shown.
+        signer="mldsa65" (sui): sign for the wallet's Ed25519 sender with its
+        ML-DSA-65 key (an address alias of the sender)."""
         params = {"chain": chain}
+        extra = {"signer": signer} if signer else {}
+        params.update(extra)
         if chain == "eth":
             params["tx_hex"] = "0x" + tx.hex()
         else:
@@ -198,7 +202,7 @@ class WalletBridge:
         if objects:
             params["objects_b64"] = [base64.b64encode(o).decode() for o in objects]
         if len(_encode({"v": PROTOCOL_VERSION, "method": "sign_transaction", "params": params, "origin": kw.get("origin") or ""})) > MAX_MESSAGE:
-            params = {"chain": chain, "blob": self.put_blob(tx)}
+            params = {"chain": chain, "blob": self.put_blob(tx), **extra}
             if objects:
                 packed = b"".join(len(o).to_bytes(4, "little") + o for o in objects)
                 params["objects_blob"] = self.put_blob(packed)
@@ -297,6 +301,7 @@ def main(argv=None):
     x.add_argument("--chain", required=True, choices=["eth", "sui"])
     x.add_argument("tx", help="eth: 0x-hex unsigned EIP-1559 payload; sui: base64 TransactionData")
     x.add_argument("--object", action="append", default=[], help="sui: base64 object BCS (repeatable)")
+    x.add_argument("--signer", choices=["mldsa65"], help="sui: sign with the post-quantum key as an address alias of the sender")
     sp = sub.add_parser("sign-psbt", help="sign a BIP-174 PSBT (file: binary or base64; or a base64 string)")
     sp.add_argument("psbt", help="PSBT file (binary or base64 text) or a base64 string")
     sp.add_argument("--no-finalize", action="store_true", help="return partial signatures only")
@@ -340,7 +345,7 @@ def main(argv=None):
         elif args.cmd == "sign-transaction":
             tx = bytes.fromhex(args.tx.removeprefix("0x")) if args.chain == "eth" else base64.b64decode(args.tx)
             objs = [base64.b64decode(o) for o in args.object]
-            out = bridge.sign_transaction(args.chain, tx, objs, **kw)
+            out = bridge.sign_transaction(args.chain, tx, objs, signer=args.signer, **kw)
         elif args.cmd == "sign-psbt":
             if os.path.exists(args.psbt):
                 raw = open(args.psbt, "rb").read()

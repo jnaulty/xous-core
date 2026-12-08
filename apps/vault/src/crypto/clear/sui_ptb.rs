@@ -71,6 +71,9 @@ pub struct SuiContext<'a> {
     /// Hashi deposits this device signed on Bitcoin: a Sui deposit request
     /// naming one of these outpoints is checked against it.
     pub hashi_deposits: &'a [crate::crypto::btc::hashi::DepositRecord],
+    /// This device's Sui ML-DSA-65 (post-quantum) addresses: an address alias
+    /// to one of them keeps the account under this device's control.
+    pub own_pq: &'a [Address],
 }
 
 static NO_PACKS: pack::NoPacks = pack::NoPacks;
@@ -78,7 +81,14 @@ static NO_PACKS: pack::NoPacks = pack::NoPacks;
 impl<'a> SuiContext<'a> {
     /// No packs, no BTC addresses, clock unknown.
     pub fn new(own_addresses: &'a [Address]) -> Self {
-        SuiContext { own_addresses, own_btc: &[], packs: &NO_PACKS, now: None, hashi_deposits: &[] }
+        SuiContext {
+            own_addresses,
+            own_btc: &[],
+            packs: &NO_PACKS,
+            now: None,
+            hashi_deposits: &[],
+            own_pq: &[],
+        }
     }
 }
 
@@ -474,6 +484,7 @@ struct Analyzer<'a> {
     packs: &'a dyn PackLookup,
     now: Option<u64>,
     hashi_deposits: &'a [crate::crypto::btc::hashi::DepositRecord],
+    own_pq: &'a [Address],
 }
 
 impl<'a> Analyzer<'a> {
@@ -503,6 +514,7 @@ impl<'a> Analyzer<'a> {
             packs: ctx.packs,
             now: ctx.now,
             hashi_deposits: ctx.hashi_deposits,
+            own_pq: ctx.own_pq,
         }
     }
 
@@ -766,6 +778,39 @@ impl<'a> Analyzer<'a> {
             }
             Kind::Unknown => Ok(None),
             _ => Err(()),
+        }
+    }
+
+    fn pure_vec_address(&self, arg: Argument) -> Result<Vec<Option<Address>>, ()> {
+        match self.get(arg).kind {
+            Kind::Pure(b) => {
+                let v: Vec<Address> = bcs::from_bytes(&b).map_err(|_| ())?;
+                Ok(v.into_iter().map(Some).collect())
+            }
+            Kind::Vector(items) => items
+                .iter()
+                .map(|it| match &it.kind {
+                    Kind::Pure(b) if b.len() == 32 => Ok(Some(Address::new(b[..].try_into().unwrap()))),
+                    Kind::Unknown => Ok(None),
+                    _ => Err(()),
+                })
+                .collect(),
+            Kind::Unknown => Ok(Vec::new()),
+            _ => Err(()),
+        }
+    }
+
+    /// How an address alias target reads on the review, and whether it stays
+    /// under this device's control.
+    fn alias_target(&self, a: Option<Address>) -> (Vec<String>, bool) {
+        match a {
+            Some(a) if self.own_pq.contains(&a) => (
+                vec![a.to_string(), "= your POST-QUANTUM key".into(), "  (ML-DSA-65, on this device)".into()],
+                true,
+            ),
+            Some(a) if self.is_own(&a) => (vec![a.to_string(), format!("= {}", self.who(&a))], true),
+            Some(a) => (vec![a.to_string(), "NOT an address of this device".into()], false),
+            None => (vec!["address computed on chain".into(), "   (UNKNOWN)".into()], false),
         }
     }
 
@@ -1222,6 +1267,18 @@ impl<'a> Analyzer<'a> {
             P::Address => self.pure_address(*a).is_ok(),
             P::VecU64 => self.pure_vec_u64(*a).is_ok(),
             P::OptU64 => self.pure_opt_u64(*a).is_ok(),
+            P::VecAddress => self.pure_vec_address(*a).is_ok(),
+            P::MutAliasState => match self.get(*a).kind {
+                Kind::Shared { id, mutable } => {
+                    mutable && fw::system_object_name(&id) == Some("AddressAliasState")
+                }
+                _ => false,
+            },
+            // Only the sender's own AddressAliases object is decoded.
+            P::MutAliases => match self.get(*a).kind {
+                Kind::Shared { id, mutable } => mutable && id == fw::address_aliases_id(&self.tx.sender),
+                _ => false,
+            },
             P::MutSystemState => match self.get(*a).kind {
                 Kind::Shared { id, mutable } => {
                     mutable && fw::system_object_name(&id) == Some("SuiSystemState")
@@ -1515,6 +1572,58 @@ impl<'a> Analyzer<'a> {
                 if self.res_count[k].is_none() {
                     self.set_res(k, vec![]);
                 }
+            }
+            Fw::AliasEnable => {
+                lines.push("Turns on address aliases for".into());
+                lines.push(format!("{}.", self.who(&self.tx.sender)));
+                lines.push("Nothing changes yet: the account".into());
+                lines.push("keeps signing with its own key.".into());
+                self.set_res(k, vec![]);
+            }
+            Fw::AliasAdd => {
+                let a = self.pure_address(args[1]).unwrap_or(None);
+                lines.push(format!("Lets this address sign for {}:", self.who(&self.tx.sender)));
+                let (l, mine) = self.alias_target(a);
+                lines.extend(l);
+                lines.push("It can then spend everything".into());
+                lines.push("this account holds.".into());
+                if !mine {
+                    self.review.badge(Badge::AliasNotYours);
+                }
+                self.set_res(k, vec![]);
+            }
+            Fw::AliasRemove => {
+                let a = self.pure_address(args[1]).unwrap_or(None);
+                lines.push(format!("Stops this address signing for {}:", self.who(&self.tx.sender)));
+                if a == Some(self.tx.sender) {
+                    lines.push(format!("{} (the account's own key)", self.tx.sender));
+                    lines.push("After this, only its aliases".into());
+                    lines.push("(e.g. your post-quantum key) can".into());
+                    lines.push("sign for it. The device cannot".into());
+                    lines.push("see the current alias list.".into());
+                    self.review.badge(Badge::AliasDropsOwnKey);
+                } else {
+                    lines.extend(self.alias_target(a).0);
+                }
+                self.set_res(k, vec![]);
+            }
+            Fw::AliasReplaceAll => {
+                let v = self.pure_vec_address(args[1]).unwrap_or_default();
+                lines.push(format!("From now on ONLY these sign for {}:", self.who(&self.tx.sender)));
+                let mut all_mine = !v.is_empty();
+                for a in &v {
+                    let (l, mine) = self.alias_target(*a);
+                    all_mine &= mine;
+                    lines.extend(l.into_iter().map(|x| format!("  {}", x)));
+                }
+                if !all_mine {
+                    self.review.badge(Badge::AliasNotYours);
+                }
+                if !v.contains(&Some(self.tx.sender)) {
+                    lines.push("The account's own key stops working.".into());
+                    self.review.badge(Badge::AliasDropsOwnKey);
+                }
+                self.set_res(k, vec![]);
             }
             Fw::OptionSome => {
                 let v = self.take(args[0]);

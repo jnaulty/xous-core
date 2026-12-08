@@ -55,7 +55,7 @@ fn review_dep(
     now: Option<u64>,
     hashi_deposits: &[DepositRecord],
 ) -> Review {
-    let ctx = SuiContext { own_addresses: own, own_btc, packs, now, hashi_deposits };
+    let ctx = SuiContext { own_addresses: own, own_btc, packs, now, hashi_deposits, own_pq: &[] };
     review_sui_tx(tx, &[], &ctx).expect("review")
 }
 

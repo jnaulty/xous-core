@@ -76,9 +76,13 @@
 //!                    blob must hash to its name.
 //!   sign_transaction eth: {chain:"eth", tx_hex | blob}
 //!                         unsigned EIP-1559 payload (0x02 || rlp(...)) -> {address, raw_tx, tx_hash}
-//!                    sui: {chain:"sui", tx_b64 | blob, objects_b64?:[..] | objects_blob?}
+//!                    sui: {chain:"sui", tx_b64 | blob, objects_b64?:[..] | objects_blob?, signer?}
 //!                         TransactionData BCS (+ the owned objects it uses,
 //!                         for amounts) -> {address, signature, digest}
+//!                         signer:"mldsa65": the sender is this wallet's Ed25519
+//!                         address and has the wallet's ML-DSA-65 address as an
+//!                         address alias; sign with the ML-DSA key ->
+//!                         {address (the sender), signer, signature, digest, scheme}
 //!                    objects_blob = concatenation of (u32 LE length || object BCS).
 //!   sign_psbt        {chain:"btc", psbt_b64 | blob, finalize?:bool (default true), address?}
 //!                    BIP-174 v0 PSBT. Signs (SIGHASH_ALL, BIP-143) every input whose
@@ -239,6 +243,10 @@ pub enum Method {
         tx: Payload,
         objects: Vec<Vec<u8>>,
         objects_blob: Option<[u8; 32]>,
+        /// Sui only, `"signer":"mldsa65"`: sign for the sender (this wallet's
+        /// Ed25519 address) with the wallet's ML-DSA-65 key, which the sender
+        /// has made an address alias.
+        pq_alias: bool,
     },
     /// BIP-174 v0 PSBT for the wallet's P2WPKH key (owner D8).
     SignPsbt {
@@ -599,7 +607,12 @@ pub fn parse_request(payload: &[u8]) -> Result<Request, String> {
                 }
                 Some(_) => return Err("bad_objects".into()),
             };
-            Method::SignTransaction { chain, tx, objects, objects_blob }
+            let pq_alias = match params.get("signer").map(|v| v.as_str()) {
+                None => false,
+                Some(Some("mldsa65")) if chain == Chain::Sui => true,
+                _ => return Err("bad_signer".into()),
+            };
+            Method::SignTransaction { chain, tx, objects, objects_blob, pq_alias }
         }
         _ => return Err("unknown_method".into()),
     };
@@ -941,7 +954,7 @@ impl BridgeState {
             Slot::Done { .. } | Slot::Idle => {}
         }
         // Resolve staged payloads now, so the UI thread only sees bytes.
-        if let Method::SignTransaction { chain, tx, objects, objects_blob } = &mut request.method {
+        if let Method::SignTransaction { chain, tx, objects, objects_blob, .. } = &mut request.method {
             if let Payload::Blob(name) = tx {
                 let bytes = self.take_blob(&name.clone())?;
                 if *chain == Chain::Eth {

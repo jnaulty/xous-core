@@ -55,7 +55,7 @@ fn review(tx: &Transaction, objects: &[&Object], packs: &PackSet) -> Review {
     let bytes = bcs::to_bytes(tx).unwrap();
     let objs: Vec<Vec<u8>> = objects.iter().map(|o| bcs::to_bytes(o).unwrap()).collect();
     let addrs = vec![ME];
-    let ctx = SuiContext { own_addresses: &addrs, own_btc: &[], packs, now: Some(NOW), hashi_deposits: &[] };
+    let ctx = SuiContext { own_addresses: &addrs, own_btc: &[], packs, now: Some(NOW), hashi_deposits: &[], own_pq: &[] };
     review_sui_tx(&bytes, &objs, &ctx).unwrap()
 }
 

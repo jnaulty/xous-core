@@ -52,9 +52,9 @@ Public-key exposure today:
 ## 3. Next
 
 1. ~~Measure ML-DSA-65 on RV32IMAC.~~ Done 2026-12-07 (see §4).
-2. ~~Sui ML-DSA-65 accounts.~~ Done 2026-12-08 (§6). Still open: Sui address
-   aliases (pointing the existing Ed25519 address at the ML-DSA key), device
-   Send screens for the ML-DSA account, and a timing check on hardware.
+2. ~~Sui ML-DSA-65 accounts.~~ Done 2026-12-08 (§6). ~~Address aliases.~~
+   Done 2026-12-08 (§7). Still open: device Send screens for the ML-DSA
+   account, and a timing check on hardware.
 3. Q1 2027, if Solana support is still planned: register Solana recovery keys.
 4. Ethereum and Bitcoin once their formats are decided.
 
@@ -147,3 +147,55 @@ Device notes:
   the address matches `MLDSA65Keypair.deriveKeypair` in Mysten's TS SDK.
   Testnet's faucet no longer serves scripts; devnet's does.
 - The vault grew by about 73 KiB (3,234 → 3,307 KiB code + data).
+
+## 7. Upgrading an existing Sui account: address aliases (2026-12-08)
+
+Sui's `0x2::address_alias` (enabled on mainnet, testnet and devnet) lets
+another address sign for an account. Validators look up the sender's
+`AddressAliases` object (derived from `0xa` and `AliasKey(sender)`); the
+transaction is an ordinary one from the old address, signed by any alias.
+So the account keeps its address, coins and objects, and the ML-DSA key
+signs for it.
+
+Three steps, each one device approval (extension: "Upgrade your Sui account"
+on the post-quantum card):
+
+| Step | Call | Signed with | Device review |
+|---|---|---|---|
+| 1 | `address_alias::enable(0xa)` | Ed25519 | "Enable address aliases": nothing changes yet |
+| 2 | `address_alias::add(aliases, PQ)` | Ed25519 | "ADD ACCOUNT SIGNER … = your POST-QUANTUM key" |
+| 3 (optional) | `address_alias::remove(aliases, X)` | ML-DSA as X | badge "Retires this account's own key", typed "yes" |
+
+Step 3 is what protects against a quantum attacker (the Ed25519 public key
+is already public once the account has sent anything). It is signed by the
+new key, so it can only succeed once the alias works.
+
+Device:
+- The four `address_alias` entry functions are decoded only when their
+  object is the sender's own `AddressAliases` (ID recomputed on the device);
+  an alias to an address that is not this device's ML-DSA or Sui address
+  gets the top-severity badge "GIVES CONTROL OF THIS ACCOUNT TO AN ADDRESS
+  NOT ON THIS DEVICE", and removing the account's own key a typed "yes".
+- Bridge `sign_transaction {chain:"sui", signer:"mldsa65"}`: the sender must
+  be the wallet's Ed25519 address; the ML-DSA key signs; the reply carries
+  `address` (the account) and `signer` (the ML-DSA address).
+
+Extension:
+- After step 2 (read from chain), the account's transactions and personal
+  messages go to the ML-DSA key; results are verified against it.
+- Sites cannot send `0x2::address_alias` calls (refused before the device;
+  the Sui SDK also restricts them by default). Only the upgrade flow builds
+  them.
+- GraphQL lags the chain by a few seconds: after each step the extension
+  polls until the step shows.
+
+Live on devnet (hosted emulator, test wallet `0xc88e…026e`, ML-DSA
+`0xa3d6…b108`): enable `5qE22Cc2hxmFz8PZG4YoxhqUMgoRt3mQKwfkwhkfLEb4`, add
+`CV16r4QjPPso6WHDEurhdvFN6k6aCDGpuB7yW1Pbhshi`, send as X with ML-DSA
+`9HJseFM3RwkrmgQsuu1yQYYH9L6G6peAVLSkZ8G2VV9D`, retire
+`EjWRdvfHM1B48S8okxyCEmW8HHzawEyYemmdfueEgAB7`, send after retiring
+`A2XTdUyfs8xBJGvG4TjkpwUKBGPhMVACXTbKU2adzTMS`; an Ed25519-signed transfer
+from X is then refused ("Required Signature from 0xa3d6… is absent").
+
+Not covered: other wallets reading an aliased account. A wallet that does
+not know about aliases will sign with the old key, which fails after step 3.

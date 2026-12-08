@@ -109,6 +109,12 @@ pub enum Badge {
     /// A Hashi deposit request that differs from the Bitcoin deposit this
     /// device signed for the same outpoint (what differs).
     HashiDepositMismatch(String),
+    /// An address alias to an address that is not on this device: whoever
+    /// controls it can sign for (and empty) the account.
+    AliasNotYours,
+    /// An alias change that removes the account's own key: from then on only
+    /// its aliases can sign for it.
+    AliasDropsOwnKey,
 }
 
 impl Badge {
@@ -148,6 +154,8 @@ impl Badge {
             Badge::FeeVsValue(pct) => format!("Network fee can be up to {} of the amount sent", pct),
             Badge::HashiNoRecipient => "NO hBTC MINTED: the deposit names no recipient".into(),
             Badge::HashiDepositMismatch(why) => format!("DEPOSIT DIFFERS FROM THE BTC YOU SENT: {}", why),
+            Badge::AliasNotYours => "GIVES CONTROL OF THIS ACCOUNT TO AN ADDRESS NOT ON THIS DEVICE".into(),
+            Badge::AliasDropsOwnKey => "Retires this account's own key".into(),
         }
     }
 
@@ -167,14 +175,16 @@ impl Badge {
             | Badge::FundsLeftInRouter
             | Badge::HighFee(_)
             | Badge::HashiNoRecipient
-            | Badge::HashiDepositMismatch(_) => 0,
+            | Badge::HashiDepositMismatch(_)
+            | Badge::AliasNotYours => 0,
             Badge::UnknownContract
             | Badge::RecipientNotSelf
             | Badge::SelfIsContract
             | Badge::ValueToContract
             | Badge::HookContract
             | Badge::FeesTotal(_)
-            | Badge::FeeVsValue(_) => 1,
+            | Badge::FeeVsValue(_)
+            | Badge::AliasDropsOwnKey => 1,
             Badge::LongLived { .. }
             | Badge::ExpiredDeadline
             | Badge::Irreversible

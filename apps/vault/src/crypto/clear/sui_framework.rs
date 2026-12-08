@@ -45,6 +45,12 @@ pub enum P {
     AnyObj,
     /// `0x1::option::Option<$0>` by value
     Opt,
+    /// `&mut 0x2::address_alias::AddressAliasState` (shared, 0xa)
+    MutAliasState,
+    /// `&mut 0x2::address_alias::AddressAliases` (the sender's, party-owned)
+    MutAliases,
+    /// `vector<address>`
+    VecAddress,
 }
 
 impl P {
@@ -69,6 +75,9 @@ impl P {
             P::VecSuiCoin => "vector<0x2::coin::Coin<0x2::sui::SUI>>",
             P::AnyObj => "$0",
             P::Opt => "0x1::option::Option<$0>",
+            P::MutAliasState => "&mut 0x2::address_alias::AddressAliasState",
+            P::MutAliases => "&mut 0x2::address_alias::AddressAliases",
+            P::VecAddress => "vector<address>",
         }
     }
 }
@@ -109,6 +118,10 @@ pub enum Fw {
     OptionNone,
     OptionDestroySome,
     OptionDestroyNone,
+    AliasEnable,
+    AliasAdd,
+    AliasReplaceAll,
+    AliasRemove,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -160,6 +173,19 @@ pub const FRAMEWORK: &[FwEntry] = &[
     e!(1, "option", "none", 1, [], false, OptionNone, "Empty option"),
     e!(1, "option", "destroy_some", 1, [Opt], false, OptionDestroySome, "Unwrap option"),
     e!(1, "option", "destroy_none", 1, [Opt], false, OptionDestroyNone, "Drop empty option"),
+    e!(2, "address_alias", "enable", 0, [MutAliasState], true, AliasEnable, "Enable address aliases"),
+    e!(2, "address_alias", "add", 0, [MutAliases, Address], false, AliasAdd, "ADD ACCOUNT SIGNER"),
+    e!(
+        2,
+        "address_alias",
+        "replace_all",
+        0,
+        [MutAliases, VecAddress],
+        false,
+        AliasReplaceAll,
+        "REPLACE ACCOUNT SIGNERS"
+    ),
+    e!(2, "address_alias", "remove", 0, [MutAliases, Address], false, AliasRemove, "Remove account signer"),
     e!(
         3,
         "sui_system",
@@ -254,6 +280,7 @@ pub fn system_object_name(id: &Address) -> Option<&'static str> {
         (0, 6) => Some("Clock"),
         (0, 8) => Some("Random"),
         (0x04, 0x03) => Some("DenyList"),
+        (0, 0x0a) => Some("AddressAliasState"),
         _ => None,
     }
 }
@@ -274,4 +301,18 @@ mod tests {
         assert_eq!(system_object_name(&Address::from_static("0x6")), Some("Clock"));
         assert_eq!(system_object_name(&Address::from_static("0x403")), Some("DenyList"));
     }
+}
+
+/// ID of the `AddressAliases` object of `owner`: a derived object of
+/// `AddressAliasState` (0xa) keyed by `0x2::address_alias::AliasKey(owner)`
+/// (sui-types `address_alias::address_aliases_object_id`).
+pub fn address_aliases_id(owner: &Address) -> Address {
+    use sui_sdk_types::{Identifier, StructTag, TypeTag};
+    let key = TypeTag::Struct(Box::new(StructTag::new(
+        Address::TWO,
+        Identifier::from_static("address_alias"),
+        Identifier::from_static("AliasKey"),
+        vec![],
+    )));
+    Address::from_static("0xa").derive_object_id(&key, owner.inner())
 }

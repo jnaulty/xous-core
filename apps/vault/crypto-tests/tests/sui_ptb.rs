@@ -555,3 +555,128 @@ fn framework_signatures_match_mainnet() {
         assert_eq!(f["typeParameters"].as_array().unwrap().len(), e.type_args, "{}::{} type args", e.module, e.function);
     }
 }
+
+// --- address aliases (post-quantum migration) ---------------------------------
+
+const PQ: Address = Address::new([0x9c; 32]);
+
+fn alias_review(tx: &Transaction, gas: &Object) -> Review {
+    let bytes = bcs::to_bytes(tx).unwrap();
+    let addrs = own();
+    let pq = [PQ];
+    let mut ctx = SuiContext::new(&addrs);
+    ctx.own_pq = &pq;
+    let r = review_sui_tx(&bytes, &[bcs_of(gas)], &ctx).unwrap();
+    check_pages(&r);
+    r
+}
+
+fn aliases_obj(b: &mut TransactionBuilder, owner: Address) -> sui_transaction_builder::Argument {
+    let id = vault_crypto_tests::crypto::clear::sui_framework::address_aliases_id(&owner);
+    b.object(ObjectInput::shared(id, 5, true))
+}
+
+#[test]
+fn alias_enable() {
+    let (mut b, gas) = builder(ME);
+    let state = b.object(ObjectInput::shared(Address::from_static("0xa"), 1, true));
+    b.move_call(func(Address::TWO, "address_alias", "enable", vec![]), vec![state]);
+    let r = alias_review(&b.try_build().unwrap(), &gas);
+    let t = text(&r);
+    println!("{}", t);
+    assert_eq!(r.coverage, Coverage::Full);
+    assert!(r.badges.is_empty(), "{:?}", r.badges);
+    assert!(t.contains("Enable address aliases [framework]"));
+    assert!(t.contains("Nothing changes yet"));
+}
+
+#[test]
+fn alias_add_own_post_quantum_key() {
+    let (mut b, gas) = builder(ME);
+    let al = aliases_obj(&mut b, ME);
+    let a = b.pure(&PQ);
+    b.move_call(func(Address::TWO, "address_alias", "add", vec![]), vec![al, a]);
+    let r = alias_review(&b.try_build().unwrap(), &gas);
+    let t = text(&r);
+    println!("{}", clear::pages(&r).join("\n----\n"));
+    assert_eq!(r.coverage, Coverage::Full);
+    assert!(r.badges.is_empty(), "{:?}", r.badges);
+    assert!(t.contains("ADD ACCOUNT SIGNER [framework]"));
+    assert!(t.contains("= your POST-QUANTUM key"));
+}
+
+#[test]
+fn alias_add_foreign_address_is_flagged() {
+    let (mut b, gas) = builder(ME);
+    let al = aliases_obj(&mut b, ME);
+    let a = b.pure(&OTHER);
+    b.move_call(func(Address::TWO, "address_alias", "add", vec![]), vec![al, a]);
+    let r = alias_review(&b.try_build().unwrap(), &gas);
+    assert!(r.badges.contains(&Badge::AliasNotYours), "{:?}", r.badges);
+    assert!(text(&r).contains("NOT an address of this device"));
+    assert!(r.badges[0] == Badge::AliasNotYours, "most severe first: {:?}", r.badges);
+}
+
+#[test]
+fn alias_remove_own_key_is_flagged() {
+    let (mut b, gas) = builder(ME);
+    let al = aliases_obj(&mut b, ME);
+    let a = b.pure(&ME);
+    b.move_call(func(Address::TWO, "address_alias", "remove", vec![]), vec![al, a]);
+    let r = alias_review(&b.try_build().unwrap(), &gas);
+    let t = text(&r);
+    println!("{}", t);
+    assert!(r.badges.contains(&Badge::AliasDropsOwnKey), "{:?}", r.badges);
+    assert!(!r.badges.contains(&Badge::AliasNotYours));
+    assert!(t.contains("the account's own key"));
+}
+
+#[test]
+fn alias_replace_all() {
+    let (mut b, gas) = builder(ME);
+    let al = aliases_obj(&mut b, ME);
+    let v = b.pure(&vec![PQ, OTHER]);
+    b.move_call(func(Address::TWO, "address_alias", "replace_all", vec![]), vec![al, v]);
+    let r = alias_review(&b.try_build().unwrap(), &gas);
+    assert!(r.badges.contains(&Badge::AliasNotYours), "{:?}", r.badges);
+    assert!(r.badges.contains(&Badge::AliasDropsOwnKey), "{:?}", r.badges);
+    assert!(text(&r).contains("ONLY these sign"));
+}
+
+#[test]
+fn alias_object_of_another_account_is_not_decoded() {
+    // Someone else's AddressAliases object: not the sender's, so not decoded.
+    let (mut b, gas) = builder(ME);
+    let al = aliases_obj(&mut b, OTHER);
+    let a = b.pure(&PQ);
+    b.move_call(func(Address::TWO, "address_alias", "add", vec![]), vec![al, a]);
+    let r = alias_review(&b.try_build().unwrap(), &gas);
+    assert!(!text(&r).contains("ADD ACCOUNT SIGNER"));
+    assert_ne!(r.coverage, Coverage::Full);
+}
+
+#[test]
+fn address_aliases_id_matches_sui_types() {
+    // sui-types address_alias::address_aliases_object_id, computed by hand:
+    // Blake2b(0xf0 || 0xa || u64le(32) || owner || bcs(DerivedObjectKey<AliasKey>)).
+    use blake2::{digest::consts::U32, Blake2b, Digest};
+    let owner = Address::new([0x42; 32]);
+    let key: TypeTag = "0x2::address_alias::AliasKey".parse().unwrap();
+    let wrapper = TypeTag::Struct(Box::new(StructTag::new(
+        Address::TWO,
+        Identifier::from_static("derived_object"),
+        Identifier::from_static("DerivedObjectKey"),
+        vec![key],
+    )));
+    let mut h = Blake2b::<U32>::new();
+    h.update([0xf0]);
+    h.update(Address::from_static("0xa").inner());
+    h.update(32u64.to_le_bytes());
+    h.update(owner.inner());
+    h.update(bcs::to_bytes(&wrapper).unwrap());
+    let want = Address::new(h.finalize().into());
+    assert_eq!(vault_crypto_tests::crypto::clear::sui_framework::address_aliases_id(&owner), want);
+    // Same value from @mysten/sui deriveObjectID and an independent Python
+    // computation (chelon packages/sui alias.ts test).
+    assert_eq!(want.to_string(), "0x80210f05519a421fe76967ed2fc4d7b67873d6ad6e82a631d022b8175cd48d3c");
+}
