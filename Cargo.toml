@@ -209,6 +209,11 @@ branch = "main"
 [patch.crates-io.getrandom]
 path = "imports/getrandom"
 
+# fips204 0.5.0 with one type annotation added (src/hashing.rs, Alg 29 debug
+# check): on Xous the sysroot's rend impls make `i32 == x.try_into()` ambiguous.
+[patch.crates-io.fips204]
+path = "imports/fips204"
+
 [patch.crates-io.ring]
 # path = "../ring-xous" # for local dev only
 git = "https://github.com/betrusted-io/ring-xous"

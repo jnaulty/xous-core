@@ -1,0 +1,16 @@
+**/target
+/.idea
+**/artifacts
+**/corpus
+**/coverage
+**/node_modules
+**/dist
+**/pkg
+**/Cargo.lock
+**/package-lock.json
+ffi/tests/nist-tests.c
+ffi/tests/nist-tests
+ffi/tests/baseline-*
+ffi/tests/link-two
+ffi/tests/cplusplus
+**/__pycache__/

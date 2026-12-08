@@ -119,7 +119,12 @@ crash or reboot.
 11. **Stress the memory:** sign a PSBT with 5 or more inputs, then a large Sui
     transaction (a Fluid swap). Watch for crashes.
 12. **Pack refresh** (single press) after installing a newer catalog version.
-13. **Power-cycle**, unlock again: wallets, packs and cached addresses
+13. **Post-quantum Sui account.** Receive > "Sui (post-quantum)" shows an
+    address; from the extension, "Add from Precursor" under "Sui,
+    post-quantum", then send from it on devnet or testnet. ⏱ The signing
+    step adds 0.3–0.7 s to the unlock. **A crash here means the 256 KiB
+    signing stack is too small** (see post-quantum.md §4).
+14. **Power-cycle**, unlock again: wallets, packs and cached addresses
     survive.
 
 ## 4. What to send back

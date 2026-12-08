@@ -5,6 +5,7 @@
 //! - Transaction building
 //! - RPC client for interacting with Sui fullnode
 
+pub mod mldsa;
 pub mod rpc;
 pub mod signer;
 pub mod transaction;

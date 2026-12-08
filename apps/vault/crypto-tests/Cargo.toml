@@ -42,6 +42,7 @@ ed25519-dalek = { version = "2", default-features = false }
 sui-sdk-types = { version = "0.4.0", default-features = false, features = ["serde", "hash"] }
 sui-crypto = { version = "0.4.0", default-features = false, features = ["ed25519"] }
 sui-transaction-builder = { version = "0.4.0", default-features = false } # no "intents": pulls tonic/tokio, which cannot target Xous
+fips204 = { version = "0.5", default-features = false, features = ["ml-dsa-65"] }
 
 # RPC / serialization / encoding
 ureq = { version = "2.9.4", features = ["json"] }

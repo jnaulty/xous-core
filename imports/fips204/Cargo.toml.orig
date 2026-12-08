@@ -1,0 +1,80 @@
+workspace = { members = ['ffi'], exclude = ["ct_cm4", "dudect", "fuzz", "wasm"] }
+
+[package]
+name = "fips204"
+version = "0.5.0"
+authors = ["Eric Schorn <eschorn@integritychain.com>"]
+description = "FIPS 204: Module-Lattice-Based Digital Signature Standard"
+categories = ["cryptography", "no-std"]
+documentation = "https://docs.rs/fips204"
+edition = "2021"
+keywords = ["FIPS204", "ml-dsa", "dilithium", "post-quantum", "signature"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/integritychain/fips204"
+# MSRV set at 1.85 for Debian stable (trixie), e.g. https://packages.debian.org/trixie/rustc
+rust-version = "1.85"
+# The NIST and Wycheproof vectors (22 MB gzipped) stay in the repository; the published crate omits
+# them, except the NIST keyGen vectors (480 kB), which distribution packages use to test the FFI
+exclude = ["tests/nist_vectors/*", "!tests/nist_vectors/ML-DSA-keyGen-FIPS204/", "tests/wycheproof/"]
+
+
+[features]
+default = ["default-rng", "ml-dsa-44", "ml-dsa-65", "ml-dsa-87"]
+default-rng = ["rand_core/getrandom"]
+ml-dsa-44 = []
+ml-dsa-65 = []
+ml-dsa-87 = []
+# Test and measurement hooks only; not for use in applications.
+# `acvp-internal` lets the NIST tests apply every vector. The tests turn it on below.
+acvp-internal = []
+# `dudect` exposes `dudect_keygen_sign_with_rng()` to the dudect harness.
+dudect = []
+
+
+[dependencies]
+rand_core = { version = "0.6.4", default-features = false }
+sha3 = { version = "0.10.9", default-features = false, features = ["zeroize"] }
+zeroize = { version = "1.6.0", default-features = false, features = ["zeroize_derive"] }
+
+
+[dev-dependencies]
+# The crate itself, so that every `cargo test` has the NIST hooks. `cargo package` drops this line.
+fips204 = { path = ".", default-features = false, features = ["acvp-internal"] }
+criterion = "0.5"
+# Tests hash the message outside the library. Not used by the crate itself.
+sha2 = { version = "0.10.8", default-features = false }
+hex = "0.4.3"
+rand = "0.8.5"
+rand_chacha = "0.3.1"
+regex = "1.10.2"
+serde_json = {version = "1.0.127", features = []}
+# The vector files are gzipped
+flate2 = "1.0.27"
+
+
+[[bench]]
+name = "benchmark"
+harness = false
+required-features = ["ml-dsa-44", "ml-dsa-65", "ml-dsa-87", "default-rng"]
+
+
+[profile.dev]
+# Not 1: at opt-level 1, compiling fips204's benchmark for i686 takes about 6.7 GB, which 32-bit
+# builders (Debian i386 autopkgtest, bug #1148395) cannot allocate. At 3 it takes about 410 MB.
+opt-level = 3
+
+
+[profile.release]
+lto = true
+opt-level = 3
+codegen-units = 1
+
+
+[profile.bench]
+debug = true
+debug-assertions = false
+incremental = false
+lto = true
+opt-level = 3
+overflow-checks = false
+codegen-units = 1

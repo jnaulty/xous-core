@@ -53,6 +53,12 @@
 //! everything it signs; `origin` is shown but labelled "reported by host"
 //! because the device cannot verify it.
 //!
+//! Sui ML-DSA-65 (post-quantum) account: chain "sui-mldsa65" for get_accounts
+//! (public_keys: 1,952-byte key, hex), show_address and sign_message (base64
+//! 0x07 || sig || pubkey, plus "scheme":"mldsa65"). sign_transaction always uses
+//! chain "sui": the device signs with the wallet key whose address is the
+//! transaction's sender (Ed25519 or ML-DSA-65).
+//!
 //! Methods (params):
 //!   get_info        {}                                        -> immediate
 //!   get_accounts    {chain}                                   -> {accounts:[addr]}
@@ -126,6 +132,10 @@ pub enum Chain {
     Eth,
     Btc,
     Sui,
+    /// Sui ML-DSA-65 account (post-quantum; address = Blake2b(0x07 || pk)).
+    /// Transactions are always sent as chain "sui": the device signs with the
+    /// key whose address is the transaction's sender.
+    SuiMlDsa,
 }
 
 impl Chain {
@@ -134,6 +144,7 @@ impl Chain {
             "eth" | "ethereum" => Some(Chain::Eth),
             "btc" | "bitcoin" => Some(Chain::Btc),
             "sui" => Some(Chain::Sui),
+            "sui-mldsa65" => Some(Chain::SuiMlDsa),
             _ => None,
         }
     }
@@ -144,6 +155,7 @@ impl Chain {
         match s {
             "eth" => Some(Chain::Eth),
             "sui" => Some(Chain::Sui),
+            "sui-mldsa65" => Some(Chain::SuiMlDsa),
             k if k == "btc" || k.starts_with("btc-") => Some(Chain::Btc),
             _ => None,
         }
@@ -155,6 +167,7 @@ impl Chain {
             Chain::Eth => "eth",
             Chain::Btc => "btc",
             Chain::Sui => "sui",
+            Chain::SuiMlDsa => "sui-mldsa65",
         }
     }
 
@@ -163,6 +176,7 @@ impl Chain {
             Chain::Eth => "Ethereum",
             Chain::Btc => "Bitcoin",
             Chain::Sui => "Sui",
+            Chain::SuiMlDsa => "Sui (ML-DSA)",
         }
     }
 }
@@ -551,13 +565,17 @@ pub fn parse_request(payload: &[u8]) -> Result<Request, String> {
                     (None, Some(b)) => Payload::Blob(blob_name(Some(b)).ok_or("bad_blob")?),
                     _ => return Err("bad_tx".into()),
                 },
-                Chain::Sui => match (params.get("tx_b64").and_then(|t| t.as_str()), params.get("blob")) {
-                    (Some(t), None) => Payload::Inline(base64_decode(t).ok_or("bad_tx")?),
-                    (None, Some(b)) => Payload::Blob(blob_name(Some(b)).ok_or("bad_blob")?),
-                    _ => return Err("bad_tx".into()),
-                },
+                Chain::Sui | Chain::SuiMlDsa => {
+                    match (params.get("tx_b64").and_then(|t| t.as_str()), params.get("blob")) {
+                        (Some(t), None) => Payload::Inline(base64_decode(t).ok_or("bad_tx")?),
+                        (None, Some(b)) => Payload::Blob(blob_name(Some(b)).ok_or("bad_blob")?),
+                        _ => return Err("bad_tx".into()),
+                    }
+                }
                 Chain::Btc => return Err("bad_chain".into()),
             };
+            // One Sui transaction path: the sender picks the key.
+            let chain = if chain == Chain::SuiMlDsa { Chain::Sui } else { chain };
             // Catch malformed / refused ETH txs before bothering the user.
             if let (Chain::Eth, Payload::Inline(bytes)) = (chain, &tx) {
                 precheck_eth_tx(bytes)?;
@@ -701,11 +719,7 @@ pub fn accounts_result(
     public_key_hex: Option<&str>,
     account: u32,
 ) -> Value {
-    let name = match chain {
-        Chain::Eth => "eth",
-        Chain::Btc => "btc",
-        Chain::Sui => "sui",
-    };
+    let name = chain.key();
     let mut v = json!({"chain": name, "accounts": [address], "account": account});
     if let (Chain::Btc, Some(net)) = (chain, btc_network) {
         v["network"] = json!(net);

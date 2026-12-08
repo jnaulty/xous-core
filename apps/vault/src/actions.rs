@@ -2537,7 +2537,12 @@ impl<'a> ActionManager<'a> {
         } else {
             format!("Bitcoin ({})", net.name())
         };
-        vec![("Sui".into(), "sui".into()), ("Ethereum".into(), "eth".into()), (btc, self.btc_addr_chain())]
+        vec![
+            ("Sui".into(), "sui".into()),
+            ("Sui (post-quantum)".into(), "sui-mldsa65".into()),
+            ("Ethereum".into(), "eth".into()),
+            (btc, self.btc_addr_chain()),
+        ]
     }
 
     /// Derivation path of a wallet's first address for a chain key.
@@ -2548,6 +2553,7 @@ impl<'a> ActionManager<'a> {
         match key {
             "eth" => Chain::Ethereum.standard_path(a, 0, 0),
             "sui" => Chain::Sui.standard_path(a, 0, 0),
+            "sui-mldsa65" => crate::crypto::sui::mldsa::path(a, 0),
             _ => self.get_btc_network().bip84_path(a, 0),
         }
     }
@@ -2563,6 +2569,12 @@ impl<'a> ActionManager<'a> {
     ) -> String {
         use crate::crypto::display::group4;
         let pubkey = match self.get_pref(&Self::pub_pref_key(record, key)) {
+            // 1,952 bytes would fill pages; the address is its hash.
+            Some(p) if key == "sui-mldsa65" => format!(
+                "ML-DSA-65, {} bytes (the\naddress is its Blake2b hash).\nStarts: {}",
+                p.len() / 2,
+                group4(&p[..p.len().min(16)])
+            ),
             Some(p) => group4(&p),
             None => "(shown after the wallet is\nnext unlocked)".to_string(),
         };
@@ -4004,6 +4016,10 @@ impl<'a> ActionManager<'a> {
                 hex::encode(s.ed25519_public_key().inner()),
             ));
         }
+        // Sui ML-DSA-65 (post-quantum) account, m/94'/784'/a'/0'/0'.
+        if let Ok(s) = crate::crypto::sui::mldsa::SuiMlDsa65Signer::derive(seed, acct, 0) {
+            entries.push(("sui-mldsa65".to_string(), s.address_string(), hex::encode(&s.public_key()[..])));
+        }
         if let Ok(s) = derive(KeyDerivationType::Secp256k1, &btc_net.bip84_path(acct, 0))
             .and_then(|k| BtcSigner::new(&k))
         {
@@ -4479,7 +4495,7 @@ impl<'a> ActionManager<'a> {
     fn wallet_has_chain(record: &storage::CryptoSeedRecord, chain: &str) -> bool {
         let want = match chain {
             "eth" => "Ethereum",
-            "sui" => "Sui",
+            "sui" | "sui-mldsa65" => "Sui",
             c if c == "btc" || c.starts_with("btc-") => "Bitcoin",
             _ => return true,
         };
@@ -4720,6 +4736,24 @@ networks.",
                     ),
                 })
             }
+            Method::GetAccounts { chain: BChain::SuiMlDsa }
+            | Method::SignMessage { chain: BChain::SuiMlDsa, .. } => {
+                let s = crate::crypto::sui::mldsa::SuiMlDsa65Signer::derive(&seed[..], acct, 0)?;
+                let address = s.address_string();
+                Ok(match &req.method {
+                    Method::SignMessage { message, .. } => {
+                        let sig = s.sign_personal_message(message, self.mldsa_randomness())?;
+                        json!({"address": address, "signature": <base64ct::Base64 as base64ct::Encoding>::encode_string(&sig), "scheme": "mldsa65"})
+                    }
+                    _ => crate::crypto::bridge::accounts_result(
+                        BChain::SuiMlDsa,
+                        None,
+                        &address,
+                        Some(&hex::encode(&s.public_key()[..])),
+                        acct,
+                    ),
+                })
+            }
             _ => Err(crate::crypto::CryptoError::Other("unexpected".into())),
         })();
         match result {
@@ -4798,6 +4832,7 @@ networks.",
         let key_chain = match chain {
             BChain::Eth => "eth".to_string(),
             BChain::Sui => "sui".to_string(),
+            BChain::SuiMlDsa => "sui-mldsa65".to_string(),
             BChain::Btc => self.btc_addr_chain(),
         };
         let record = match self.choose_bridge_wallet(header, &key_chain) {
@@ -4810,7 +4845,11 @@ networks.",
         };
         // Caches written before FB-3 hold no public key; then the field is omitted
         // (it appears after the wallet is next unlocked).
-        let expected_len = if chain == BChain::Sui { 32 } else { 33 };
+        let expected_len = match chain {
+            BChain::Sui => 32,
+            BChain::SuiMlDsa => crate::crypto::sui::mldsa::PUBLIC_KEY_LEN,
+            _ => 33,
+        };
         let pubkey = self
             .get_pref(&Self::pub_pref_key(&record, &key_chain))
             .filter(|h| hex::decode(h).map(|b| b.len() == expected_len).unwrap_or(false));
@@ -4902,7 +4941,8 @@ networks.",
         match chain {
             BChain::Eth => self.bridge_sign_eth_tx(bytes, header, account),
             BChain::Sui => self.bridge_sign_sui_tx(bytes, objects, header),
-            BChain::Btc => Outcome::Error("bad_chain".into()),
+            // Parsing turns sui-mldsa65 into Sui: the sender picks the key.
+            BChain::Btc | BChain::SuiMlDsa => Outcome::Error("bad_chain".into()),
         }
     }
 
@@ -5142,6 +5182,7 @@ networks.",
         let own: Vec<sui_sdk_types::Address> = self
             .cached_addresses("sui")
             .iter()
+            .chain(self.cached_addresses("sui-mldsa65").iter())
             .filter_map(|a| crate::crypto::sui::transaction::parse_address(a).ok())
             .collect();
         let own_btc = self.cached_addresses(&self.btc_addr_chain());
@@ -5164,7 +5205,10 @@ networks.",
             Err(e) => return Outcome::Error(e.code().into()),
         };
         let sender = tx.sender.to_string();
-        let (record, header) = match self.bridge_wallet(header, "sui", Some(sender.as_str())) {
+        // A sender that is a remembered ML-DSA address signs with ML-DSA.
+        let mldsa = self.cached_addresses("sui-mldsa65").iter().any(|a| a.eq_ignore_ascii_case(&sender));
+        let key = if mldsa { "sui-mldsa65" } else { "sui" };
+        let (record, header) = match self.bridge_wallet(header, key, Some(sender.as_str())) {
             Ok(x) => x,
             Err(_) => {
                 self.bridge_note("Not signed: the transaction's sender\nis not a wallet on this device.");
@@ -5178,6 +5222,9 @@ networks.",
             Ok(s) => s,
             Err(o) => return o,
         };
+        if mldsa {
+            return self.bridge_sign_sui_tx_mldsa(&seed[..], record.default_account, &tx, tx_bcs);
+        }
         let signer = match ExtendedKey::from_seed(&seed[..], KeyDerivationType::Ed25519)
             .and_then(|m| m.derive_path(&Chain::Sui.standard_path(record.default_account, 0, 0)))
             .and_then(|k| SuiEd25519Signer::new(&k))
@@ -5201,6 +5248,55 @@ networks.",
             }
             Err(e) => Outcome::Error(format!("{:?}", e)),
         }
+    }
+
+    /// Sign a reviewed Sui transaction with the wallet's ML-DSA-65 key.
+    #[cfg(feature = "crypto-wallet")]
+    fn bridge_sign_sui_tx_mldsa(
+        &self,
+        seed: &[u8],
+        account: u32,
+        tx: &sui_sdk_types::Transaction,
+        tx_bcs: &[u8],
+    ) -> crate::crypto::bridge::Outcome {
+        use base64ct::{Base64, Encoding};
+        use serde_json::json;
+
+        use crate::crypto::bridge::Outcome;
+        use crate::crypto::sui::mldsa::SuiMlDsa65Signer;
+        let signer = match SuiMlDsa65Signer::derive(seed, account, 0) {
+            Ok(s) => s,
+            Err(e) => return Outcome::Error(format!("{:?}", e)),
+        };
+        if tx.sender != sui_sdk_types::Address::new(signer.address()) {
+            self.bridge_note("Not signed: the transaction's sender\nis not this wallet's address.");
+            return Outcome::Error("sender_mismatch".into());
+        }
+        self.modals.dynamic_notification(Some("Signing (ML-DSA)..."), None).ok();
+        let signed = signer.sign_transaction(tx_bcs, self.mldsa_randomness());
+        self.modals.dynamic_notification_close().ok();
+        match signed {
+            Ok((sig, _digest)) => {
+                self.bridge_note("Signed (ML-DSA). The signature\nwas sent to the host.");
+                Outcome::Ok(json!({
+                    "address": signer.address_string(),
+                    "signature": Base64::encode_string(&sig),
+                    "digest": tx.digest().to_string(),
+                    "scheme": "mldsa65",
+                }))
+            }
+            Err(e) => Outcome::Error(format!("{:?}", e)),
+        }
+    }
+
+    /// 32 fresh random bytes for FIPS 204 hedged signing (OsRng: the Xous
+    /// getrandom fork reads the TRNG, as seed encryption does).
+    #[cfg(feature = "crypto-wallet")]
+    fn mldsa_randomness(&self) -> zeroize::Zeroizing<[u8; 32]> {
+        use rand_core::RngCore;
+        let mut rnd = zeroize::Zeroizing::new([0u8; 32]);
+        rand_core::OsRng.fill_bytes(&mut rnd[..]);
+        rnd
     }
 
     /// "Send..." in the item menu: one entry for the three transfer flows, so

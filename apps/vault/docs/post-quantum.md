@@ -52,8 +52,9 @@ Public-key exposure today:
 ## 3. Next
 
 1. ~~Measure ML-DSA-65 on RV32IMAC.~~ Done 2026-12-07 (see §4).
-2. Sui ML-DSA-65 accounts (derivation, signing, review screen, bridge, alias
-   rotation). The format is final and live on testnet (§5).
+2. ~~Sui ML-DSA-65 accounts.~~ Done 2026-12-08 (§6). Still open: Sui address
+   aliases (pointing the existing Ed25519 address at the ML-DSA key), device
+   Send screens for the ML-DSA account, and a timing check on hardware.
 3. Q1 2027, if Solana support is still planned: register Solana recovery keys.
 4. Ethereum and Bitcoin once their formats are decided.
 
@@ -123,3 +124,26 @@ Device notes:
 - Stack: about 145 KiB for signing with `fips204` (§4).
 - The existing Ed25519 address stays the account's identity; Sui's address
   aliases point it at the ML-DSA key (to be checked when implementing).
+
+## 6. Implemented: Sui ML-DSA-65 accounts (2026-12-08)
+
+- `src/crypto/sui/mldsa.rs`: SLIP-0010 derivation, keygen, address, intent
+  digests, hedged signing (TRNG via OsRng) with a self-verify before the
+  signature leaves the device. `fips204` 0.5 (pure Rust); vendored in
+  `imports/fips204` with one type annotation so it builds for Xous.
+- Signing runs on its own thread: 256 KiB stack on the device, 4 MiB on host
+  builds (the hosted emulator overflowed 256 KiB while signing on x86-64).
+- Receive shows "Sui (post-quantum)"; the address is cached at unlock like the
+  others (address-cache key `sui-mldsa65`).
+- Bridge: chain `sui-mldsa65` for get_accounts / show_address / sign_message;
+  `sign_transaction` stays chain `sui` and the sender picks the key. The
+  signed result is about 7.2 KB of JSON, inside the 7,609-byte message limit.
+- Tests (`crypto-tests/tests/sui_mldsa.rs`): Mysten's mnemonic → seed →
+  address vectors, verification of a signature made by Sui's signer, and a
+  byte-for-byte match with Sui's zero-randomness signature.
+- Live: hosted emulator + bridge + devnet. Transaction
+  `HUjq2gwu3XzE48BaC9CnS7zWQEaUXdoidC5kXHWWEwMd` (devnet) from
+  `0xa3d6…b108` executed successfully with a 5,262-byte flag-0x07 signature;
+  the address matches `MLDSA65Keypair.deriveKeypair` in Mysten's TS SDK.
+  Testnet's faucet no longer serves scripts; devnet's does.
+- The vault grew by about 73 KiB (3,234 → 3,307 KiB code + data).
