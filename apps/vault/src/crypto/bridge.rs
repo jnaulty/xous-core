@@ -1400,6 +1400,37 @@ mod tests {
     }
 
     #[test]
+    fn test_show_address_sui_mldsa65() {
+        // "Verify on Precursor" for the post-quantum account: its own chain
+        // (address-cache key "sui-mldsa65"), not folded into "sui".
+        const PQ: &str = "0xa3d6d3a8b7bb4b2eaf32c3f0b3f9e8f8b2f9e0d1c2b3a495867768594031b108";
+        let r = req(&format!(
+            r#"{{"v":2,"method":"show_address","params":{{"chain":"sui-mldsa65","address":"{}"}}}}"#,
+            PQ
+        ))
+        .unwrap();
+        assert!(matches!(
+            r.method,
+            Method::ShowAddress { chain: Chain::SuiMlDsa, index: None, change: false }
+        ));
+        assert_eq!(r.account.as_deref(), Some(PQ));
+        assert_eq!(Chain::SuiMlDsa.key(), "sui-mldsa65");
+        // No index / change (Bitcoin only), and an address is required.
+        assert_eq!(
+            req(&format!(
+                r#"{{"v":2,"method":"show_address","params":{{"chain":"sui-mldsa65","address":"{}","index":0}}}}"#,
+                PQ
+            ))
+            .unwrap_err(),
+            "bad_params"
+        );
+        assert_eq!(
+            req(r#"{"v":2,"method":"show_address","params":{"chain":"sui-mldsa65"}}"#).unwrap_err(),
+            "bad_address"
+        );
+    }
+
+    #[test]
     fn test_show_address() {
         let r = req(r#"{"v":1,"method":"show_address","params":{"chain":"eth","address":"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}}"#)
             .unwrap();

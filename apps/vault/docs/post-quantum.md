@@ -218,6 +218,14 @@ not know about aliases will sign with the old key, which fails after step 3.
   upgrade; personal messages use the ML-DSA key only after the old key is
   retired; the ML-DSA account is no longer handed to sites; alias calls are
   checked again on the built bytes.
-- Still open: "Verify on Precursor" for the ML-DSA address; the BTC
-  receive-index sync can be walked forward 20 at a time (each needs an
-  approval); stack copies of the ML-DSA seed are not wiped.
+- Done (2026-12-08): "Verify on Precursor" for the ML-DSA address. The
+  extension's post-quantum card has the button, and step 2 of the upgrade
+  ("add") asks for it until the address has been verified. It sends
+  `show_address {chain:"sui-mldsa65", address}`; the device finds the
+  address among its cached ones and shows it with its path
+  (`m/94'/784'/a'/0'/0'`) and the key's size and first 8 bytes (the full
+  1,952-byte key does not fit on the screen). The reply must carry the
+  public key the extension cached for that address, or the result is a
+  mismatch. Popup only: sites still never see the ML-DSA account.
+- Still open: the BTC receive-index sync can be walked forward 20 at a time
+  (each needs an approval); stack copies of the ML-DSA seed are not wiped.
