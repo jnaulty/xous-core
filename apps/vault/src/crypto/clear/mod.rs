@@ -88,6 +88,10 @@ pub enum Badge {
     HookContract,
     /// An approval inside a router call names a spender other than the router.
     ThirdPartySpender,
+    /// A router call delivers swap output, or a share over 1%, to an address
+    /// that is not this wallet's. Unlike a plain send this is never routine,
+    /// so it stays a warning (typed confirmation).
+    PaysThirdParty,
     /// A router call pays a small share (at most 1%) to a third party,
     /// e.g. an interface fee. Informational: it does not force typed "yes".
     Fee(String),
@@ -124,6 +128,7 @@ impl Badge {
         match self {
             Badge::UnlimitedApproval => "UNLIMITED APPROVAL".into(),
             Badge::RecipientNotSelf => "Recipient is not your account".into(),
+            Badge::PaysThirdParty => "PAYS OUT TO AN ADDRESS THAT IS NOT YOURS".into(),
             Badge::UnknownContract => "UNKNOWN CONTRACT".into(),
             Badge::UnknownToken => "Unknown token (raw amount)".into(),
             Badge::Upgradeable => "Upgradeable contract".into(),
@@ -190,7 +195,8 @@ impl Badge {
             | Badge::HashiNoRecipient
             | Badge::HashiDepositMismatch(_)
             | Badge::AliasNotYours
-            | Badge::AliasMixed => 0,
+            | Badge::AliasMixed
+            | Badge::PaysThirdParty => 0,
             Badge::UnknownContract
             | Badge::RecipientNotSelf
             | Badge::SelfIsContract

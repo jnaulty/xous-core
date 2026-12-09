@@ -145,7 +145,7 @@ const MAX_ACTIONS: usize = 16;
 const MAX_HOPS: usize = 6;
 const BIPS: u64 = 10_000;
 /// A PAY_PORTION of at most this share (1%) to someone else is shown as a
-/// fee, without the "Recipient is not your account" warning. The share is
+/// fee, without the "pays out to an address that is not yours" warning. The share is
 /// already deducted from "You receive (at least)".
 const MAX_FEE_BIPS: u64 = 100;
 
@@ -385,7 +385,7 @@ impl<'a, 'b> Dec<'a, 'b> {
             Who::You => "you".to_string(),
             Who::Router => "router (intermediate)".to_string(),
             Who::Other(a) => {
-                self.out.badge(if a == [0u8; 20] { Badge::ZeroAddress } else { Badge::RecipientNotSelf });
+                self.out.badge(if a == [0u8; 20] { Badge::ZeroAddress } else { Badge::PaysThirdParty });
                 addr_value(self.chain(), &a, false)
             }
         };

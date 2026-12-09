@@ -502,7 +502,7 @@ fn usdc_to_eth_with_permit_fee_and_unwrap() {
         assert!(r.text.contains(n), "missing {:?} in\n{}", n, r.text);
     }
     assert!(r.review.badges.contains(&Badge::UnlimitedApproval));
-    assert!(!r.review.badges.contains(&Badge::RecipientNotSelf), "a <=1% fee is not a payment warning");
+    assert!(!r.review.badges.contains(&Badge::PaysThirdParty), "a <=1% fee is not a payment warning");
     assert!(r.review.badges.contains(&Badge::Fee("0.25%".into())));
     assert!(r.text.contains("\ni Pays a 0.25% fee to a third party\n"), "{}", r.text);
     assert!(r.review.badges.contains(&Badge::Upgradeable), "USDC");
@@ -679,7 +679,7 @@ fn v4_exact_out_take_portion_and_sub_plan() {
         assert!(r.text.contains(n), "missing {:?} in\n{}", n, r.text);
     }
     assert!(r.review.badges.contains(&Badge::Fee("0.15%".into())));
-    assert!(!r.review.badges.contains(&Badge::RecipientNotSelf));
+    assert!(!r.review.badges.contains(&Badge::PaysThirdParty));
     // Sub-plans nest at most once.
     let nested = (Bytes::from(vec![C::EXECUTE_SUB_PLAN]), vec![Bytes::from(sub)]).abi_encode_params();
     blind(&review(1, UR2, 0, execute(&[C::EXECUTE_SUB_PLAN], vec![nested], Some(NOW + 60))));
@@ -721,7 +721,7 @@ fn permit2_transfer_batch_and_third_party_spender() {
     full(&r);
     assert_eq!(r.review.title, "Uniswap router");
     assert!(r.review.badges.contains(&Badge::ThirdPartySpender));
-    assert!(r.review.badges.contains(&Badge::RecipientNotSelf));
+    assert!(r.review.badges.contains(&Badge::PaysThirdParty));
     assert!(r.text.contains("You send: 5.000001 USDC"), "{}", r.text);
     assert!(r.text.contains("To:\n0x0000000000000000000000000000000000000001"), "{}", r.text);
     assert!(r.text.contains("To: router (intermediate)"));
@@ -987,7 +987,7 @@ fn small_portion_is_a_fee_large_one_is_a_payment() {
     let r = review(1, UR2, ETH, plan(101));
     full(&r);
     assert!(r.text.contains("#2 Pay 1.01% of router's WETH"), "{}", r.text);
-    assert!(r.review.badges.contains(&Badge::RecipientNotSelf));
+    assert!(r.review.badges.contains(&Badge::PaysThirdParty));
     assert!(!r.review.badges.iter().any(|b| matches!(b, Badge::Fee(_))));
     assert_eq!(policy::confirmation(&r.review, policy::BlindSign::Off), policy::Confirm::Typed("yes"));
 }
@@ -1006,7 +1006,7 @@ fn real_frontend_tagged_trades() {
     let r = review_real("unix_tag_fee");
     assert!(r.review.badges.contains(&Badge::Fee("0.01%".into())), "{}", r.text);
     assert!(r.text.contains("Fee to:\n0xFb79eBa7fbE8Df42E5e4551BEc542C53Fa817804"), "{}", r.text);
-    assert!(!r.review.badges.contains(&Badge::RecipientNotSelf), "{}", r.text);
+    assert!(!r.review.badges.contains(&Badge::PaysThirdParty), "{}", r.text);
 }
 
 /// No real trade leaves funds behind in the router.
