@@ -2377,7 +2377,9 @@ impl<'a> Analyzer<'a> {
                 } else if chain.inner() == &TESTNET_CHAIN_ID {
                     "Network: testnet (bound in tx)".into()
                 } else {
-                    format!("Network: UNKNOWN chain\n{}", chain)
+                    // Devnet's chain id changes on every reset, so it can't
+                    // be recognised; say what is known and show the id.
+                    format!("Network: not mainnet or testnet\n(devnet or local?)\nChain id:\n{}", chain)
                 }
             }
             _ => "Network: not bound in tx".into(),

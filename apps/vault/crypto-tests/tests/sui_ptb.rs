@@ -424,6 +424,33 @@ fn network_bound_by_valid_during() {
     assert_eq!(Digest::new(MAINNET_CHAIN_ID).to_base58(), "4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S");
 }
 
+/// Devnet's chain id changes on every reset, so it cannot be recognised:
+/// the review says so plainly (no "UNKNOWN chain") and shows the id.
+#[test]
+fn network_other_chain_is_not_alarming() {
+    let (mut b, gas) = builder(ME);
+    b.set_expiration(TransactionExpiration::ValidDuring {
+        min_epoch: Some(1),
+        max_epoch: Some(2),
+        min_timestamp: None,
+        max_timestamp: None,
+        chain: Digest::new([0x5a; 32]),
+        nonce: 7,
+    });
+    let me = b.pure(&ME);
+    let g = b.gas();
+    let amt = b.pure(&1u64);
+    let p = b.split_coins(g, vec![amt]);
+    b.transfer_objects(p, me);
+    let tx = b.try_build().unwrap();
+    let r = review(&tx, &[&gas]);
+    let t = text(&r);
+    let want = format!("Network: not mainnet or testnet\n(devnet or local?)\nChain id:\n{}\n", Digest::new([0x5a; 32]));
+    assert!(t.contains(&want), "{}", t);
+    assert!(!t.contains("UNKNOWN"), "{}", t);
+    assert!(r.badges.is_empty(), "{:?}", r.badges);
+}
+
 #[test]
 fn coin_reservation_type_identified() {
     let (mut b, gas) = builder(ME);
