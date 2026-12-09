@@ -2831,8 +2831,8 @@ impl<'a> ActionManager<'a> {
             }
         };
         let old = match d.old_days {
-            Some(0) => "\n[!] Device clock unset: pack age\nunknown.".to_string(),
-            Some(n) => format!("\n[!] OLD PACK: expired {} days ago.", n),
+            Some(0) => "\nWARNING: Device clock unset: pack age\nunknown.".to_string(),
+            Some(n) => format!("\nWARNING: OLD PACK: expired {} days ago.", n),
             None => String::new(),
         };
         if let Err(o) = self.bridge_paged(
@@ -2913,7 +2913,7 @@ impl<'a> ActionManager<'a> {
         if let Err(o) = self.bridge_paged(
             "Share xpub",
             &format!(
-                "{}Share extended public key?\n\nNetwork: {}\nAccount {}, path {}\nFingerprint: {}\n\n{}\n\n[!] Anyone with it can see every\naddress and balance of this\naccount, past and future.\nIt cannot spend today, but it\nreveals every public key: a\nfuture quantum computer could\nturn those into spending keys.\nShare it only with software\nyou trust.",
+                "{}Share extended public key?\n\nNetwork: {}\nAccount {}, path {}\nFingerprint: {}\n\n{}\n\nWARNING: Anyone with it can see every\naddress and balance of this\naccount, past and future.\nIt cannot spend today, but it\nreveals every public key: a\nfuture quantum computer could\nturn those into spending keys.\nShare it only with software\nyou trust.",
                 header,
                 network.name(),
                 acct,
@@ -3054,8 +3054,8 @@ impl<'a> ActionManager<'a> {
             }
         };
         let old = match d.old_days {
-            Some(0) => "\n[!] Device clock unset: pack age\nunknown.".to_string(),
-            Some(n) => format!("\n[!] OLD PACK: expired {} days ago.\nKeys may be out of date.", n),
+            Some(0) => "\nWARNING: Device clock unset: pack age\nunknown.".to_string(),
+            Some(n) => format!("\nWARNING: OLD PACK: expired {} days ago.\nKeys may be out of date.", n),
             None => String::new(),
         };
         self.show_paged(
@@ -3097,7 +3097,7 @@ impl<'a> ActionManager<'a> {
         self.show_paged(
             "Watch-only export",
             &format!(
-                "Wallet: {}\nNetwork: {}\nAccount {}, path {}\nFingerprint: {}\n\nExtended public key:\n{}\n\nReceive descriptor:\n{}\n\n[!] Anyone with it can see every\naddress and balance of this\naccount, past and future.\nIt cannot spend today, but it\nreveals every public key: a\nfuture quantum computer could\nturn those into spending keys.\nShare it only with software\nyou trust.\n\nNext: as a QR code.",
+                "Wallet: {}\nNetwork: {}\nAccount {}, path {}\nFingerprint: {}\n\nExtended public key:\n{}\n\nReceive descriptor:\n{}\n\nWARNING: Anyone with it can see every\naddress and balance of this\naccount, past and future.\nIt cannot spend today, but it\nreveals every public key: a\nfuture quantum computer could\nturn those into spending keys.\nShare it only with software\nyou trust.\n\nNext: as a QR code.",
                 record.name,
                 network.name(),
                 acct,

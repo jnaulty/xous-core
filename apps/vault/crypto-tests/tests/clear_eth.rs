@@ -493,7 +493,7 @@ fn review_send_eth_plain() {
     assert!(r.badges.contains(&Badge::RecipientNotSelf));
     // An ordinary send: the recipient badge is shown, but a plain yes/no is
     // enough (a typed word on every send trains typing it by habit).
-    assert!(text.starts_with("i Recipient is not your account\n"), "{}", text);
+    assert!(text.starts_with("Note: Recipient is not your account\n"), "{}", text);
     assert_eq!(policy::confirmation(&r, policy::BlindSign::Off), policy::Confirm::YesNo);
 }
 

@@ -705,7 +705,7 @@ pub fn render(r: &PsbtReview, network: BtcNetwork) -> String {
     let format_btc = |v: u64| format!("{} BTC", super::units::format_sats_as_btc(v));
     let mut s = String::new();
     for w in &r.warnings {
-        s.push_str(&format!("[!] {}\n", w));
+        s.push_str(&format!("WARNING: {}\n", w));
     }
     if !r.warnings.is_empty() {
         s.push('\n');

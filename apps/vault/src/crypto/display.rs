@@ -157,8 +157,8 @@ pub fn paginate(title: &str, text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Is this review line a warning/info badge ("[!] ..." / "i ...")?
-fn is_badge_line(l: &str) -> bool { l.starts_with("[!] ") || l.starts_with("i ") }
+/// Is this review line a warning/info badge ("WARNING: ..." / "Note: ...")?
+fn is_badge_line(l: &str) -> bool { l.starts_with("WARNING: ") || l.starts_with("Note: ") }
 
 /// Review screen text with the badges first: the leading badge lines of
 /// `body` (as `clear::render` and the PSBT review emit them), then `header`
@@ -329,8 +329,8 @@ mod tests {
 
     #[test]
     fn test_badges_first() {
-        let out = badges_first("HEADER\nhost text\n\n", "[!] UNLIMITED approval\ni info\nChain\nfield\n");
-        assert_eq!(out, "[!] UNLIMITED approval\ni info\n\nHEADER\nhost text\n\nChain\nfield\n");
+        let out = badges_first("HEADER\nhost text\n\n", "WARNING: UNLIMITED approval\nNote: info\nChain\nfield\n");
+        assert_eq!(out, "WARNING: UNLIMITED approval\nNote: info\n\nHEADER\nhost text\n\nChain\nfield\n");
         assert_eq!(badges_first("H\n", "Chain\n"), "H\nChain\n");
     }
 

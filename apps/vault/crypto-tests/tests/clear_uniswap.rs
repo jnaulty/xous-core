@@ -504,7 +504,7 @@ fn usdc_to_eth_with_permit_fee_and_unwrap() {
     assert!(r.review.badges.contains(&Badge::UnlimitedApproval));
     assert!(!r.review.badges.contains(&Badge::PaysThirdParty), "a <=1% fee is not a payment warning");
     assert!(r.review.badges.contains(&Badge::Fee("0.25%".into())));
-    assert!(r.text.contains("\ni Pays a 0.25% fee to a third party\n"), "{}", r.text);
+    assert!(r.text.contains("\nNote: Pays a 0.25% fee to a third party\n"), "{}", r.text);
     assert!(r.review.badges.contains(&Badge::Upgradeable), "USDC");
     assert!(!r.review.badges.contains(&Badge::ThirdPartySpender));
     assert_eq!(policy::confirmation(&r.review, policy::BlindSign::Off), policy::Confirm::Typed("yes"));

@@ -1190,8 +1190,8 @@ pub fn install_screen(p: &VerifiedPack, plan: &InstallPlan, now: Option<u64>) ->
     s.push_str(&format!("Issued: {}\n", &super::format_utc(h.issued_at)[..10]));
     s.push_str(&format!("Expires: {}\n", &super::format_utc(h.expires_at)[..10]));
     match freshness(h.expires_at, now) {
-        Freshness::Old { days } => s.push_str(&format!("[!] OLD PACK: expired {} days ago\n", days)),
-        Freshness::ClockUnknown => s.push_str("[!] Device clock not set\n"),
+        Freshness::Old { days } => s.push_str(&format!("WARNING: OLD PACK: expired {} days ago\n", days)),
+        Freshness::ClockUnknown => s.push_str("WARNING: Device clock not set\n"),
         _ => {}
     }
     let n = p.entries.len();

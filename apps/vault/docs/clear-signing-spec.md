@@ -54,7 +54,7 @@ Everything under `clear/` is pure (no Xous deps) so `crypto-tests` can `#[path]`
 ```rust
 pub enum Coverage { Full, Generic, Blind }
 
-pub enum Badge {                      // rendered as "[!] TEXT" lines at the top of page 1
+pub enum Badge {                      // rendered as "WARNING: TEXT" lines at the top of page 1
     UnlimitedApproval, RecipientNotSelf, UnknownContract, UnknownToken,
     Upgradeable, LongLived { days: u32 }, SponsoredGas, UnknownChain(u64),
     ValueToContract, ZeroAddress, SelfIsContract /* `to` == token itself */,
@@ -113,7 +113,7 @@ Example: unlimited ERC-20 approval to Permit2 (illustrative values).
 
 ```text
 Approve token (1/2)
-[!] UNLIMITED APPROVAL
+WARNING: UNLIMITED APPROVAL
 Ethereum · chain 1
 Token: USDC [built-in]
 0xA0b86991c6218b36c1d19D4a2e9Eb0cE
@@ -147,7 +147,7 @@ Amount: 1,250.00 USDC
 To:
 0x8ba1f109551bD432803012645Ac136dd
 d64DBA72
-i Recipient is not your account
+Note: Recipient is not your account
 Max fee: 0.0009 ETH (15 gwei)
 Fully decoded
 ```
@@ -172,8 +172,8 @@ The generic listing's 24-field cap stays, but over-cap now means Coverage = Blin
 
 ```text
 Permit2 signature (1/2)
-[!] UNLIMITED APPROVAL
-[!] Valid for 30 days
+WARNING: UNLIMITED APPROVAL
+WARNING: Valid for 30 days
 Ethereum · chain 1
 Lets spender move your token
 without another signature.
@@ -267,7 +267,7 @@ Example (Cetus swap called without a pack; object IDs illustrative):
 
 ```text
 Sui transaction (1/5)
-[!] UNKNOWN CONTRACT (generic view)
+WARNING: UNKNOWN CONTRACT (generic view)
 Network: mainnet (ValidDuring)
 Sender: your account
 4 commands
@@ -357,7 +357,7 @@ Fully decoded
 | Generic (Sui) | typed `yes` | typed `yes` |
 | Blind | **refuse** → host error `blind_sign_disabled`; device shows "Blind signing is off. Enable in Settings > Wallet > Blind signing." | blind screen below, then typed `blind` |
 
-Owner decision 2026-12-09: `RecipientNotSelf` is shown (as an "i" line) but no longer forces the typed word by itself. Every ordinary send to someone else carries it, so a typed `yes` on every send trained users to type it by habit. A send that is actually dangerous carries another badge that still does (e.g. the whole gas coin to an unknown address: `WholeGasCoin`; the zero address: `ZeroAddress`; a router call paying swap output or a share above 1% to a third party: `PaysThirdParty`).
+Owner decision 2026-12-09: `RecipientNotSelf` is shown (as a "Note:" line) but no longer forces the typed word by itself. Every ordinary send to someone else carries it, so a typed `yes` on every send trained users to type it by habit. A send that is actually dangerous carries another badge that still does (e.g. the whole gas coin to an unknown address: `WholeGasCoin`; the zero address: `ZeroAddress`; a router call paying swap output or a share above 1% to a third party: `PaysThirdParty`).
 
 Setting: pref key `crypto.blind_sign` in `vault.prefs` (values `off` / `on`). Enabling requires the vault password and a warning screen. DECISION D1: persistent (Ledger-style) vs auto-off after one use / 1 hour.
 
@@ -365,9 +365,9 @@ Blind screen (ETH):
 
 ```text
 BLIND SIGNING (1/2)
-[!] Device cannot decode this call.
-[!] Approve only if you can verify
-[!] the digest on a second screen.
+WARNING: Device cannot decode this call.
+WARNING: Approve only if you can verify
+WARNING: the digest on a second screen.
 Ethereum · chain 1
 To (unknown contract):
 0x111111125421cA6dc452d289314280a0
@@ -614,13 +614,13 @@ are DISPLAYED. They cannot sign.
 
 ### 2.7 Rendering with a pack entry
 
-Header gets `Pack: vault #42` and protocol name; flags render badges (`UPGRADEABLE` → `[!] Upgradeable contract (proxy)`). Fields are rendered in record order, then "Other arguments" for any param not covered. EVM nested calldata (`multicall(bytes[])`) is decoded only for an inner call that itself matches a built-in or pack entry with the **same** `to`; any undecodable inner call makes the whole tx Blind.
+Header gets `Pack: vault #42` and protocol name; flags render badges (`UPGRADEABLE` → `WARNING: Upgradeable contract (proxy)`). Fields are rendered in record order, then "Other arguments" for any param not covered. EVM nested calldata (`multicall(bytes[])`) is decoded only for an inner call that itself matches a built-in or pack entry with the **same** `to`; any undecodable inner call makes the whole tx Blind.
 
 Example: Aave v3 supply via pack entry (illustrative).
 
 ```text
 Aave v3: Supply (1/2)
-[!] Upgradeable contract (proxy)
+WARNING: Upgradeable contract (proxy)
 Pack: vault #42 (exp 2027-02-26)
 Ethereum · chain 1
 Pool:
@@ -934,7 +934,7 @@ Constants: recipient `address(1)` = MSG_SENDER → "you"; `address(2)` = ADDRESS
 > **As implemented (phase 2b, 2026-12-02).** Table re-checked against the verified sources (§2.8 note). Changes from the table above:
 > - `0x10` V4_SWAP on v2 is **decoded** (owner decision D11), v4 actions `0x06`–`0x09`, `0x0b`, `0x0c`, `0x0e`–`0x10`; every other action (liquidity, DONATE, SETTLE_PAIR, TAKE_PAIR, CLOSE_CURRENCY, CLEAR_OR_TAKE, SWEEP, WRAP, UNWRAP, 6909) reverts in `V4Router` and is Blind.
 > - Exact input shapes: `SWEEP` is `(address, address, uint160)` and `PERMIT2_TRANSFER_FROM` `(address, address, uint160)` (wider values → Blind); `PERMIT2_PERMIT` is `abi.encode(PermitSingle, bytes)` (static struct inline), `PERMIT2_PERMIT_BATCH` `abi.encode(PermitBatch, bytes)`, `PERMIT2_TRANSFER_FROM_BATCH` `abi.encode(AllowanceTransferDetails[])`, `BALANCE_CHECK_ERC20` `(address owner, address token, uint256 min)`; v4 swap params are `abi.encode(struct)` (leading offset), settle/take params are flat tuples.
-> - `PAY_PORTION`: `bips > 10000` → Blind (reverts on both); `bips == 0` → Blind on v1.2 only (v2 accepts it). Owner decision 2026-12-02: a `PAY_PORTION` or v4 `TAKE_PORTION` of ≤ 1% (100 bips) to a non-zero third party is headed "Fee: x% of …" with an informational `Fee` badge (rendered "i …", no typed confirmation); above 1% the recipient gets `PaysThirdParty`, a warning that forces the typed `yes` (since 2026-12-09; before that it was `RecipientNotSelf`). Swap output delivered to a third party gets the same badge. The share is already excluded from "You receive (at least)".
+> - `PAY_PORTION`: `bips > 10000` → Blind (reverts on both); `bips == 0` → Blind on v1.2 only (v2 accepts it). Owner decision 2026-12-02: a `PAY_PORTION` or v4 `TAKE_PORTION` of ≤ 1% (100 bips) to a non-zero third party is headed "Fee: x% of …" with an informational `Fee` badge (rendered "Note: …", no typed confirmation); above 1% the recipient gets `PaysThirdParty`, a warning that forces the typed `yes` (since 2026-12-09; before that it was `RecipientNotSelf`). Swap output delivered to a third party gets the same badge. The share is already excluded from "You receive (at least)".
 > - Outer calldata (owner decision 2026-12-02): exactly one appended 22-byte frontend tag starting `"unix"` (seen on mainnet; ms timestamp + 10 bytes) is stripped and shown as "Extra data: 22-byte frontend tag, ignored by the router". Any other trailing bytes stay Blind. Note: 0.3% of sampled UR v2 txs carry it; its origin is unidentified (not in the app.uniswap.org bundle).
 > - V2 `amountIn == 0` is ALREADY_PAID ("amount already sent to the pool"); V3 exact-output paths are reversed (output token first) and shown input-first; v3 paths must be exactly `20 + 23k` bytes (the router ignores a partial trailing hop).
 > - `0x11`–`0x14` (v2) and all NFT commands / `APPROVE_ERC20` (v1.2) stay Blind.

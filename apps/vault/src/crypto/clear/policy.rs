@@ -93,7 +93,7 @@ mod tests {
         r.badge(Badge::RecipientNotSelf);
         assert!(!r.needs_typed_confirm());
         assert_eq!(confirmation(&r, BlindSign::Off), Confirm::YesNo);
-        assert!(super::super::render(&r).starts_with("i Recipient is not your account\n"));
+        assert!(super::super::render(&r).starts_with("Note: Recipient is not your account\n"));
 
         r.badge(Badge::WholeGasCoin);
         assert_eq!(confirmation(&r, BlindSign::Off), Confirm::Typed("yes"));

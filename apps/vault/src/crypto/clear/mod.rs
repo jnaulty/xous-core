@@ -49,8 +49,8 @@ impl Coverage {
     }
 }
 
-/// Risk flags, rendered as "[!] TEXT" lines at the top of the first page
-/// (informational ones as "i TEXT").
+/// Risk flags, rendered as "WARNING: TEXT" lines at the top of the first page
+/// (informational ones as "Note: TEXT").
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Badge {
     UnlimitedApproval,
@@ -310,7 +310,7 @@ pub fn render(r: &Review) -> String {
     badges.sort_by_key(|b| b.severity());
     for b in badges {
         // Informational badges (no typed confirmation) get a plain marker.
-        out.push_str(if b.is_warning() { "[!] " } else { "i " });
+        out.push_str(if b.is_warning() { "WARNING: " } else { "Note: " });
         out.push_str(&b.text());
         out.push('\n');
     }
