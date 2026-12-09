@@ -491,7 +491,10 @@ fn review_send_eth_plain() {
     assert!(!r.badges.iter().any(|b| matches!(b, Badge::HighFee(_) | Badge::FeeVsValue(_))), "{:?}", r.badges);
     assert!(!text.contains("ERC-8213"), "no calldata, no calldata digest");
     assert!(r.badges.contains(&Badge::RecipientNotSelf));
-    assert_eq!(policy::confirmation(&r, policy::BlindSign::Off), policy::Confirm::Typed("yes"));
+    // An ordinary send: the recipient badge is shown, but a plain yes/no is
+    // enough (a typed word on every send trains typing it by habit).
+    assert!(text.starts_with("i Recipient is not your account\n"), "{}", text);
+    assert_eq!(policy::confirmation(&r, policy::BlindSign::Off), policy::Confirm::YesNo);
 }
 
 // ---------------------------------------------------------------- EIP-712

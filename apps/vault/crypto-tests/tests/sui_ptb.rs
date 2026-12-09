@@ -104,6 +104,9 @@ fn sui_transfer_to_other() {
     println!("{}", clear::pages(&r).join("\n----\n"));
     assert_eq!(r.coverage, Coverage::Full);
     assert_eq!(r.badges, vec![Badge::RecipientNotSelf]);
+    // An ordinary send needs only yes/no; the badge is still shown.
+    assert!(!r.needs_typed_confirm());
+    assert!(t.starts_with("i Recipient is not your account\n"), "{}", t);
     assert!(t.contains("Sender: your account #0"));
     assert!(t.contains("-> #1.0: 1.5 SUI"));
     assert!(t.contains(&OTHER.to_string()));
@@ -327,6 +330,16 @@ fn whole_gas_coin_by_value() {
     println!("{}", t);
     assert!(r.badges.contains(&Badge::WholeGasCoin));
     assert!(r.badges.contains(&Badge::RecipientNotSelf));
+    // The drainer shape (whole gas coin to an unknown address) still needs
+    // the typed word, through WholeGasCoin.
+    assert!(r.needs_typed_confirm());
+    assert_eq!(
+        vault_crypto_tests::crypto::clear::policy::confirmation(
+            &r,
+            vault_crypto_tests::crypto::clear::policy::BlindSign::Off
+        ),
+        vault_crypto_tests::crypto::clear::policy::Confirm::Typed("yes")
+    );
     assert!(t.contains("up to 2 SUI, entire"), "{}", t);
     assert!(t.contains(&id(0xa0).to_string()), "gas coin id listed");
 }

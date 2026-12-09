@@ -83,4 +83,29 @@ mod tests {
         assert_eq!(BlindSign::from_pref(None), BlindSign::Off);
         assert_eq!(BlindSign::from_pref(Some("garbage")), BlindSign::Off);
     }
+
+    /// A plain send to someone else is shown but needs only yes/no; the
+    /// drainer shape (whole gas coin to an unknown address) still needs the
+    /// typed word.
+    #[test]
+    fn test_recipient_not_self_alone_is_yes_no() {
+        let mut r = Review::new("t", "c");
+        r.badge(Badge::RecipientNotSelf);
+        assert!(!r.needs_typed_confirm());
+        assert_eq!(confirmation(&r, BlindSign::Off), Confirm::YesNo);
+        assert!(super::super::render(&r).starts_with("i Recipient is not your account\n"));
+
+        r.badge(Badge::WholeGasCoin);
+        assert_eq!(confirmation(&r, BlindSign::Off), Confirm::Typed("yes"));
+
+        let mut r = Review::new("t", "c");
+        r.badge(Badge::RecipientNotSelf);
+        r.coverage = Coverage::Generic;
+        assert_eq!(confirmation(&r, BlindSign::Off), Confirm::Typed("yes"));
+
+        let mut r = Review::new("t", "c");
+        r.badge(Badge::RecipientNotSelf);
+        r.badge(Badge::ZeroAddress);
+        assert_eq!(confirmation(&r, BlindSign::Off), Confirm::Typed("yes"));
+    }
 }
