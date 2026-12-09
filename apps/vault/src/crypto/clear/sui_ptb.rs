@@ -520,15 +520,25 @@ impl<'a> Analyzer<'a> {
 
     // --- identity -------------------------------------------------------
 
-    fn own_index(&self, a: &Address) -> Option<usize> { self.own.iter().position(|x| x == a) }
+    fn is_own(&self, a: &Address) -> bool { self.own.contains(a) }
 
-    fn is_own(&self, a: &Address) -> bool { self.own_index(a).is_some() }
+    /// "your account" / "your post-quantum account" for own addresses. No
+    /// number: the cached list spans every wallet on the device, so a
+    /// position in it would not match the account number shown elsewhere
+    /// (e.g. "Account 0" in the extension).
+    fn own_label(&self, a: &Address) -> &'static str {
+        if self.own_pq.contains(a) { "your post-quantum account" } else { "your account" }
+    }
 
-    /// "you (account #n)" for own addresses, the full address otherwise.
+    /// "you" (or "you (post-quantum account)") for own addresses, the full
+    /// address otherwise.
     fn who(&self, a: &Address) -> String {
-        match self.own_index(a) {
-            Some(n) => format!("you (account #{})", n),
-            None => a.to_string(),
+        if !self.is_own(a) {
+            a.to_string()
+        } else if self.own_pq.contains(a) {
+            "you (post-quantum account)".into()
+        } else {
+            "you".into()
         }
     }
 
@@ -2375,12 +2385,11 @@ impl<'a> Analyzer<'a> {
 
         // Header: sender, expiry, withdrawals, command count.
         let mut head = Vec::new();
-        match self.own_index(&tx.sender) {
-            Some(n) => head.push(format!("Sender: your account #{}", n)),
-            None => {
-                self.review.badge(Badge::NotYourAccount);
-                head.push("Sender: NOT a cached account".into());
-            }
+        if self.is_own(&tx.sender) {
+            head.push(format!("Sender: {}", self.own_label(&tx.sender)));
+        } else {
+            self.review.badge(Badge::NotYourAccount);
+            head.push("Sender: NOT a cached account".into());
         }
         head.push(tx.sender.to_string());
         match &tx.expiration {
@@ -2414,11 +2423,11 @@ impl<'a> Analyzer<'a> {
         self.review.fee.push(Field::new("Gas price", format!("{} MIST", gp.price)));
         if gp.owner != tx.sender {
             self.review.badge(Badge::SponsoredGas);
-            match self.own_index(&gp.owner) {
-                Some(n) => {
-                    self.review.fee.push(Field::new("Gas owner", format!("SPONSOR: your account #{}", n)))
-                }
-                None => self.review.fee.push(Field::new("Gas owner", "SPONSOR")),
+            if self.is_own(&gp.owner) {
+                let l = format!("SPONSOR: {}", self.own_label(&gp.owner));
+                self.review.fee.push(Field::new("Gas owner", l));
+            } else {
+                self.review.fee.push(Field::new("Gas owner", "SPONSOR"));
             }
             self.review.fee.push(Field::new("", gp.owner.to_string()));
         } else {

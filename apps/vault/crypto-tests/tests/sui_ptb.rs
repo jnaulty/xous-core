@@ -107,7 +107,7 @@ fn sui_transfer_to_other() {
     // An ordinary send needs only yes/no; the badge is still shown.
     assert!(!r.needs_typed_confirm());
     assert!(t.starts_with("i Recipient is not your account\n"), "{}", t);
-    assert!(t.contains("Sender: your account #0"));
+    assert!(t.contains("Sender: your account\n"));
     assert!(t.contains("-> #1.0: 1.5 SUI"));
     assert!(t.contains(&OTHER.to_string()));
     assert!(t.contains("Leaving your account:\n  1.5 SUI\n"), "{}", t);
@@ -131,7 +131,7 @@ fn sui_transfer_to_self_and_unverified_gas() {
     let r = review(&tx, &[]);
     let t = text(&r);
     assert!(r.badges.is_empty(), "{:?}", r.badges);
-    assert!(t.contains("-> you (account #1)"));
+    assert!(t.contains("-> you\n"));
     assert!(t.contains("Nothing leaves your account"));
     assert!(t.contains("balance not verified"));
     assert_eq!(r.coverage, Coverage::Full);
@@ -249,7 +249,7 @@ fn generic_cetus_style_swap() {
     assert!(t.contains("-> into pool_script_v2::swap_a2b"));
     assert!(t.contains("pure (1 bytes): 01"));
     assert!(t.contains("Leaving your account:\n  10 SUI\n"), "{}", t);
-    assert!(t.contains("-> you (account #0)"));
+    assert!(t.contains("-> you\n"));
     assert!(t.contains("Generic view"));
 }
 
@@ -342,6 +342,35 @@ fn whole_gas_coin_by_value() {
     );
     assert!(t.contains("up to 2 SUI, entire"), "{}", t);
     assert!(t.contains(&id(0xa0).to_string()), "gas coin id listed");
+}
+
+/// Own addresses are "you" / "your account", never a number: the cached
+/// list spans every wallet on the device, so a position in it would not
+/// match "Account 0" in the extension. A post-quantum sender says so.
+#[test]
+fn own_accounts_have_no_number() {
+    let (mut b, gas) = builder(ME2);
+    let amt = b.pure(&5u64);
+    let g = b.gas();
+    let parts = b.split_coins(g, vec![amt]);
+    let to = b.pure(&ME);
+    b.transfer_objects(parts, to);
+    let tx = b.try_build().unwrap();
+    let r = review(&tx, &[&gas]);
+    let t = text(&r);
+    assert!(t.contains("Sender: your account\n"), "{}", t);
+    assert!(t.contains("-> you\n"), "{}", t);
+    assert!(!t.contains("account #"), "{}", t);
+
+    let bytes = bcs::to_bytes(&tx).unwrap();
+    let addrs = own();
+    let pq = [ME2];
+    let mut ctx = SuiContext::new(&addrs);
+    ctx.own_pq = &pq;
+    let r = review_sui_tx(&bytes, &[bcs_of(&gas)], &ctx).unwrap();
+    let t = text(&r);
+    assert!(t.contains("Sender: your post-quantum account\n"), "{}", t);
+    assert!(t.contains("-> you\n"), "{}", t);
 }
 
 #[test]

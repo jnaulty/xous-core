@@ -210,7 +210,7 @@ pub enum Format {
         decimals: u8,
         symbol: String,
     },
-    /// Sui address: "you (account #n)" or the full address.
+    /// Sui address: "you" or the full address.
     Address,
     ObjectId,
     /// Amount of the coin / balance passed in this argument (from coin flow).

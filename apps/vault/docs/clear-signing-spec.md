@@ -269,7 +269,7 @@ Example (Cetus swap called without a pack; object IDs illustrative):
 Sui transaction (1/5)
 !! UNKNOWN CONTRACT (generic view)
 Network: mainnet (ValidDuring)
-Sender: your account #0
+Sender: your account
 4 commands
 #1 SplitCoins(GasCoin)
    -> 10.000000000 SUI
@@ -336,7 +336,7 @@ Stake example:
 ```text
 Stake SUI
 Network: not bound in tx
-Sender: your account #0
+Sender: your account
 #1 SplitCoins(GasCoin)
    -> 25.000000000 SUI
 #2 0x3::sui_system::
@@ -404,7 +404,7 @@ Digest definitions: see §6.5 (ERC-8213). Sui blind (Publish/Upgrade/unsupported
 
 New errors: `unsupported_tx_type`, `refused_7702`, `non_canonical`, `fee_too_high`, `object_mismatch`, `sender_mismatch`, `blind_sign_disabled`, `unsupported_tx_kind`.
 
-**Account cache.** "Recipient is self" and "Sender is your account #n" must be decided before the password prompt (review happens first). After any successful unlock, store public addresses per wallet fingerprint/account in `vault.prefs` (`crypto.addr.<fp8>.<chain>.<acct>`; public data, PDDB-encrypted at rest). Sui `sender` not in cache → review shows "Sender: NOT a cached account" and signing re-checks after unlock (`sender_mismatch` → no signature). DECISION D6: alternatively unlock before review.
+**Account cache.** "Recipient is self" and "Sender is your account" must be decided before the password prompt (review happens first). After any successful unlock, store public addresses per wallet fingerprint/account in `vault.prefs` (`crypto.addr.<fp8>.<chain>.<acct>`; public data, PDDB-encrypted at rest). Sui `sender` not in cache → review shows "Sender: NOT a cached account" and signing re-checks after unlock (`sender_mismatch` → no signature). DECISION D6: alternatively unlock before review.
 
 BTC PSBT signing is **not** needed for any phase-1/2 clear-signing flow (Hashi deposits are ordinary BTC sends, §5.6) and is deferred (DECISION D8).
 
@@ -628,7 +628,7 @@ Pool:
 0B4fA4E2
 Asset: USDC [built-in]
 Amount: 5,000.00 USDC
-On behalf of: your account #0
+On behalf of: you
 Referral code: 0
 Fully decoded
 ```

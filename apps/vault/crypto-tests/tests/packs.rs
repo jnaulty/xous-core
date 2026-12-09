@@ -301,7 +301,7 @@ fn hashi_deposit_is_fully_decoded() {
         let btc = format!("{}.{:08}", amount / 100_000_000, amount % 100_000_000);
         let btc = btc.trim_end_matches('0').trim_end_matches('.').to_string();
         assert!(t.contains(&format!("Amount: {} BTC", btc)), "{} BTC missing:\n{}", btc, t);
-        assert!(t.contains("Mint hBTC to: you (account #0)"), "{}", t);
+        assert!(t.contains("Mint hBTC to: you\n"), "{}", t);
         assert!(!r.badges.contains(&Badge::RecipientNotSelf));
         assert_fits(&r);
 
@@ -337,7 +337,7 @@ fn hashi_deposit_is_fully_decoded() {
         other.sui = [0x22; 32];
         let r = review_dep(&tx, &[mint, Address::new([0x22; 32])], &[], &set, Some(NOW), &[other]);
         assert!(r.badges.iter().any(|b| matches!(b, Badge::HashiDepositMismatch(w) if w.contains("recipient"))), "{:?}", r.badges);
-        assert!(flat(&r).contains("you (account #1)"), "{}", text(&r));
+        assert!(text(&r).contains("Mint hBTC to: you\n"), "{}", text(&r));
         assert_fits(&r);
         // A record for another outpoint does not apply.
         let mut other = signed.clone();
