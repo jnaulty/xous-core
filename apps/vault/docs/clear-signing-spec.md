@@ -54,7 +54,7 @@ Everything under `clear/` is pure (no Xous deps) so `crypto-tests` can `#[path]`
 ```rust
 pub enum Coverage { Full, Generic, Blind }
 
-pub enum Badge {                      // rendered as "!! TEXT" lines at the top of page 1
+pub enum Badge {                      // rendered as "[!] TEXT" lines at the top of page 1
     UnlimitedApproval, RecipientNotSelf, UnknownContract, UnknownToken,
     Upgradeable, LongLived { days: u32 }, SponsoredGas, UnknownChain(u64),
     ValueToContract, ZeroAddress, SelfIsContract /* `to` == token itself */,
@@ -113,7 +113,7 @@ Example: unlimited ERC-20 approval to Permit2 (illustrative values).
 
 ```text
 Approve token (1/2)
-!! UNLIMITED APPROVAL
+[!] UNLIMITED APPROVAL
 Ethereum · chain 1
 Token: USDC [built-in]
 0xA0b86991c6218b36c1d19D4a2e9Eb0cE
@@ -172,8 +172,8 @@ The generic listing's 24-field cap stays, but over-cap now means Coverage = Blin
 
 ```text
 Permit2 signature (1/2)
-!! UNLIMITED APPROVAL
-!! Valid for 30 days
+[!] UNLIMITED APPROVAL
+[!] Valid for 30 days
 Ethereum · chain 1
 Lets spender move your token
 without another signature.
@@ -267,7 +267,7 @@ Example (Cetus swap called without a pack; object IDs illustrative):
 
 ```text
 Sui transaction (1/5)
-!! UNKNOWN CONTRACT (generic view)
+[!] UNKNOWN CONTRACT (generic view)
 Network: mainnet (ValidDuring)
 Sender: your account
 4 commands
@@ -365,9 +365,9 @@ Blind screen (ETH):
 
 ```text
 BLIND SIGNING (1/2)
-!! Device cannot decode this call.
-!! Approve only if you can verify
-!! the digest on a second screen.
+[!] Device cannot decode this call.
+[!] Approve only if you can verify
+[!] the digest on a second screen.
 Ethereum · chain 1
 To (unknown contract):
 0x111111125421cA6dc452d289314280a0
@@ -614,13 +614,13 @@ are DISPLAYED. They cannot sign.
 
 ### 2.7 Rendering with a pack entry
 
-Header gets `Pack: vault #42` and protocol name; flags render badges (`UPGRADEABLE` → `!! Upgradeable contract (proxy)`). Fields are rendered in record order, then "Other arguments" for any param not covered. EVM nested calldata (`multicall(bytes[])`) is decoded only for an inner call that itself matches a built-in or pack entry with the **same** `to`; any undecodable inner call makes the whole tx Blind.
+Header gets `Pack: vault #42` and protocol name; flags render badges (`UPGRADEABLE` → `[!] Upgradeable contract (proxy)`). Fields are rendered in record order, then "Other arguments" for any param not covered. EVM nested calldata (`multicall(bytes[])`) is decoded only for an inner call that itself matches a built-in or pack entry with the **same** `to`; any undecodable inner call makes the whole tx Blind.
 
 Example: Aave v3 supply via pack entry (illustrative).
 
 ```text
 Aave v3: Supply (1/2)
-!! Upgradeable contract (proxy)
+[!] Upgradeable contract (proxy)
 Pack: vault #42 (exp 2027-02-26)
 Ethereum · chain 1
 Pool:

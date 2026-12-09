@@ -2831,8 +2831,8 @@ impl<'a> ActionManager<'a> {
             }
         };
         let old = match d.old_days {
-            Some(0) => "\n!! Device clock unset: pack age\nunknown.".to_string(),
-            Some(n) => format!("\n!! OLD PACK: expired {} days ago.", n),
+            Some(0) => "\n[!] Device clock unset: pack age\nunknown.".to_string(),
+            Some(n) => format!("\n[!] OLD PACK: expired {} days ago.", n),
             None => String::new(),
         };
         if let Err(o) = self.bridge_paged(
@@ -2913,7 +2913,7 @@ impl<'a> ActionManager<'a> {
         if let Err(o) = self.bridge_paged(
             "Share xpub",
             &format!(
-                "{}Share extended public key?\n\nNetwork: {}\nAccount {}, path {}\nFingerprint: {}\n\n{}\n\n!! Anyone with it can see every\naddress and balance of this\naccount, past and future.\nIt cannot spend today, but it\nreveals every public key: a\nfuture quantum computer could\nturn those into spending keys.\nShare it only with software\nyou trust.",
+                "{}Share extended public key?\n\nNetwork: {}\nAccount {}, path {}\nFingerprint: {}\n\n{}\n\n[!] Anyone with it can see every\naddress and balance of this\naccount, past and future.\nIt cannot spend today, but it\nreveals every public key: a\nfuture quantum computer could\nturn those into spending keys.\nShare it only with software\nyou trust.",
                 header,
                 network.name(),
                 acct,
@@ -3054,8 +3054,8 @@ impl<'a> ActionManager<'a> {
             }
         };
         let old = match d.old_days {
-            Some(0) => "\n!! Device clock unset: pack age\nunknown.".to_string(),
-            Some(n) => format!("\n!! OLD PACK: expired {} days ago.\nKeys may be out of date.", n),
+            Some(0) => "\n[!] Device clock unset: pack age\nunknown.".to_string(),
+            Some(n) => format!("\n[!] OLD PACK: expired {} days ago.\nKeys may be out of date.", n),
             None => String::new(),
         };
         self.show_paged(
@@ -3097,7 +3097,7 @@ impl<'a> ActionManager<'a> {
         self.show_paged(
             "Watch-only export",
             &format!(
-                "Wallet: {}\nNetwork: {}\nAccount {}, path {}\nFingerprint: {}\n\nExtended public key:\n{}\n\nReceive descriptor:\n{}\n\n!! Anyone with it can see every\naddress and balance of this\naccount, past and future.\nIt cannot spend today, but it\nreveals every public key: a\nfuture quantum computer could\nturn those into spending keys.\nShare it only with software\nyou trust.\n\nNext: as a QR code.",
+                "Wallet: {}\nNetwork: {}\nAccount {}, path {}\nFingerprint: {}\n\nExtended public key:\n{}\n\nReceive descriptor:\n{}\n\n[!] Anyone with it can see every\naddress and balance of this\naccount, past and future.\nIt cannot spend today, but it\nreveals every public key: a\nfuture quantum computer could\nturn those into spending keys.\nShare it only with software\nyou trust.\n\nNext: as a QR code.",
                 record.name,
                 network.name(),
                 acct,
@@ -4727,6 +4727,9 @@ networks.",
             self.yes_no_approval("Approve this request?")
         };
         if !approved {
+            if needs_typed_yes {
+                self.bridge_typed_rejected("yes");
+            }
             return Outcome::Rejected;
         }
 
@@ -4866,10 +4869,24 @@ networks.",
         )?;
         let approved = match confirm {
             Confirm::YesNo => self.yes_no_approval("Approve this request?"),
-            Confirm::Typed(word) => self.typed_confirmation(word),
+            Confirm::Typed(word) => {
+                let ok = self.typed_confirmation(word);
+                if !ok {
+                    self.bridge_typed_rejected(word);
+                }
+                ok
+            }
             Confirm::RefuseBlindOff => false,
         };
         if approved { Ok(()) } else { Err(Outcome::Rejected) }
+    }
+
+    /// After a wallet-bridge typed confirmation was not given (wrong word,
+    /// "no", or cancelled): say plainly that nothing was signed, so the user
+    /// isn't left wondering whether the mistyped answer counted.
+    #[cfg(feature = "crypto-wallet")]
+    fn bridge_typed_rejected(&self, word: &str) {
+        self.bridge_note(&format!("Not signed.\n(You did not type '{}'.)", word));
     }
 
     /// Ask the user to type `word` (after reviewing every page).
@@ -5147,6 +5164,9 @@ networks.",
             self.typed_confirmation("yes")
         };
         if !approved {
+            if !rv.warnings.is_empty() {
+                self.bridge_typed_rejected("yes");
+            }
             return Outcome::Rejected;
         }
         let seed = match early_seed {

@@ -1352,7 +1352,7 @@ impl<'a> Analyzer<'a> {
             matches!(e.kind, Fw::AliasEnable | Fw::AliasAdd | Fw::AliasRemove | Fw::AliasReplaceAll);
         if alias_call && !self.alias_only_ptb() {
             self.review.badge(Badge::AliasMixed);
-            lines.push("!! With other commands, which".into());
+            lines.push("[!] With other commands, which".into());
             lines.push("may change what it receives.".into());
         }
         match e.kind {
@@ -2195,10 +2195,10 @@ impl<'a> Analyzer<'a> {
         match recipient {
             None => {
                 self.review.badge(Badge::HashiNoRecipient);
-                l.push("!! No recipient: Hashi mints no".into());
+                l.push("[!] No recipient: Hashi mints no".into());
                 l.push("hBTC for this deposit".into());
             }
-            Some(a) if !self.is_own(&Address::new(a)) => l.push("!! hBTC is minted to someone else".into()),
+            Some(a) if !self.is_own(&Address::new(a)) => l.push("[!] hBTC is minted to someone else".into()),
             Some(_) => {}
         }
         let rec = outpoint
@@ -2229,7 +2229,7 @@ impl<'a> Analyzer<'a> {
                     // Signed is not broadcast: the host may have kept it.
                     l.push("(not proof it was broadcast)".into());
                 } else {
-                    l.push("!! Does NOT match the BTC deposit".into());
+                    l.push("[!] Does NOT match the BTC deposit".into());
                     l.push("this device signed:".into());
                     l.extend(why.iter().cloned());
                     self.review.badge(Badge::HashiDepositMismatch(why.join("; ")));

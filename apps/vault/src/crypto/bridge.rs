@@ -634,7 +634,7 @@ pub fn sign_message_review(chain: Chain, btc_format: BtcFormat, message: &[u8]) 
     let shown = match core::str::from_utf8(message) {
         Ok(t) if !t.chars().any(|c| c.is_control() && c != '\n') => {
             if needs_escape(t) {
-                out.push_str("!! Message has non-ASCII or invisible\ncharacters, shown as \\u{..} codes.\n");
+                out.push_str("[!] Message has non-ASCII or invisible\ncharacters, shown as \\u{..} codes.\n");
                 typed = true;
             }
             escape_text(t, true)

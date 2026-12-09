@@ -312,7 +312,7 @@ fn hashi_deposit_is_fully_decoded() {
         // Minting to someone else is flagged.
         let r = review(&tx, &[Address::new([0x11; 32])], &[], &set, Some(NOW));
         assert!(r.badges.contains(&Badge::RecipientNotSelf));
-        assert!(flat(&r).contains("!! hBTC is minted to someone else"));
+        assert!(flat(&r).contains("[!] hBTC is minted to someone else"));
         assert_eq!(confirmation(&r, BlindSign::Off), Confirm::Typed("yes"));
 
         // The device signed this BTC deposit: outpoint, amount and recipient match.
@@ -411,7 +411,7 @@ fn hashi_deposit_check_needs_the_deposit_key_signer() {
     assert_fits(&r);
     // The warnings still apply to such an entry.
     let r = review_dep(&tx, &[Address::new([0x11; 32])], &[], &set, Some(NOW), &[signed]);
-    assert!(flat(&r).contains("!! hBTC is minted to someone else"));
+    assert!(flat(&r).contains("[!] hBTC is minted to someone else"));
 }
 
 #[test]

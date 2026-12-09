@@ -106,7 +106,7 @@ fn wide_origin_cannot_push_badges_off_the_page() {
         "WALLET REQUEST (USB)\nFrom (reported by host, unverified):\n{}\n\nSigning with wallet: Main\n0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266\n\n",
         origin
     );
-    let review = "!! UNLIMITED approval\n!! Unknown spender contract\nEthereum (chain 1)\nApprove token\nToken: USDC\nSpender: 0x1234...\n";
+    let review = "[!] UNLIMITED approval\n[!] Unknown spender contract\nEthereum (chain 1)\nApprove token\nToken: USDC\nSpender: 0x1234...\n";
     let text = badges_first(&header, review);
     let pages = paginate("Approve token", &text);
     for p in &pages {
@@ -116,7 +116,7 @@ fn wide_origin_cannot_push_badges_off_the_page() {
         }
     }
     let first: Vec<&str> = pages[0].lines().collect();
-    assert_eq!(&first[1..3], &["!! UNLIMITED approval", "!! Unknown spender contract"], "{}", pages[0]);
+    assert_eq!(&first[1..3], &["[!] UNLIMITED approval", "[!] Unknown spender contract"], "{}", pages[0]);
     // Nothing is lost: every non-space character appears, in order.
     let strip = |t: &str| t.chars().filter(|c| !c.is_whitespace()).collect::<String>();
     let joined: String = pages.iter().flat_map(|p| p.lines().skip(1)).collect::<Vec<_>>().concat();
@@ -138,10 +138,10 @@ fn non_ascii_rows_fit_in_pixels() {
 #[test]
 fn eip712_field_names_must_be_identifiers() {
     let body = r#"{"v":1,"method":"sign_typed_data","params":{"chain":"eth","typed_data":{
-      "types":{"EIP712Domain":[{"name":"chainId","type":"uint256"}],"M":[{"name":"x\n!! fake","type":"string"}]},
-      "primaryType":"M","domain":{"chainId":1},"message":{"x\n!! fake":"v"}}}}"#;
+      "types":{"EIP712Domain":[{"name":"chainId","type":"uint256"}],"M":[{"name":"x\n[!] fake","type":"string"}]},
+      "primaryType":"M","domain":{"chainId":1},"message":{"x\n[!] fake":"v"}}}}"#;
     assert!(parse_request(body.as_bytes()).unwrap_err().starts_with("bad_typed_data"));
-    let body = body.replace("x\\n!! fake", "x y");
+    let body = body.replace("x\\n[!] fake", "x y");
     assert!(parse_request(body.as_bytes()).unwrap_err().starts_with("bad_typed_data"));
     let body = body.replace("x y", "x_1");
     assert!(parse_request(body.as_bytes()).is_ok());
@@ -270,7 +270,7 @@ fn sign_message_escapes_invisible_text_and_shows_digest_first() {
     let msg = "Sign in to example.org\u{200b}\nNonce: 1\n\u{202e}gro.live";
     let (text, typed) = sign_message_review(Chain::Eth, BtcFormat::Bip322, msg.as_bytes());
     assert!(typed, "non-ASCII text needs a typed yes");
-    assert!(text.starts_with("!! "), "{}", text);
+    assert!(text.starts_with("[!] "), "{}", text);
     assert!(text.contains(r"example.org\u{200b}") && text.contains(r"\u{202e}gro.live"), "{}", text);
     assert!(!text.chars().any(|c| c != '\n' && !(' '..='~').contains(&c)), "{}", text);
     let digest = text.find("EIP-191 digest:").unwrap();
@@ -282,7 +282,7 @@ fn sign_message_escapes_invisible_text_and_shows_digest_first() {
     assert!(text.find("EIP-191 digest:\n0x").unwrap() < text.find("hello").unwrap());
     // Plain ASCII: no badge, no typed yes.
     let (text, typed) = sign_message_review(Chain::Sui, BtcFormat::Bip322, b"hello");
-    assert!(!typed && !text.contains("!!") && text.contains("hello"));
+    assert!(!typed && !text.contains("[!]") && text.contains("hello"));
     // Binary stays hex.
     let (text, _) = sign_message_review(Chain::Btc, BtcFormat::Legacy, &[0, 1, 2]);
     assert!(text.contains("0x000102"));
