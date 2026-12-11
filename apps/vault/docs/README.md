@@ -8,6 +8,7 @@ This directory contains comprehensive documentation for the Vault application in
 2. **[API Reference](api_reference.md)** - Detailed API documentation for public interfaces
 3. **[Implementation Details](implementation.md)** - Data flow, storage formats, and internal mechanics
 4. **[Modification Guide](modification_guide.md)** - Guide for developers making changes or additions to the app
+5. **[Security Model](security-model.md)** - Crypto wallet threat model, best practices for users, provisioners and developers, and the STPA safety evaluation
 
 ## Quick Start
 
