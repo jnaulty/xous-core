@@ -59,6 +59,8 @@ pub enum Badge {                      // rendered as "WARNING: TEXT" lines at th
     Upgradeable, LongLived { days: u32 }, SponsoredGas, UnknownChain(u64),
     ValueToContract, ZeroAddress, SelfIsContract /* `to` == token itself */,
     ExpiredDeadline, NonCanonical, PartialDecode,
+    // Added since; `clear/mod.rs` has the full list. From the 2026-12-24 review:
+    UnknownSpender, NoMinimumOut, UnidentifiedObject,
 }
 
 pub struct Field { pub label: String, pub value: String, pub must_show: bool }
@@ -76,6 +78,8 @@ pub struct Review {
 
 `render()` emits: badges → title/chain → sections → fee → coverage line → digests. `display::paginate` already guarantees fit (34 cols × 13 rows, title row carries `(i/n)`). **Every screen in this spec is laid out under that constraint; the first line of each block is the title row.**
 
+Text from the host (signed messages, EIP-712 strings, the site name) is escaped, and every row of it starts with `| ` when it can fill a row of its own, so it cannot pass for a line of the device such as `WARNING:` or `-- end of message --` (`display::quote_rows`).
+
 ### 1.3 Ethereum transactions
 
 **Input:** unsigned EIP-1559 tx `0x02 ‖ rlp([chain_id, nonce, max_prio, max_fee, gas, to, value, data, access_list])`. Type 0/1 → `unsupported_tx_type` (DECISION D7: add legacy EIP-155?). **Type 4 (EIP-7702) → always refuse** (`refused_7702`: delegating the EOA to code is account takeover). `to` empty (contract creation) → Blind.
@@ -88,17 +92,17 @@ Pre-decode checks (all → reject with error string, no signature): canonical ro
 |---|---|---|---|
 | (empty data) | – | Send ETH: to, value | `ValueToContract` if `to` is a known contract |
 | `transfer(address,uint256)` | `0xa9059cbb` | Send token: token, amount, to | `UnknownToken`, `RecipientNotSelf`†, `SelfIsContract`, `ZeroAddress` |
-| `approve(address,uint256)` | `0x095ea7b3` | Approve: token, spender (+name if known), amount | `UnlimitedApproval` if amount ≥ 2^255; "Revoke" title if 0 |
+| `approve(address,uint256)` | `0x095ea7b3` | Approve: token, spender (+name if known), amount | `UnlimitedApproval` if amount ≥ 2^128 raw units (the amount is shown too unless it is 2^256-1); `UnknownSpender`‡; "Revoke" title if 0 |
 | `transferFrom(address,address,uint256)` | `0x23b872dd` | Move token: from, to, amount | `RecipientNotSelf` |
 | `increaseAllowance(address,uint256)` | `0x39509351` | as approve (additive) | as approve |
 | `permit(address,address,uint256,uint256,uint8,bytes32,bytes32)` EIP-2612 | `0xd505accf` | Submit permit: owner, spender, value, deadline | as approve; `LongLived` if deadline > now+30 d |
 | `permit(address,address,uint256,uint256,bytes)` (USDC, EIP-1271 sig) | `0x9fd5a6cf` | as above | as above |
-| DAI-style `permit(address,address,uint256,uint256,bool,uint8,bytes32,bytes32)` | `0x8fcbaf0c` | Submit permit: holder, spender, allowed=UNLIMITED/revoke, expiry | `UnlimitedApproval` if allowed |
+| DAI-style `permit(address,address,uint256,uint256,bool,uint8,bytes32,bytes32)` | `0x8fcbaf0c` | Submit permit: holder, spender, allowed=UNLIMITED/revoke, expiry | `UnlimitedApproval` if allowed; `UnknownSpender`‡ |
 | WETH `deposit()` | `0xd0e30db0` | Wrap ETH: value | only on known WETH addresses, else generic |
 | WETH `withdraw(uint256)` | `0x2e1a7d4d` | Unwrap WETH: amount | only on known WETH addresses |
 | USDC `transferWithAuthorization` (v,r,s / bytes) | `0xe3ee160e` / `0xcf092995` | Authorised transfer: from, to, value, validAfter, validBefore | `LongLived` |
 | USDC `receiveWithAuthorization` (v,r,s / bytes) | `0xef55bec6` / `0x88b7ab63` | as above | |
-| Permit2 `approve(address,address,uint160,uint48)` | `0x87517c45` | Permit2 allowance: token, spender, amount, expiration | `UnlimitedApproval` if amount = 2^160-1; `LongLived` |
+| Permit2 `approve(address,address,uint160,uint48)` | `0x87517c45` | Permit2 allowance: token, spender, amount, expiration | `UnlimitedApproval` if amount ≥ 2^128 raw units; `UnknownSpender`‡; `LongLived` |
 | Permit2 `permit` single / batch | `0x2b67b570` / `0x2a2d80d1` | as EIP-712 PermitSingle/Batch (§1.4), owner shown | |
 | Permit2 `transferFrom` single / batch | `0x36c78516` / `0x0d58b1db` | Move token via Permit2: from, to, amount, token | `RecipientNotSelf` |
 | Permit2 `permitTransferFrom` single / batch, `permitWitnessTransferFrom` single / batch | `0x30f28b7a` / `0xedd9444b` / `0x137c29fe` / `0xfe8ec1a7` | token(s), amount(s), to, owner, nonce, deadline; witness shown raw | witness forms → Generic fields, still Full only if witness empty |
@@ -108,6 +112,10 @@ Pre-decode checks (all → reject with error string, no signature): canonical ro
 † "Self" = any address of the wallet's accounts cached in `vault.prefs` (see §1.7 "account cache").
 
 Built-in addresses (§6.1) that apply: Permit2 decoders only when `to` = Permit2; WETH only when `to` = WETH9 (chain 1) or a WETH in the built-in table; USDC-specific selectors only when `to` = a built-in USDC. Rules: selector match **and** calldata length/structure must decode exactly (no trailing bytes except ABI-allowed zero padding) else Blind. ERC-20 decoders apply to any `to`; token symbol/decimals only from the built-in table, otherwise `UnknownToken` and raw integer amount ("1500000 raw units, decimals unknown"). `value ≠ 0` on an ERC-20 call → `ValueToContract`.
+
+‡ `UnknownSpender`: the spender is neither the user, nor Permit2, nor in the built-in contract table for that chain (`tokens::is_known_spender`). Raised for any amount except a revoke, and for the signatures of §1.4 as well. The table covers Ethereum and Base; on testnets only Permit2 is known, so other approvals there warn.
+
+A plain ETH send to `0x0` raises `ZeroAddress`.
 
 Example: unlimited ERC-20 approval to Permit2 (illustrative values).
 
@@ -159,7 +167,7 @@ Today `TypedData::warnings()` matches on `primaryType` **name**, which a dapp ch
 | Recogniser | Match condition (all must hold) | Display |
 |---|---|---|
 | EIP-2612 Permit | `encodeType` == `Permit(address owner,address spender,uint256 value,uint256 nonce,uint256 deadline)`; domain has `verifyingContract`, `chainId` | Token = verifyingContract (symbol via table); spender, value/UNLIMITED, deadline (UTC date) |
-| Permit2 PermitSingle | domain `{name:"Permit2", chainId, verifyingContract:<Permit2>}` and type string per §6.3 | token, amount (UNLIMITED if 2^160-1), expiration, spender, sigDeadline |
+| Permit2 PermitSingle | domain `{name:"Permit2", chainId, verifyingContract:<Permit2>}` and type string per §6.3 | token, amount (UNLIMITED if ≥ 2^128 raw units), expiration, spender, sigDeadline. PermitTransferFrom shows "Up to" with the same limit. `UnknownSpender` as in §1.3 |
 | Permit2 PermitBatch | same domain, batch type string | one block per token |
 | Permit2 PermitTransferFrom / Batch | same domain | token, amount, spender, deadline, nonce |
 | Permit2 PermitWitnessTransferFrom | primary type starts `PermitWitnessTransferFrom(` and contains `TokenPermissions permitted,address spender,uint256 nonce,uint256 deadline,` | as above + "Witness (protocol data):" generic dump; Coverage = Full only for witness types a pack knows (phase 2), else Generic |
@@ -232,6 +240,15 @@ Track each `Argument` (`GasCoin`, `Input(i)`, `Result(i)`, `NestedResult(i,j)`) 
 | `Publish` / `Upgrade` | Blind (`UpgradeCap` use shown) |
 
 Final summary page: per coin type, `Leaving: ≥ X` (exact when all inputs verified and every by-value coin has a known amount; otherwise "≥ X, up to entire coin 0x…"), plus `Gas budget`, `Gas owner` (`SponsoredGas` badge if ≠ sender).
+
+Badges added by the 2026-12-24 review:
+
+- `UnidentifiedObject`: an owned object, or a coin made from one, leaves the account and the host did not supply its contents. The review is then `Generic view`, never `Fully decoded`. The gas coin is not included (its amounts come from the split; all of it leaving raises `WholeGasCoin`).
+- `ZeroAddress`: a transfer to `0x0`.
+- `HighFee`: gas budget above 1 SUI, unless someone else pays the gas. Recorded mainnet budgets are at most 0.02 SUI.
+- `PaysThirdParty`, next to `RecipientNotSelf`: a call decoded by a pack names a recipient that is not the user's.
+
+An address of this device that is not the sender is shown as "you (another account)" followed by the full address.
 
 **Why a generic MoveCall is not "blind" on Sui** [V Move object model / I policy]: a Move call can only touch the sender's assets that the PTB passes to it (owned objects by value or `&mut`, `FundsWithdrawal` inputs, the gas coin if passed). The analyzer enumerates all of them, so the user sees the full worst case even without semantics. That's why Sui has a `Generic` coverage level and ETH doesn't. Exception: `TransferObjects` / `MoveCall` taking `GasCoin` by value → the entire gas balance is at stake; flagged.
 
@@ -657,7 +674,7 @@ ERC-7730 cannot express `execute(bytes commands, bytes[] inputs)` [V research §
 > - **Ground truth:** Sourcify-verified sources of the deployed routers (identical on chains 1 and 8453). UR v2 = Uniswap/universal-router tag `2.0.0`, commit `3663f6db6e2fe121753cd2d899699c2dc75dca86` (v4-periphery submodule `444c526b77d804590f0d7bc5a481af5a3277c952`); UR v1.2 = commit `08ec7348b1299410025d3885899314e40ceb66a1` (no tag matches; `v1.2.2` differs).
 > - **Routers:** chain 1 `0x66a9…A8Af` (v2), `0x3fC9…7FAD` (v1.2); chain 8453 `0x6fF5693b99212Da76ad316178A184AB56D299b43` (v2), `0x3fC9…7FAD` (v1.2). Each router's WETH9 and Permit2 immutables were checked in its runtime code. Testnet routers are not listed (Blind there).
 > - **Decoded:** both `execute` overloads (deadline shown, or "none"); `commands.len() == inputs.len()`; ≤ 16 commands in total; every input and v4 action parameter must be the exact canonical ABI encoding (the router's assembly decoding is laxer: dirty bits, masked offsets, ignored trailing bytes). Command byte bit `0x40` (ignored by the router's `0x3f` mask) → Blind. `0x80` accepted only on `PERMIT2_PERMIT(_BATCH)` and `BALANCE_CHECK_ERC20` (shown "(may fail)"). `EXECUTE_SUB_PLAN` nests once. `V4_SWAP` only on v2 routers (it is `SEAPORT_V1_5` on v1.2). v4 actions: `SWAP_EXACT_IN(_SINGLE)`, `SWAP_EXACT_OUT(_SINGLE)`, `SETTLE`, `SETTLE_ALL`, `TAKE`, `TAKE_ALL`, `TAKE_PORTION` (all that `V4Router` accepts); ≤ 16 actions, ≤ 6 hops; pool keys must be sorted, fee ≤ 100% or the dynamic-fee flag, `int24` tick spacing sign-extended (the ABI decoder now enforces this for every `intN`).
-> - **Screen:** "Uniswap swap" (or "Uniswap router" without a swap): router name + address, **You send** (tx value + amounts pulled from the signer; "up to" when only a checked maximum is known), **You receive (at least)** (checked minimums reaching the signer, or "nothing guaranteed"), deadline, then one numbered block per command (`#2`, `#2.1` for v4 actions / sub-plans) with token, amounts, payer, route (v3 fee, v4 fee + tick spacing + hooks + hook-data size) and recipient. Badges: `RecipientNotSelf` / `ZeroAddress` for any third-party recipient (fee takers included), new `HookContract` for a v4 pool with hooks, new `ThirdPartySpender` for a Permit2 approval whose spender is not the router, `ValueToContract` if ETH is sent but no command spends router ETH, plus the phase-1 approval / deadline / token badges.
+> - **Screen:** "Uniswap swap" (or "Uniswap router" without a swap): router name + address, **You send** (tx value + amounts pulled from the signer; "up to" when only a checked maximum is known), **You receive (at least)** (checked minimums reaching the signer, or "nothing guaranteed"), deadline, then one numbered block per command (`#2`, `#2.1` for v4 actions / sub-plans) with token, amounts, payer, route (v3 fee, v4 fee + tick spacing + hooks + hook-data size) and recipient. Badges: `RecipientNotSelf` / `ZeroAddress` for any third-party recipient (fee takers included), new `HookContract` for a v4 pool with hooks, new `ThirdPartySpender` for a Permit2 approval whose spender is not the router, `ValueToContract` if ETH is sent but no command spends router ETH, plus the phase-1 approval / deadline / token badges. Since 2026-12-24 `NoMinimumOut` for a call with a swap whose guaranteed output to the signer, less what the signer put in of the same asset, is zero or dust: at most 10^-6 of a whole unit (the smallest unit for tokens of 6 decimals or fewer), or 1000 raw units if the decimals are unknown (`uniswap::is_dust`). The device has no prices: a bad but non-dust minimum is **not** detected.
 > - **Summary bounds:** the decoder tracks lower bounds of the router's balances and of v4 credits, and upper bounds of v4 debts, so CONTRACT_BALANCE / OPEN_DELTA / portion steps contribute what the contracts guarantee. Amounts it cannot bound are left out of "receive" (it can only under-state) and make the call Blind on the "send" side: v3 exact-in of `CONTRACT_BALANCE` paid by the user, v4 `SETTLE` of `CONTRACT_BALANCE` by the user, v4 `SETTLE` of the open delta by the user when a hooked pool may have raised the debt.
 > - **Deviations:** `PERMIT2_TRANSFER_FROM_BATCH` recipients are *not* mapped by the deployed routers, so `address(1)` there is shown as that literal address (with a badge), not "you". Unknown tokens are listed by full address with raw amounts (phase-1 rule); fee-on-transfer tokens can deliver less than a v3 minimum (inherent, not detectable offline).
 > - **Real-world finding:** of 12 recorded mainnet/Base txs, 2 are Blind for extra bytes the router ignores: the Uniswap web app appends a 22-byte tag after the ABI data (`…756e6978…`), and a Base integrator passes a 6th argument (UR 2.1-style `uint256[]` per-hop slippage) to the 2.0 router. Accepting either needs an owner decision (e.g. whitelist the exact trailer format); the tests show both decode once the extra bytes are removed.
@@ -752,7 +769,7 @@ Assets: keys (never leave), user's funds/approvals, the user's understanding of 
 | T12 | User habituation (clicking through badges) | typed confirmations scale with risk; blind off by default | |
 | T13 | Untrusted process draws a fake review | Xous: untrusted processes cannot draw inverted text; review modals come from the vault process (existing platform property) | |
 | T14 | Social engineering to add a malicious signer/attester | password + typed `trust` + full key shown; user-key entries labelled | |
-| T15 | EIP-7702 delegation / Permit2 drains | 7702 refused; Permit2 always decoded with UNLIMITED/long-lived badges | |
+| T15 | EIP-7702 delegation / Permit2 drains | 7702 refused; Permit2 always decoded with UNLIMITED / unknown-spender / long-lived badges | |
 
 ## 5. Sui protocol packs
 

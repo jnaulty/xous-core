@@ -210,7 +210,11 @@ analysis and dudect on the host build, a scan of the RV32 disassembly for
 **Review screens**
 
 - Every value that reaches the review screen from the host must be escaped
-  (`display::escape_text`).
+  (`display::escape_text`). Text that can fill a row of its own must also be
+  marked row by row (`display::quote_rows`), so that it cannot pass for a line
+  written by the device.
+- A `WARNING:` line in the body of a review needs a warning badge as well: only
+  badges make the device ask for a typed word.
 - Every new badge must decide whether it is a warning (forces a typed word)
   or informational. A badge that appears on routine actions must be
   informational, or it trains users to type the word by habit (§3.4, UCA-U1).
@@ -220,7 +224,8 @@ analysis and dudect on the host build, a scan of the RV32 disassembly for
 **Build and release**
 
 - The Precursor build fails if `xous.img` exceeds its 10 MiB flash slot
-  (`xtask` image-size check). Keep on-device networking behind
+  (`xtask` image-size check) and renames the image to `xous.img.too-large`, so
+  that it is not flashed by mistake. Keep on-device networking behind
   `crypto-wallet-net`; the default build has none.
 - Changes to the confirmation policy (`crypto/clear/policy.rs`), the
   bridge, or key handling get an adversarial review before merge.
@@ -324,14 +329,14 @@ soon / applied too long**.
 | ID | Type | Unsafe control action | Hazard | Constraint / mitigation |
 |---|---|---|---|---|
 | UCA-P1 | Provided too often | Asks for a typed word on routine actions, so typing it becomes habit. | H5 | **Open.** Every send to someone else needs typed `yes`. Making it yes/no (2026-12-09) caused UCA-P2 and was reverted on 2026-12-24. Candidate: yes/no only for recipients saved on the device. |
-| UCA-P2 | Not provided | A dangerous transaction gets only Yes/No. | H1, H5 | Every warning badge forces the typed word, including `RecipientNotSelf` on any transfer to someone else. The rule is only as good as the badges: a dangerous transaction that raises none gets Yes/No. |
+| UCA-P2 | Not provided | A dangerous transaction gets only Yes/No. | H1, H5 | Every warning badge forces the typed word, including `RecipientNotSelf` on any transfer to someone else. The rule is only as good as the badges: a dangerous transaction that raises none gets Yes/No. Badges added on 2026-12-24: unidentified object leaving, unknown spender, no real minimum in a swap, high Sui gas budget, zero address on plain sends. **Residual:** the device has no prices, so a swap at a bad price with a non-dust minimum raises none. |
 | UCA-P3 | Provided | A dangerous change uses the same word as a routine warning. | H5 | Account-control changes use their own word (`control`); blind signing uses `blind`. |
 
 **Vault: show / verify address**
 
 | ID | Type | Unsafe control action | Hazard | Constraint / mitigation |
 |---|---|---|---|---|
-| UCA-A1 | Provided | Shows or exports a receive address the wallet does not control or will not scan (e.g. a BTC index far past the gap limit). | H3, H4 | Addresses derived on device; Verify on Precursor; BTC receive index moves only on the user's "Next address", host sync capped below own + 20. |
+| UCA-A1 | Provided | Shows or exports a receive address the wallet does not control or will not scan (e.g. a BTC index far past the gap limit). | H3, H4 | Addresses derived on device; Verify on Precursor; the host can move the BTC receive index at most 19 past a base that only the user's "Next address" raises, one per press, however often it syncs; from index 20 on the Receive screen warns that a restored wallet may miss the address, because the device cannot see payments. |
 | UCA-A2 | Not provided | The user receives without verifying, to a host-substituted address. | H3 | Verify on Precursor offered in the popup and setup checklist; recommended before large deposits (§2.1). |
 
 **Vault: account-control changes (Sui address aliases, key retirement)**

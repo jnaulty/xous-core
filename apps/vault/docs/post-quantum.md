@@ -234,7 +234,10 @@ not know about aliases will sign with the old key, which fails after step 3.
   from the index the user reached with Receive's own "Next address" (stored
   next to the receive index; syncs never move it), and must stay below
   20 past it (`xpub::receive_index_sync`, tested in `btc_xpub.rs`). Wallets
-  from before this start that base at their current index.
+  from before this start that base at their current index. Since 2026-12-24
+  "Next address" raises that base by one per press instead of setting it to
+  the index on screen, which the computer may have moved
+  (`xpub::receive_index_next`), and Receive warns from index 20 on.
 - ML-DSA seed copies: every copy of the seed (and the signing randomness) is
   now a heap `Box<Zeroizing<..>>`, so moving it into the signing thread moves
   only a pointer; `derive_seed` writes each SLIP-0010 node in place instead

@@ -197,7 +197,7 @@ Decided 2026-12-05.
      - **No recipient.** Hashi then mints no hBTC (the BTC goes into its pool).
        Badge "NO hBTC MINTED", typed confirmation.
      - **Recipient not this wallet.** The existing "Recipient is not your
-       account" badge, plus a line "hBTC is minted to someone else".
+       account" badge and "PAYS OUT TO AN ADDRESS THAT IS NOT YOURS", plus a line "hBTC is minted to someone else".
      - **This device signed the outpoint.** The amount and recipient must match
        the record: "OK: matches the BTC deposit this device signed (not proof it
        was broadcast)". Records are saved at signing, not at broadcast.
