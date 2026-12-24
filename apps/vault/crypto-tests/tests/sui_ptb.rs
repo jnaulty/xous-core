@@ -104,9 +104,8 @@ fn sui_transfer_to_other() {
     println!("{}", clear::pages(&r).join("\n----\n"));
     assert_eq!(r.coverage, Coverage::Full);
     assert_eq!(r.badges, vec![Badge::RecipientNotSelf]);
-    // An ordinary send needs only yes/no; the badge is still shown.
-    assert!(!r.needs_typed_confirm());
-    assert!(t.starts_with("Note: Recipient is not your account\n"), "{}", t);
+    assert!(r.needs_typed_confirm());
+    assert!(t.starts_with("WARNING: Recipient is not your account\n"), "{}", t);
     assert!(t.contains("Sender: your account\n"));
     assert!(t.contains("-> #1.0: 1.5 SUI"));
     assert!(t.contains(&OTHER.to_string()));

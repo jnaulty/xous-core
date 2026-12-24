@@ -147,7 +147,7 @@ Amount: 1,250.00 USDC
 To:
 0x8ba1f109551bD432803012645Ac136dd
 d64DBA72
-Note: Recipient is not your account
+WARNING: Recipient is not your account
 Max fee: 0.0009 ETH (15 gwei)
 Fully decoded
 ```
@@ -353,11 +353,11 @@ Fully decoded
 
 | Coverage | Setting **off** (default) | Setting **on** |
 |---|---|---|
-| Full | yes/no; typed `yes` if any warning badge (every badge except the informational `Fee`, `FeeVsValue` and `RecipientNotSelf`) | same |
+| Full | yes/no; typed `yes` if any warning badge (every badge except the informational `Fee` and `FeeVsValue`) | same |
 | Generic (Sui) | typed `yes` | typed `yes` |
 | Blind | **refuse** → host error `blind_sign_disabled`; device shows "Blind signing is off. Enable in Settings > Wallet > Blind signing." | blind screen below, then typed `blind` |
 
-Owner decision 2026-12-09: `RecipientNotSelf` is shown (as a "Note:" line) but no longer forces the typed word by itself. Every ordinary send to someone else carries it, so a typed `yes` on every send trained users to type it by habit. A send that is actually dangerous carries another badge that still does (e.g. the whole gas coin to an unknown address: `WholeGasCoin`; the zero address: `ZeroAddress`; a router call paying swap output or a share above 1% to a third party: `PaysThirdParty`).
+Policy history: from 2026-12-09 to 2026-12-24 `RecipientNotSelf` was informational, so that ordinary sends would not train users to type `yes` by habit. The 2026-12-24 adversarial review showed that draining sends (all but a little of the gas coin; objects the host left unverified) then carried no other badge and needed only yes/no, so it is a warning again. A size limit is not a fix, because a thief can take several smaller amounts. The candidate for easier routine sends is yes/no only for recipients the user has saved on the device (not built).
 
 Setting: pref key `crypto.blind_sign` in `vault.prefs` (values `off` / `on`). Enabling requires the vault password and a warning screen. DECISION D1: persistent (Ledger-style) vs auto-off after one use / 1 hour.
 

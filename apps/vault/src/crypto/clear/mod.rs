@@ -169,16 +169,11 @@ impl Badge {
 
     /// Badges that force a typed confirmation even on a fully decoded review.
     ///
-    /// Informational badges are still shown (with the plain marker) but do
-    /// not by themselves ask for a typed word:
-    /// - `Fee` / `FeeVsValue`: a small fee is routine.
-    /// - `RecipientNotSelf`: every ordinary send to someone else carries it; making each of those typed
-    ///   would train the user to type "yes" by habit. A send that is actually dangerous carries another
-    ///   badge too (e.g. `WholeGasCoin` when the whole gas coin goes to an unknown address), and that one
-    ///   still forces the typed word.
-    pub fn is_warning(&self) -> bool {
-        !matches!(self, Badge::Fee(_) | Badge::FeeVsValue(_) | Badge::RecipientNotSelf)
-    }
+    /// Only `Fee` / `FeeVsValue` are informational. `RecipientNotSelf` must
+    /// stay a warning: from 2026-12-09 to 2026-12-24 it was not, and draining
+    /// sends (all but a little of the gas coin, objects the host left
+    /// unverified) then carried no other badge and needed only yes/no.
+    pub fn is_warning(&self) -> bool { !matches!(self, Badge::Fee(_) | Badge::FeeVsValue(_)) }
 
     /// Display order: most dangerous first.
     fn severity(&self) -> u8 {

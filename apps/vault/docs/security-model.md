@@ -45,7 +45,7 @@ repeated here:
 - **Untrusted:** the computer, the browser, every web page, the Chelon
   extension, the native host, WalletConnect peers, RPC servers and indexers,
   the network, the pack download site.
-- **Partly trusted:** pack signers (threshold-signed; a compromised signer can
+- **Partly trusted:** pack signers (one trusted signature is enough; a compromised signer can
   mislabel intent, but cannot hide amounts or recipients); the firmware
   update signer.
 
@@ -82,11 +82,13 @@ guessing, done on the attacker's hardware, not the 100 MHz device:
 |---|---|---|
 | PDDB / root keys | bcrypt cost 7 (OWASP minimum is 10; 10 takes 5.7 s to unlock on device) | `services/pddb/src/api.rs`, `services/root-keys/src/implementation.rs` |
 | Wallet seed record | Argon2id, 2 MiB × 8 passes on device (64 MiB does not fit in 16 MiB of RAM) | `crypto/seed_encryption.rs`, `for_seed_at_rest` |
-| BIP39 passphrase (optional) | Never stored on the device | `FEATURE_BIP39_WALLET.md` |
+| BIP39 passphrase (optional) | **No extra layer here:** stored in the same record as the recovery words, under the same wallet password | `crypto/secret.rs` |
 
 Both stored layers are cheap per guess on a GPU. A short wallet password falls
-quickly; a long random one does not. The BIP39 passphrase is the only secret a
-thief cannot obtain from the device at all. Hence the password rules in §2.1.
+quickly; a long random one does not. The BIP39 passphrase does **not**
+help against this thief: it is encrypted together with the recovery words, so
+one password guess reveals both. It does protect a stolen *paper* backup of
+the words, as long as the passphrase is kept somewhere else. Hence the password rules in §2.1.
 
 ### 1.5 Remote side channels (in scope)
 
@@ -126,9 +128,9 @@ analysis and dudect on the host build, a scan of the RV32 disassembly for
 - Use a long wallet password: five or more random words, not a phrase you
   have used anywhere else. This is the main defence if the device is stolen
   (§1.4).
-- For significant holdings, add a BIP39 passphrase. It is never stored on the
-  device. Back it up separately from the recovery words: losing it loses the
-  funds.
+- A BIP39 passphrase protects the funds if someone finds your written recovery
+  words. It does not protect a stolen device, which stores it (encrypted) with
+  the words. Back it up separately: losing it loses the funds.
 - Write the recovery words on paper, at setup, and check the backup. Never
   photograph them, type them into a computer, or film them. No website,
   extension or support person ever needs them.
@@ -141,12 +143,14 @@ analysis and dudect on the host build, a scan of the RV32 disassembly for
   wrong or faked; the device decoded the bytes it signs.
 - Lines that start with **WARNING:** describe something unusual and are the
   reason the device asks you to type a word. Do not type it until you know
-  why the warning is there. Lines starting with **Note:** are routine (e.g.
-  "Recipient is not your account" on a normal send).
+  why the warning is there. Lines starting with **Note:** are for
+  information. A send to someone else always warns "Recipient is not your
+  account": check the full address and the amount before typing.
 - Compare the full recipient address, not just its first and last
   characters (address poisoning puts lookalikes in your history).
 - If something feels off, type anything other than the requested word, or
-  press reject. The device then says "Not signed." Nothing has left it.
+  press reject. Nothing is signed. (After a refused typed word the
+  device also says "Not signed.")
 - Check the network line. "not mainnet or testnet" means devnet or a local
   network: fine for testing, wrong for real funds.
 
@@ -264,7 +268,7 @@ loses funds just as surely as one whose key leaks. STPA covers both.
 ```
                  ┌──────────────────────────────┐
                  │ Developers / release signer   │  firmware updates
-                 │ Pack signers (threshold)      │  display packs
+                 │ Pack signers                  │  display packs
                  └──────────────┬───────────────┘
                                 │ (signed artefacts)
                                 ▼
@@ -319,8 +323,8 @@ soon / applied too long**.
 
 | ID | Type | Unsafe control action | Hazard | Constraint / mitigation |
 |---|---|---|---|---|
-| UCA-P1 | Provided too often | Asks for a typed word on routine actions, so typing it becomes habit. | H5 | **Found 2026-12-08** during training recordings: every ordinary send carried "Recipient is not your account" and required typed `yes`. **Fixed 2026-12-09**: that badge is now a Note with plain Yes/No; real dangers (whole gas coin, zero address, sender not yours, unlimited approval, a swap paying a third party) keep the typed word. |
-| UCA-P2 | Not provided | A dangerous transaction gets only Yes/No. | H1, H5 | Every warning badge forces the typed word; tests cover the drainer (whole gas coin to an unknown address) and swaps paying a third party (`PaysThirdParty`). Rule for new badges in §2.3. |
+| UCA-P1 | Provided too often | Asks for a typed word on routine actions, so typing it becomes habit. | H5 | **Open.** Every send to someone else needs typed `yes`. Making it yes/no (2026-12-09) caused UCA-P2 and was reverted on 2026-12-24. Candidate: yes/no only for recipients saved on the device. |
+| UCA-P2 | Not provided | A dangerous transaction gets only Yes/No. | H1, H5 | Every warning badge forces the typed word, including `RecipientNotSelf` on any transfer to someone else. The rule is only as good as the badges: a dangerous transaction that raises none gets Yes/No. |
 | UCA-P3 | Provided | A dangerous change uses the same word as a routine warning. | H5 | Account-control changes use their own word (`control`); blind signing uses `blind`. |
 
 **Vault: show / verify address**
@@ -342,7 +346,7 @@ soon / applied too long**.
 | ID | Type | Unsafe control action | Hazard | Constraint / mitigation |
 |---|---|---|---|---|
 | UCA-U1 | Provided | Approves after reading only the computer screen. | H1 | Extension preview says the device is authoritative and has no approve button; digest hint points to the device's "Tx digest" line. |
-| UCA-U2 | Provided | Approves despite a warning, from habit. | H5 | UCA-P1 fix; warnings are words ("WARNING:"), sorted first; typed word required. |
+| UCA-U2 | Provided | Approves despite a warning, from habit. | H5 | Warnings are words ("WARNING:"), sorted first; typed word required. Habit remains a risk (UCA-P1). |
 | UCA-U3 | Provided | Types recovery words or the password into a computer. | H2 | The device never asks the computer for them; setup and docs say so (§2.1). The extension never handles them. |
 | UCA-U4 | Provided, applied too long | Enables blind signing and leaves it on. | H1 | Persistent by owner decision D1; every blind request still shows a blind screen and needs typed `blind`. **Residual.** |
 | UCA-U5 | Not provided | Never checks the backup or the device seals. | H4, (A7) | Two-word backup check at setup; provisioning checklist (§2.2). |
@@ -363,12 +367,12 @@ controller's process model. The main ones found:
 | Scenario | Leads to | Causal factor | Control in place | Status |
 |---|---|---|---|---|
 | S1 The user believes the extension preview is the truth. | UCA-U1 | Process-model flaw: two screens, and the computer's is bigger and nicer. | "Device is authoritative" text; no approve button in the extension; training clips show the device review every time. | Accepted; keep in training. |
-| S2 Typed `yes` on every send teaches the user to type it without reading. | UCA-U2, UCA-P1 | Feedback that does not distinguish routine from dangerous. | Policy change 2026-12-09. | Fixed; re-check in each policy change. |
+| S2 Typed `yes` on every send teaches the user to type it without reading. | UCA-U2, UCA-P1 | Feedback that does not distinguish routine from dangerous. | The 2026-12-09 policy change was reverted on 2026-12-24 because it let drains through. | **Open.** Candidate: yes/no only for recipients saved on the device. |
 | S3 A dapp the user needs cannot be decoded; the user turns on blind signing permanently. | UCA-V4 → UCA-U4 | Controller (device) too strict, so the user removes the control. | Packs; generic Sui view allowed with blind off (D13). | Residual; track which dapps cause it. |
 | S4 The device says "your account #5", the extension says "Account 0". | UCA-U1, UCA-A2 | Conflicting feedback between two controllers about the same entity. | Device says "your account" / "your post-quantum account" (2026-12-09). | Fixed. |
 | S5 Devnet shows as "UNKNOWN chain" in capitals; users learn to ignore the network line. | UCA-V3 | Alarming feedback in a routine case dulls it for the real case. | Neutral wording for devnet/local (2026-12-09). | Fixed. |
 | S6 Warning markers "!!" draw as hairlines in the device font. | UCA-U2 | Feedback not perceivable. | "WARNING:" / "Note:" (2026-12-09). | Fixed. |
-| S7 Thief extracts device keys and guesses a short wallet password. | H2 | Low KDF cost forced by 16 MiB RAM and a 100 MHz CPU. | Password guidance; BIP39 passphrase. | Residual; depends on the user. |
+| S7 Thief extracts device keys and guesses a short wallet password. | H2 | Low KDF cost forced by 16 MiB RAM and a 100 MHz CPU. | Password guidance. The BIP39 passphrase does not help: it is in the same record. | Residual; depends on the user. |
 | S8 Evil maid replaces firmware via JTAG; the user enters the password into it. | H2 | No tamper resistance, only tamper evidence. | Potting, seals, user inspection; encrypted-only bitstreams with an eFuse key. | Residual; depends on the user and provisioning. |
 | S9 Malware times signing over USB. | UCA-V6 | Secret-dependent timing on RV32 (divider, caches). | Constant-time libraries. | Open: verification not yet run. |
 | S10 Wallet created in the emulator is used for real funds. | H2 | Predictable emulator RNG. | Docs (§1.6, §2.2); devnet-only demo wallets. | Documented. |
