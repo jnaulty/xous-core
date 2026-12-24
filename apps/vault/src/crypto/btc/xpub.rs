@@ -173,8 +173,8 @@ pub const GAP_LIMIT: u32 = 20;
 /// Where a verified `show_address` may move the device's own Receive index.
 ///
 /// - `current`: the receive index the device's Receive screen shows now.
-/// - `own`: the index the user reached with Receive's own "Next address" (each press means "the address
-///   before was paid"), so every index below it is used or was skipped by the user; 0 on a fresh wallet.
+/// - `own`: how far the user has moved the index with Receive's own "Next address", one per press
+///   (`receive_index_next`); 0 on a fresh wallet. Never above `current`.
 /// - `requested`: the receive index the computer just had verified.
 ///
 /// The computer shows its next unused address, which can be ahead of the
@@ -193,6 +193,39 @@ pub const GAP_LIMIT: u32 = 20;
 pub fn receive_index_sync(current: u32, own: u32, requested: u32) -> Option<u32> {
     (requested > current && requested < own.saturating_add(GAP_LIMIT) && requested < MAX_INDEX)
         .then_some(requested)
+}
+
+/// "Next address" on the Receive screen: the new `(current, own)`.
+///
+/// `current` goes to the address after the one on screen. `own` goes one up
+/// from its own previous value, not to the new `current`: a computer may have
+/// moved `current` (up to `GAP_LIMIT - 1` ahead), and taking that over would
+/// let it repeat the step from there, 20 unused addresses per press. This way
+/// one press is worth one address, however often the computer syncs.
+///
+/// `current` is never lowered, so no address the user was shown is lost.
+/// `own` is None on wallets from before it was stored: nothing has synced
+/// since, so it starts at `current`.
+pub fn receive_index_next(current: u32, own: Option<u32>) -> (u32, u32) {
+    let next = current.saturating_add(1).min(MAX_INDEX - 1);
+    (next, own.unwrap_or(current).min(current).saturating_add(1).min(next))
+}
+
+/// Could a payment to receive address `index` be missed by a wallet restored
+/// from the recovery words? It could if none of the `GAP_LIMIT` addresses
+/// before it was ever paid. The device cannot see payments, so this is true
+/// for every index that has that many addresses before it.
+pub fn may_be_past_gap(index: u32) -> bool { index >= GAP_LIMIT }
+
+/// What the Receive screen says before it shows such an address.
+pub fn gap_warning(index: u32) -> String {
+    format!(
+        "WARNING: Address #{} may be missed\nby a restored wallet.\n\nRestoring looks for payments until\n{} addresses in a row are unused.\n\nUse this address only if one of\n#{} to #{} was paid. This device\ncannot see payments: check in your\nwallet software.",
+        index,
+        GAP_LIMIT,
+        index.saturating_sub(GAP_LIMIT),
+        index.saturating_sub(1)
+    )
 }
 
 /// `wpkh([fp/84h/c'h/ah]xpub/chain/*)#checksum` (BIP-380/382/389-free form).
@@ -266,5 +299,62 @@ mod tests {
         // BIP-380 example (also Bitcoin Core's descriptor_tests).
         assert_eq!(descriptor_checksum("raw(deadbeef)").as_deref(), Some("89f8spxm"));
         assert!(descriptor_checksum("wpkh(é)").is_none());
+    }
+
+    /// Review finding: sync to the limit, then "Next", repeated. The index
+    /// used to go 20, 40, 60 with nothing paid.
+    #[test]
+    fn test_next_address_cannot_be_ratcheted_by_syncs() {
+        let (mut cur, mut own) = (0u32, 0u32);
+        for press in 1..=100u32 {
+            // The computer asks for the highest index it can get.
+            for r in (0..own + 3 * GAP_LIMIT).rev() {
+                if let Some(n) = receive_index_sync(cur, own, r) {
+                    cur = n;
+                }
+            }
+            let shown = cur;
+            (cur, own) = receive_index_next(cur, Some(own));
+            assert_eq!(own, press, "one press, one step");
+            assert_eq!(cur, shown + 1, "the address after the one shown");
+            // Never more than one gap ahead of the user's own presses.
+            assert!(cur < own + GAP_LIMIT, "press {}: {} {}", press, cur, own);
+        }
+        assert_eq!((cur, own), (119, 100));
+    }
+
+    #[test]
+    fn test_next_address_normal_use() {
+        // Without a computer both move together, one address per press.
+        let (mut cur, mut own) = (0, None);
+        for i in 1..=30 {
+            let (c, o) = receive_index_next(cur, own);
+            assert_eq!((c, o), (i, i));
+            (cur, own) = (c, Some(o));
+        }
+        // The computer handed out 3 addresses; Next goes on from there, and
+        // no address already shown is given out again.
+        let n = receive_index_sync(cur, 30, 33).unwrap();
+        assert_eq!(receive_index_next(n, Some(30)), (34, 31));
+        // Wallet from before `own` was stored; stored value above current.
+        assert_eq!(receive_index_next(57, None), (58, 58));
+        assert_eq!(receive_index_next(5, Some(9)), (6, 6));
+        // The end of the range.
+        assert_eq!(receive_index_next(MAX_INDEX - 1, Some(MAX_INDEX - 1)), (MAX_INDEX - 1, MAX_INDEX - 1));
+    }
+
+    #[test]
+    fn test_gap_warning() {
+        use crate::crypto::display::{ROWS_PER_PAGE, TEXT_WIDTH_PX, line_px};
+        assert!(!may_be_past_gap(0) && !may_be_past_gap(GAP_LIMIT - 1));
+        assert!(may_be_past_gap(GAP_LIMIT) && may_be_past_gap(MAX_INDEX - 1));
+        assert!(gap_warning(20).contains("#0 to #19 was paid"));
+        for i in [20, 119, MAX_INDEX - 1] {
+            let t = gap_warning(i);
+            assert!(t.lines().count() <= ROWS_PER_PAGE, "{}", t);
+            for l in t.lines() {
+                assert!(line_px(l) <= TEXT_WIDTH_PX, "too wide: {}", l);
+            }
+        }
     }
 }

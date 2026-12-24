@@ -2477,6 +2477,9 @@ impl<'a> ActionManager<'a> {
             } else {
                 format!("Receive {} (account {})", label, record.default_account)
             };
+            if is_btc && crate::crypto::btc::xpub::may_be_past_gap(index) {
+                self.modals.show_notification(&crate::crypto::btc::xpub::gap_warning(index), None).ok();
+            }
             // Text and QR on separate screens: together they don't fit.
             self.modals
                 .show_notification(
@@ -2517,11 +2520,13 @@ impl<'a> ActionManager<'a> {
                 };
                 match choice.as_str() {
                     NEXT => {
-                        let next = index.saturating_add(1).min(crate::crypto::btc::xpub::MAX_INDEX - 1);
+                        // `own` is the base a computer's sync is measured
+                        // from (see `xpub::receive_index_next`).
+                        let own_pref = Self::btc_own_index_pref_key(&record, &key);
+                        let own = self.get_pref(&own_pref).and_then(|v| v.parse::<u32>().ok());
+                        let (next, own) = crate::crypto::btc::xpub::receive_index_next(index, own);
                         self.set_pref(&Self::btc_index_pref_key(&record, &key), &next.to_string()).ok();
-                        // The user's own step: the base a computer's sync
-                        // is measured from (see `xpub::receive_index_sync`).
-                        self.set_pref(&Self::btc_own_index_pref_key(&record, &key), &next.to_string()).ok();
+                        self.set_pref(&own_pref, &own.to_string()).ok();
                         break;
                     }
                     XPUB => self.show_btc_xpub(&record),
