@@ -11,12 +11,14 @@ use serde_json::Value;
 use super::chains::evm_chain_label;
 use super::digest::hex0x;
 use super::eth_calls::{
-    DecodedCall, EthCtx, addr_value, approval, deadline, owner_field, recipient, token_amount, token_field,
+    DecodedCall, EthCtx, addr_value, approval, deadline, host_string, owner_field, recipient, token_amount,
+    token_field,
 };
 use super::eth_tx::EthClearError;
 use super::tokens::{EVM_TOKENS, PERMIT2, evm_token, is_permit2, is_usdc};
 use super::u256::U256;
 use super::{Badge, Coverage, Field, Review};
+use crate::crypto::display::quote_if_wrapped;
 use crate::crypto::eth::eip712::{TypedData, encode_atomic, parse_uint};
 
 pub const T_PERMIT_2612: &str =
@@ -122,12 +124,17 @@ fn generic(td: &TypedData, chain_label: String, chain_id: Option<u64>, vc: Optio
             r.badge(Badge::UnknownContract);
         }
     }
-    let dom: Vec<Field> = td.domain_lines().into_iter().map(|(k, v)| Field::new(k, v)).collect();
+    // Strings (quoted, already escaped) that take several rows get every row
+    // marked; numbers and addresses are left as they are.
+    let field = |(k, v): (String, String)| {
+        let v = if v.starts_with('"') { quote_if_wrapped(&v) } else { v };
+        Field::new(k, v)
+    };
+    let dom: Vec<Field> = td.domain_lines().into_iter().map(field).collect();
     r.sections.push(("Domain:".into(), dom));
     let lines = td.display_lines();
     let n = lines.len();
-    let mut msg: Vec<Field> =
-        lines.into_iter().take(MAX_GENERIC_FIELDS).map(|(k, v)| Field::new(k, v)).collect();
+    let mut msg: Vec<Field> = lines.into_iter().take(MAX_GENERIC_FIELDS).map(field).collect();
     if n > MAX_GENERIC_FIELDS {
         msg.push(Field::new("", format!("... {} more fields NOT shown", n - MAX_GENERIC_FIELDS)));
         r.coverage = Coverage::Blind;
@@ -277,7 +284,8 @@ fn flatten_into(prefix: &str, v: &Value, out: &mut Vec<Field>) {
                 flatten_into(&format!("{}[{}]", prefix, i), val, out);
             }
         }
-        Value::String(s) => out.push(Field::new(prefix, s.clone())),
+        // The type is not looked up here, so this may be free text: escape it.
+        Value::String(s) => out.push(Field::new(prefix, host_string(s))),
         other => out.push(Field::new(prefix, other.to_string())),
     }
 }

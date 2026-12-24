@@ -204,6 +204,30 @@ pub fn escape_text(s: &str, keep_newlines: bool) -> String {
     out
 }
 
+/// Marks every row of host text shown by `quote_rows`.
+pub const QUOTE_PREFIX: &str = "| ";
+
+/// Host text (already escaped) with every row it takes on the screen headed
+/// by "| ". It is wrapped here, to the width left beside the prefix, because
+/// a marker on the first row only would not do: host text padded to the edge
+/// of the screen can make a wrapped row start with anything, e.g.
+/// "WARNING: " or "Note: ". Nothing is dropped except the space at a break.
+pub fn quote_rows(s: &str) -> String {
+    let width = TEXT_WIDTH_PX - line_px(QUOTE_PREFIX);
+    let mut rows = Vec::new();
+    for line in s.split('\n') {
+        wrap_line(line, width, &mut rows);
+    }
+    rows.iter().map(|r| format!("{}{}", QUOTE_PREFIX, r)).collect::<Vec<_>>().join("\n")
+}
+
+/// `quote_rows`, but only for text that takes more than one row. Only for
+/// text whose first character already marks it as host text (a string shown
+/// in quotation marks).
+pub fn quote_if_wrapped(s: &str) -> String {
+    if s.contains('\n') || line_px(s) > TEXT_WIDTH_PX { quote_rows(s) } else { s.to_string() }
+}
+
 /// Does `s` hold anything `escape_text` would escape (other than newlines)?
 pub fn needs_escape(s: &str) -> bool { s.chars().any(|c| c != '\n' && !(' '..='~').contains(&c)) }
 
@@ -329,7 +353,8 @@ mod tests {
 
     #[test]
     fn test_badges_first() {
-        let out = badges_first("HEADER\nhost text\n\n", "WARNING: UNLIMITED approval\nNote: info\nChain\nfield\n");
+        let out =
+            badges_first("HEADER\nhost text\n\n", "WARNING: UNLIMITED approval\nNote: info\nChain\nfield\n");
         assert_eq!(out, "WARNING: UNLIMITED approval\nNote: info\n\nHEADER\nhost text\n\nChain\nfield\n");
         assert_eq!(badges_first("H\n", "Chain\n"), "H\nChain\n");
     }
@@ -340,6 +365,29 @@ mod tests {
         assert_eq!(escape_text("a\nb\u{202e}", true), "a\nb\\u{202e}");
         assert_eq!(escape_text("plain ASCII ~", false), "plain ASCII ~");
         assert!(needs_escape("caf\u{e9}") && !needs_escape("line\nline"));
+    }
+
+    #[test]
+    fn test_quoted_rows_cannot_start_like_device_lines() {
+        // Every amount of padding, so the wrap point falls everywhere.
+        for pad in 0..80 {
+            for filler in ["a", " ", "W", "a "] {
+                let t = format!("{}WARNING: x\nNote: y", filler.repeat(pad));
+                let q = quote_rows(&t);
+                for p in paginate("T", &q) {
+                    for l in p.lines().skip(1) {
+                        assert!(l.starts_with(QUOTE_PREFIX), "{:?}", l);
+                        assert!(line_px(l) <= TEXT_WIDTH_PX, "{:?}", l);
+                    }
+                }
+            }
+        }
+        // Nothing but break spaces is lost, and blank lines stay.
+        assert_eq!(quote_rows("a\n\nb\n"), "| a\n| \n| b\n| ");
+        let long = "x".repeat(500);
+        assert_eq!(quote_rows(&long).replace("| ", "").replace('\n', ""), long);
+        assert_eq!(quote_if_wrapped("short"), "short");
+        assert!(quote_if_wrapped(&long).starts_with("| x"));
     }
 
     #[test]

@@ -131,6 +131,18 @@ pub fn addr_value(chain_id: u64, a: &[u8; 20], own: bool) -> String {
     }
 }
 
+/// A free-text string from the host, safe to show as a field value: escaped
+/// (no line breaks or look-alikes), with every row it takes marked "| ".
+/// A plain word, number or address (letters and digits only) can imitate no
+/// device line and is shown unmarked.
+pub(super) fn host_string(s: &str) -> String {
+    if s.chars().all(|c| c.is_ascii_alphanumeric()) {
+        s.to_string()
+    } else {
+        crate::crypto::display::quote_rows(&crate::crypto::display::escape_text(s, false))
+    }
+}
+
 /// Token amount in the token's units when known; raw units otherwise.
 pub fn token_amount(chain_id: u64, token: &[u8; 20], amount: &U256, out: &mut DecodedCall) -> String {
     match evm_token(chain_id, token) {
@@ -448,7 +460,7 @@ fn decode_permit2(chain_id: u64, data: &[u8], ctx: &EthCtx) -> Option<DecodedCal
                 d.badge(Badge::PartialDecode);
                 d.field("Witness (protocol data)", super::digest::hex0x(args[3].as_bytes()?));
                 if let AbiValue::String(s) = &args[4] {
-                    d.field("Witness type", s.clone());
+                    d.field("Witness type", host_string(s));
                 }
             }
             return Some(d);

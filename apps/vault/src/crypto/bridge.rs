@@ -619,6 +619,16 @@ pub fn parse_request(payload: &[u8]) -> Result<Request, String> {
     Ok(Request { method, origin, account })
 }
 
+/// First lines of every request screen. The origin is host text (printable
+/// ASCII, `MAX_ORIGIN_CHARS`), so its rows are quoted: padded with spaces it
+/// could otherwise wrap into a row that reads like a device line.
+pub fn request_header(origin: Option<&str>) -> String {
+    format!(
+        "WALLET REQUEST (USB)\nFrom (reported by host, unverified):\n{}\n\n",
+        origin.map(super::display::quote_rows).unwrap_or_else(|| "(not given)".into())
+    )
+}
+
 /// The review text for `sign_message` and whether it needs a typed "yes".
 ///
 /// Host text is shown so it cannot pass for device text: the EIP-191
@@ -626,18 +636,22 @@ pub fn parse_request(payload: &[u8]) -> Result<Request, String> {
 /// fake "digest" line cannot take its place; anything but printable ASCII and
 /// newlines (invisible, bidi, look-alike Unicode) is shown escaped
 /// (`\u{200b}`) under a warning badge, and then a typed "yes" is required.
+/// Every row of the message is headed by "| " (`display::quote_rows`), so no
+/// line of it can pass for a warning or for the end-of-message line.
 /// Binary messages (not UTF-8, or with control characters) are shown in hex.
 pub fn sign_message_review(chain: Chain, btc_format: BtcFormat, message: &[u8]) -> (String, bool) {
-    use super::display::{escape_text, needs_escape};
+    use super::display::{escape_text, needs_escape, quote_rows};
     let mut out = String::new();
     let mut typed = false;
     let shown = match core::str::from_utf8(message) {
         Ok(t) if !t.chars().any(|c| c.is_control() && c != '\n') => {
             if needs_escape(t) {
-                out.push_str("WARNING: Message has non-ASCII or invisible\ncharacters, shown as \\u{..} codes.\n");
+                out.push_str(
+                    "WARNING: Message has non-ASCII or invisible characters, shown as \\u{..} codes.\n",
+                );
                 typed = true;
             }
-            escape_text(t, true)
+            quote_rows(&escape_text(t, true))
         }
         _ => format!("(binary, {} bytes)\n0x{}", message.len(), hex::encode(message)),
     };

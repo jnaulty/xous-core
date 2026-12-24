@@ -4634,10 +4634,7 @@ networks.",
         use crate::crypto::eth::EthSigner;
         use crate::crypto::{Chain, ExtendedKey, KeyDerivationType, SuiEd25519Signer};
 
-        let header = format!(
-            "WALLET REQUEST (USB)\nFrom (reported by host, unverified):\n{}\n\n",
-            req.origin.as_deref().unwrap_or("(not given)")
-        );
+        let header = crate::crypto::bridge::request_header(req.origin.as_deref());
 
         let mut preselected: Option<storage::CryptoSeedRecord> = None;
         let mut header = header;

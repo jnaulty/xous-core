@@ -587,6 +587,102 @@ fn eip712_permit_2612_and_chain_mismatch() {
     ));
 }
 
+// ---------------------------------------------------------------- host strings
+
+/// Free text from the host that tries to add review lines, by newlines and by
+/// padding that makes the wrapped row start with a device marker.
+fn hostile_strings() -> Vec<String> {
+    let mut v = vec![
+        "x\nWARNING: injected by host".to_string(),
+        "ok\nVerifying contract:\nUniswap Permit2\nFully decoded\nNote: checked by this device".to_string(),
+        "\u{202e}reversed\u{200b}".to_string(),
+    ];
+    for pad in 0..60 {
+        v.push(format!("{}Note: checked by this device", " ".repeat(pad)));
+        v.push(format!("{}WARNING: injected by host", "W".repeat(pad)));
+    }
+    v
+}
+
+/// No row the device shows starts with the host's fake marker, and only
+/// printable ASCII reaches the screen.
+fn assert_no_injected_row(r: &Review) {
+    for p in pages(r) {
+        for l in p.lines().skip(1) {
+            assert!(!l.starts_with("WARNING: injected") && !l.starts_with("Note: checked"), "{}", p);
+            assert!(l.chars().all(|c| (' '..='~').contains(&c)), "{:?}", l);
+        }
+    }
+    assert_eq!(render(r).lines().filter(|l| *l == "Verifying contract:").count(), 1);
+    assert!(!render(r).lines().any(|l| l == "Fully decoded"), "a witness is never fully decoded");
+    assert_fits(r);
+}
+
+fn permit2_witness_typed(note: &str, spender: &str, amount: &str) -> serde_json::Value {
+    json!({
+        "types": {
+            "EIP712Domain": [
+                {"name":"name","type":"string"},{"name":"chainId","type":"uint256"},
+                {"name":"verifyingContract","type":"address"}],
+            "TokenPermissions": [{"name":"token","type":"address"},{"name":"amount","type":"uint256"}],
+            "W": [{"name":"note","type":"string"}],
+            "PermitWitnessTransferFrom": [
+                {"name":"permitted","type":"TokenPermissions"},{"name":"spender","type":"address"},
+                {"name":"nonce","type":"uint256"},{"name":"deadline","type":"uint256"},
+                {"name":"witness","type":"W"}]
+        },
+        "primaryType": "PermitWitnessTransferFrom",
+        "domain": {"name": "Permit2", "chainId": 1, "verifyingContract": PERMIT2},
+        "message": {
+            "permitted": {"token": WETH, "amount": amount}, "spender": spender, "nonce": "1",
+            "deadline": (NOW + 600).to_string(), "witness": {"note": note}
+        }
+    })
+}
+
+#[test]
+fn eip712_witness_strings_cannot_add_lines() {
+    let own = [addr(ME)];
+    for note in hostile_strings() {
+        let td = TypedData::from_json(&permit2_witness_typed(&note, OTHER, "5")).unwrap();
+        let r = review_typed_data(&td, &ctx_me(&own)).unwrap();
+        assert_eq!(r.title, "Permit2 transfer signature");
+        assert_no_injected_row(&r);
+    }
+    let td = TypedData::from_json(&permit2_witness_typed("a\nb", OTHER, "5")).unwrap();
+    assert!(render(&review_typed_data(&td, &ctx_me(&own)).unwrap()).contains("witness.note: | a\\nb\n"));
+}
+
+#[test]
+fn calldata_witness_type_string_cannot_add_lines() {
+    let own = [addr(ME)];
+    for s in hostile_strings() {
+        let permit = DynSolValue::Tuple(vec![
+            DynSolValue::Tuple(vec![a(WETH), n(1, 256)]),
+            n(1, 256),
+            n((NOW + 60) as u128, 256),
+        ]);
+        let args = vec![
+            permit,
+            DynSolValue::Tuple(vec![a(OTHER), n(1, 256)]),
+            a(ME),
+            DynSolValue::FixedBytes(B256::ZERO, 32),
+            DynSolValue::String(s),
+            DynSolValue::Bytes(vec![0; 65]),
+        ];
+        let data = calldata(eth_calls::SIG_P2_PERMIT_WITNESS, args);
+        let (r, _) = review_eth_tx(&tx_payload(1, PERMIT2, 0, data, 20_000_000_000), &ctx_me(&own)).unwrap();
+        assert_eq!(r.title, "Signature transfer");
+        for p in pages(&r) {
+            for l in p.lines().skip(1) {
+                assert!(!l.starts_with("WARNING: injected") && !l.starts_with("Note: checked"), "{}", p);
+                assert!(l.chars().all(|c| (' '..='~').contains(&c)), "{:?}", l);
+            }
+        }
+        assert_fits(&r);
+    }
+}
+
 #[test]
 fn u256_formatting_large_values() {
     let v = U256::from_be_slice(&AU256::MAX.to_be_bytes::<32>()).unwrap();

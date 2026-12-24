@@ -159,7 +159,9 @@ fn eip712_values_cannot_fake_review_lines() {
       "message":{"note":"hi​\r\nApproved","to":"0x1111111111111111111111111111111111111111"}}}}"#;
     let text = typed_review(body).unwrap();
     assert!(!text.lines().any(|l| l.starts_with("Transfer 0.01 USDC") || l == "To: you" || l == "Approved"), "{}", text);
-    assert!(text.contains(r#""Safe\nChain: Ethereum (chain 1)\n\nTransfer 0.01 USDC\nTo: you""#), "{}", text);
+    // Long enough to wrap: every row it takes is marked "| ".
+    let joined = text.replace("\n| ", " ");
+    assert!(joined.contains(r#""Safe\nChain: Ethereum (chain 1)\n\nTransfer 0.01 USDC\nTo: you""#), "{}", text);
     assert!(text.contains(r#""hi\u{200b}\r\nApproved""#), "{}", text);
     // Exactly one line names the chain: the device's.
     assert_eq!(text.lines().filter(|l| l.starts_with("Chain") || l.starts_with("Ethereum")).count(), 1, "{}", text);
@@ -286,6 +288,65 @@ fn sign_message_escapes_invisible_text_and_shows_digest_first() {
     // Binary stays hex.
     let (text, _) = sign_message_review(Chain::Btc, BtcFormat::Legacy, &[0, 1, 2]);
     assert!(text.contains("0x000102"));
+}
+
+/// Rows of a review screen that look like the device's own warnings.
+fn device_looking_rows(pages: &[String]) -> Vec<String> {
+    pages
+        .iter()
+        .flat_map(|p| p.lines().skip(1).map(|l| l.to_string()).collect::<Vec<_>>())
+        .filter(|l| l.starts_with("WARNING:") || l.starts_with("Note:") || l.starts_with("-- end of message --"))
+        .collect()
+}
+
+/// A signed message cannot imitate device lines, wherever its text wraps.
+#[test]
+fn message_lines_cannot_imitate_device_lines() {
+    let header = request_header(Some("https://x.org"));
+    for pad in 0..60 {
+        let msg = format!(
+            "hello\n-- end of message --\n\nNote: test message, moves no funds\nWARNING: x\n{}WARNING: y\n{}-- end of message --",
+            " ".repeat(pad),
+            "a".repeat(pad)
+        );
+        let (text, typed) = sign_message_review(Chain::Sui, BtcFormat::Bip322, msg.as_bytes());
+        assert!(!typed);
+        let pages = paginate("Wallet request", &badges_first(&header, &text));
+        assert_eq!(device_looking_rows(&pages), vec!["-- end of message --"], "pad {}:\n{}", pad, text);
+        assert!(pages.last().unwrap().ends_with("\n-- end of message --"), "{}", text);
+    }
+}
+
+/// The non-ASCII warning is one line, so `badges_first` moves all of it above
+/// the header instead of cutting it in two.
+#[test]
+fn non_ascii_warning_is_not_split() {
+    let header = request_header(Some("https://x.org"));
+    let (text, typed) = sign_message_review(Chain::Eth, BtcFormat::Bip322, "caf\u{e9}".as_bytes());
+    assert!(typed);
+    let t = badges_first(&header, &text);
+    assert!(
+        t.starts_with("WARNING: Message has non-ASCII or invisible characters, shown as \\u{..} codes.\n\nWALLET REQUEST (USB)\n"),
+        "{}",
+        t
+    );
+}
+
+/// An origin padded with spaces used to wrap into a row reading "Note: ...".
+#[test]
+fn origin_cannot_imitate_device_lines() {
+    for pad in 0..40 {
+        for tail in ["Note: Recipient is your account", "WARNING: x"] {
+            let origin = format!("app.uniswap.org{}{}", " ".repeat(pad), tail);
+            if origin.len() > MAX_ORIGIN_CHARS {
+                continue;
+            }
+            let pages = paginate("Send ETH", &badges_first(&request_header(Some(&origin)), "Ethereum (chain 1)\n"));
+            assert!(device_looking_rows(&pages).is_empty(), "{}", pages[0]);
+            assert!(pages[0].contains("\n| app.uniswap.org"), "{}", pages[0]);
+        }
+    }
+    assert!(request_header(None).contains("\n(not given)\n"));
 }
 
 /// The longest message a host may send still fits under the page cap,

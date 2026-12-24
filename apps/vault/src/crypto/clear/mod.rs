@@ -276,6 +276,7 @@ impl Review {
 /// Values from the host must be escaped by the reviewer that builds them
 /// (see `display::escape_text`); device-written values may span lines.
 fn push_field(out: &mut String, f: &Field) {
+    use crate::crypto::display::line_px;
     let label: std::borrow::Cow<str> = if f.label.chars().any(|c| c.is_control()) {
         crate::crypto::display::escape_text(&f.label, false).into()
     } else {
@@ -285,6 +286,9 @@ fn push_field(out: &mut String, f: &Field) {
         out.push_str(&f.value);
     } else if !f.value.contains('\n')
         && label.chars().count() + 2 + f.value.chars().count() <= crate::crypto::display::WRAP_CHARS
+        // A shared line must not wrap: its second row would be host text at
+        // the start of a row.
+        && line_px(&label) + line_px(": ") + line_px(&f.value) <= crate::crypto::display::TEXT_WIDTH_PX
     {
         out.push_str(&label);
         out.push_str(": ");
