@@ -130,7 +130,8 @@ fn sui_transfer_to_self_and_unverified_gas() {
     let r = review(&tx, &[]);
     let t = text(&r);
     assert!(r.badges.is_empty(), "{:?}", r.badges);
-    assert!(t.contains("-> you\n"));
+    // Not the sender but another address of this device: named in full.
+    assert!(t.contains(&format!("-> you (another account)\n{}\n", ME2)), "{}", t);
     assert!(t.contains("Nothing leaves your account"));
     assert!(t.contains("balance not verified"));
     assert_eq!(r.coverage, Coverage::Full);
@@ -358,7 +359,7 @@ fn own_accounts_have_no_number() {
     let r = review(&tx, &[&gas]);
     let t = text(&r);
     assert!(t.contains("Sender: your account\n"), "{}", t);
-    assert!(t.contains("-> you\n"), "{}", t);
+    assert!(t.contains(&format!("-> you (another account)\n{}\n", ME)), "{}", t);
     assert!(!t.contains("account #"), "{}", t);
 
     let bytes = bcs::to_bytes(&tx).unwrap();
@@ -369,7 +370,7 @@ fn own_accounts_have_no_number() {
     let r = review_sui_tx(&bytes, &[bcs_of(&gas)], &ctx).unwrap();
     let t = text(&r);
     assert!(t.contains("Sender: your post-quantum account\n"), "{}", t);
-    assert!(t.contains("-> you\n"), "{}", t);
+    assert!(t.contains(&format!("-> you (another account)\n{}\n", ME)), "{}", t);
 }
 
 #[test]
@@ -828,4 +829,131 @@ fn recipient_mutated_by_unknown_call_is_not_shown_as_decoded() {
     let t = text(&r);
     println!("{}", t);
     assert!(t.contains("recipient computed on chain"), "{}", t);
+}
+
+// ---------------------------------------------------------------- adversarial review, 2026-12
+
+fn typed_yes(r: &Review) -> bool {
+    use vault_crypto_tests::crypto::clear::policy::{confirmation, BlindSign, Confirm};
+    confirmation(r, BlindSign::Off) == Confirm::Typed("yes")
+}
+
+fn assert_unidentified(r: &Review) {
+    let t = text(r);
+    assert!(r.badges.contains(&Badge::UnidentifiedObject), "{}", t);
+    assert!(t.contains("WARNING: SENDS AN OBJECT THIS DEVICE COULD NOT IDENTIFY\n"), "{}", t);
+    assert_eq!(r.coverage, Coverage::Generic, "{}", t);
+    assert!(!t.contains("Fully decoded"), "{}", t);
+    assert!(typed_yes(r));
+}
+
+/// An owned object the host did not describe must not leave under "Fully
+/// decoded", whatever is done to it on the way.
+#[test]
+fn unidentified_object_leaving_is_flagged() {
+    let (secret, sref) = coin(id(0xb1), usdc(), 1_000_000_000_000, ME);
+    // Directly.
+    let (mut b, gas) = builder(ME);
+    let o = b.object(owned(&sref));
+    let to = b.pure(&OTHER);
+    b.transfer_objects(vec![o], to);
+    let tx = b.try_build().unwrap();
+    let r = review(&tx, &[&gas]);
+    assert_unidentified(&r);
+    assert!(text(&r).contains("[unverified]"));
+    assert!(!text(&r).contains("contract semantics"), "no contract is called");
+    // The same transaction with the object supplied: identified.
+    let r = review(&tx, &[&gas, &secret]);
+    assert_eq!(r.coverage, Coverage::Full);
+    assert_eq!(r.badges, vec![Badge::RecipientNotSelf]);
+    assert!(text(&r).contains("1,000,000 USDC"), "{}", text(&r));
+
+    // A piece split off it.
+    let (mut b, gas) = builder(ME);
+    let o = b.object(owned(&sref));
+    let amt = b.pure(&5u64);
+    let parts = b.split_coins(o, vec![amt]);
+    let to = b.pure(&OTHER);
+    b.transfer_objects(parts, to);
+    assert_unidentified(&review(&b.try_build().unwrap(), &[&gas]));
+
+    // Merged into a known coin first.
+    let (known, kref) = coin(id(0xb2), usdc(), 1_000_000, ME);
+    let (mut b, gas) = builder(ME);
+    let k = b.object(owned(&kref));
+    let o = b.object(owned(&sref));
+    b.merge_coins(k, vec![o]);
+    let to = b.pure(&OTHER);
+    b.transfer_objects(vec![k], to);
+    let tx = b.try_build().unwrap();
+    assert_unidentified(&review(&tx, &[&gas, &known]));
+    let r = review(&tx, &[&gas, &known, &secret]);
+    assert_eq!(r.coverage, Coverage::Full);
+    assert!(!r.badges.contains(&Badge::UnidentifiedObject));
+}
+
+/// Nothing leaves: an undescribed object sent to oneself, or an undescribed
+/// gas coin, is not worth a warning.
+#[test]
+fn unidentified_object_staying_is_not_flagged() {
+    let (_, sref) = coin(id(0xb1), usdc(), 5, ME);
+    let (mut b, gas) = builder(ME);
+    let o = b.object(owned(&sref));
+    let to = b.pure(&ME);
+    b.transfer_objects(vec![o], to);
+    let r = review(&b.try_build().unwrap(), &[&gas]);
+    assert!(!r.badges.contains(&Badge::UnidentifiedObject), "{}", text(&r));
+
+    let (mut b, _) = builder(ME);
+    let amt = b.pure(&5u64);
+    let g = b.gas();
+    let parts = b.split_coins(g, vec![amt]);
+    let to = b.pure(&OTHER);
+    b.transfer_objects(parts, to);
+    let r = review(&b.try_build().unwrap(), &[]);
+    assert_eq!(r.badges, vec![Badge::RecipientNotSelf]);
+    assert_eq!(r.coverage, Coverage::Full);
+}
+
+#[test]
+fn sui_to_the_zero_address_warns() {
+    let (mut b, gas) = builder(ME);
+    let amt = b.pure(&1_000_000_000u64);
+    let g = b.gas();
+    let parts = b.split_coins(g, vec![amt]);
+    let to = b.pure(&Address::ZERO);
+    b.transfer_objects(parts, to);
+    let r = review(&b.try_build().unwrap(), &[&gas]);
+    assert!(r.badges.contains(&Badge::ZeroAddress), "{:?}", r.badges);
+    assert!(r.badges.contains(&Badge::RecipientNotSelf));
+    assert!(typed_yes(&r));
+}
+
+#[test]
+fn high_gas_budget_warns() {
+    let with = |budget: u64, sponsor: Option<Address>| {
+        let (mut b, gas) = builder(ME);
+        b.set_gas_budget(budget);
+        if let Some(s) = sponsor {
+            b.set_sponsor(s);
+        }
+        let amt = b.pure(&5u64);
+        let g = b.gas();
+        let parts = b.split_coins(g, vec![amt]);
+        let to = b.pure(&ME);
+        b.transfer_objects(parts, to);
+        review(&b.try_build().unwrap(), &[&gas])
+    };
+    let high = |r: &Review| r.badges.iter().any(|b| matches!(b, Badge::HighFee(_)));
+    let r = with(1_000_000_001, None);
+    assert!(high(&r) && typed_yes(&r), "{}", text(&r));
+    assert!(high(&with(50_000_000_000, None)));
+    // At the limit, and at the budgets wallets really use: a plain yes/no.
+    for budget in [1_000_000_000, 100_000_000, 10_000_000] {
+        let r = with(budget, None);
+        assert!(r.badges.is_empty() && !typed_yes(&r), "{} {:?}", budget, r.badges);
+    }
+    // Someone else's money; but not if the sponsor is on this device.
+    assert!(!high(&with(50_000_000_000, Some(OTHER))));
+    assert!(high(&with(50_000_000_000, Some(ME2))));
 }

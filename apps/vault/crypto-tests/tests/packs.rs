@@ -301,7 +301,9 @@ fn hashi_deposit_is_fully_decoded() {
         let btc = format!("{}.{:08}", amount / 100_000_000, amount % 100_000_000);
         let btc = btc.trim_end_matches('0').trim_end_matches('.').to_string();
         assert!(t.contains(&format!("Amount: {} BTC", btc)), "{} BTC missing:\n{}", btc, t);
-        assert!(t.contains("Mint hBTC to: you\n"), "{}", t);
+        // An address of this device, but not the sender: named in full.
+        assert!(t.replace('\n', "").contains(&format!("you (another account){}", mint)), "{}", t);
+        assert!(!r.badges.contains(&Badge::PaysThirdParty));
         assert!(!r.badges.contains(&Badge::RecipientNotSelf));
         assert_fits(&r);
 
@@ -337,7 +339,7 @@ fn hashi_deposit_is_fully_decoded() {
         other.sui = [0x22; 32];
         let r = review_dep(&tx, &[mint, Address::new([0x22; 32])], &[], &set, Some(NOW), &[other]);
         assert!(r.badges.iter().any(|b| matches!(b, Badge::HashiDepositMismatch(w) if w.contains("recipient"))), "{:?}", r.badges);
-        assert!(text(&r).contains("Mint hBTC to: you\n"), "{}", text(&r));
+        assert!(text(&r).replace('\n', "").contains(&format!("you (another account){}", mint)), "{}", text(&r));
         assert_fits(&r);
         // A record for another outpoint does not apply.
         let mut other = signed.clone();
@@ -593,4 +595,49 @@ fn refresh_install_moves_the_dates_and_pack_list_reports_them() {
     assert_eq!(title, "Refresh display packs");
     assert!(body.contains("#2: 3 entries, no changes"), "{}", body);
     assert!(body.contains("center key"));
+}
+
+/// Every "WARNING:" in the body of a signing review comes with a badge that
+/// forces the typed word, even if the pack entry does not mark the recipient.
+#[test]
+fn body_warnings_always_have_a_badge() {
+    let b0 = pack::decode_bundle(PACK).unwrap();
+    let mut someone_else = 0;
+    for keep_roles in [true, false] {
+        let mut entries: Vec<Entry> = b0.entries.iter().map(|e| e.entry.clone()).collect();
+        if !keep_roles {
+            for e in entries.iter_mut() {
+                e.flags = 0;
+                if let EntryBody::Call { fields, .. } | EntryBody::Constructor { fields, .. } = &mut e.body {
+                    for f in fields.iter_mut().filter(|f| f.role == pack::Role::Recipient) {
+                        f.role = pack::Role::Info;
+                    }
+                }
+            }
+        }
+        let bundle = pack::build_bundle(b0.header.header.clone(), entries, &pack::TEST_SIGNER_SEED);
+        let mut set = PackSet::default();
+        let v = pack::verify_bundle(&bundle, &[test_signer()], Some(NOW)).unwrap();
+        let (_, ch) = set.plan(&v).unwrap();
+        set.apply(ch);
+        for f in std::fs::read_dir("tests/data/hashi").unwrap() {
+            let p = f.unwrap().path();
+            if p.extension().map_or(true, |e| e != "b64") {
+                continue;
+            }
+            let tx = Base64::decode_vec(std::fs::read_to_string(&p).unwrap().trim()).unwrap();
+            for own in [decode_tx(&tx).unwrap().sender, Address::new([0x99; 32])] {
+                let r = review(&tx, &[own], &[], &set, Some(NOW));
+                if clear::render(&r).lines().any(|l| l.trim_start().starts_with("WARNING:")) {
+                    assert!(r.badges.iter().any(|b| b.is_warning()), "{}: {}", p.display(), text(&r));
+                    assert_eq!(confirmation(&r, BlindSign::Off), Confirm::Typed("yes"), "{}", p.display());
+                }
+                if flat(&r).contains("minted to someone else") {
+                    assert!(r.badges.contains(&Badge::PaysThirdParty), "{:?}", r.badges);
+                    someone_else += 1;
+                }
+            }
+        }
+    }
+    assert!(someone_else >= 6, "{}", someone_else);
 }

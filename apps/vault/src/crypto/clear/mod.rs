@@ -96,8 +96,8 @@ pub enum Badge {
     /// anything (`uniswap::is_dust`). Not a price check: the device has none.
     NoMinimumOut,
     /// A router call delivers swap output, or a share over 1%, to an address
-    /// that is not this wallet's. Unlike a plain send this is never routine,
-    /// so it stays a warning (typed confirmation).
+    /// that is not this wallet's; or a call described by a pack names such an
+    /// address as recipient.
     PaysThirdParty,
     /// A router call pays a small share (at most 1%) to a third party,
     /// e.g. an interface fee. Informational: it does not force typed "yes".
@@ -109,7 +109,8 @@ pub enum Badge {
     /// asset (each one alone may look small).
     FeesTotal(String),
     /// The network fee could reach an amount no ordinary transaction needs
-    /// on this chain (the host/RPC chooses gas limit and fee caps).
+    /// on this chain (the host/RPC chooses gas limit and fee caps, or the gas
+    /// budget on Sui).
     HighFee(String),
     /// The network fee could be a large share of the ETH sent. Shown, but
     /// does not on its own force the typed confirmation (small sends on a
@@ -120,6 +121,9 @@ pub enum Badge {
     /// A Hashi deposit request that differs from the Bitcoin deposit this
     /// device signed for the same outpoint (what differs).
     HashiDepositMismatch(String),
+    /// Sui: an object or coin leaves the account and the device cannot tell
+    /// what it is, because the host did not supply its contents.
+    UnidentifiedObject,
     /// An address alias to an address that is not on this device: whoever
     /// controls it can sign for (and empty) the account.
     AliasNotYours,
@@ -163,6 +167,7 @@ impl Badge {
             Badge::ThirdPartySpender => "Approves a spender other than the router".into(),
             Badge::UnknownSpender => "SPENDER IS NOT A CONTRACT THIS DEVICE KNOWS".into(),
             Badge::NoMinimumOut => "NO REAL MINIMUM: you could get nothing for this swap".into(),
+            Badge::UnidentifiedObject => "SENDS AN OBJECT THIS DEVICE COULD NOT IDENTIFY".into(),
             Badge::Fee(pct) => format!("Pays a {} fee to a third party", pct),
             Badge::FundsLeftInRouter => "LEAVES FUNDS IN THE ROUTER: anyone can take them".into(),
             Badge::FeesTotal(pct) => format!("Fees to third parties total up to {}", pct),
@@ -196,6 +201,7 @@ impl Badge {
             | Badge::ThirdPartySpender
             | Badge::UnknownSpender
             | Badge::NoMinimumOut
+            | Badge::UnidentifiedObject
             | Badge::FundsLeftInRouter
             | Badge::HighFee(_)
             | Badge::HashiNoRecipient

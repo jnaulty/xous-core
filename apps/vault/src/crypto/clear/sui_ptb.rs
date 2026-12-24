@@ -45,6 +45,16 @@ pub const MAX_COMMANDS: usize = 64;
 /// Refuse reviews longer than this many pages (spec §1.8).
 pub const MAX_PAGES: usize = 30;
 
+/// Gas budget (MIST) above which the review carries `Badge::HighFee`: 1 SUI.
+/// The budget is the most the network can take as fee, and the host picks it
+/// and the gas price. Chosen like the Ethereum ceiling
+/// (`eth_tx::high_fee_ceiling_wei`): well above ordinary use, low enough that
+/// it cannot take much. Sends, stakes, swaps and lending calls cost
+/// 0.001-0.1 SUI; the budgets of the recorded mainnet transactions in
+/// crypto-tests are all at most a tenth of this. The network itself allows
+/// 50 SUI.
+pub const HIGH_GAS_BUDGET_MIST: u64 = 1_000_000_000;
+
 /// Genesis checkpoint digest = chain identifier, as `ValidDuring.chain`
 /// carries it. Checked 2026-11-30 with GraphQL `chainIdentifier` and
 /// `checkpoint(sequenceNumber: 0) { digest }`:
@@ -370,6 +380,10 @@ struct Val {
     /// Returned by a call of this pack protocol (a non-coin object the
     /// protocol made in this transaction; giving it back is not a loss).
     origin: Option<String>,
+    /// Holds, or was made from, an owned object whose contents the host did
+    /// not supply. It follows the value through splits, merges and
+    /// conversions, so that these cannot launder it.
+    unseen: bool,
 }
 
 impl Val {
@@ -383,6 +397,22 @@ impl Val {
             owned_input: false,
             counted: 0,
             origin: None,
+            unseen: false,
+        }
+    }
+
+    /// If this leaves the account, does the device not know what leaves?
+    /// Either the coin type is unknown, or the value hangs on an object the
+    /// device has not seen. (Computed amounts of known origin, such as stake
+    /// rewards, are not meant: they are shown as "up to entire ...".)
+    fn unidentified(&self) -> bool {
+        match &self.kind {
+            Kind::Coin { ty, amt } | Kind::Balance { ty, amt } => {
+                ty.is_none() || (self.unseen && *amt == Amt::Unknown)
+            }
+            Kind::Staked { principal } => self.unseen && principal.is_none(),
+            Kind::Object { .. } | Kind::Unknown => self.unseen,
+            _ => false,
         }
     }
 
@@ -485,6 +515,10 @@ struct Analyzer<'a> {
     now: Option<u64>,
     hashi_deposits: &'a [crate::crypto::btc::hashi::DepositRecord],
     own_pq: &'a [Address],
+    /// Something the device could not identify leaves the account.
+    unidentified: bool,
+    /// The PTB calls a function the device has no decoder for.
+    unknown_call: bool,
 }
 
 impl<'a> Analyzer<'a> {
@@ -515,6 +549,8 @@ impl<'a> Analyzer<'a> {
             now: ctx.now,
             hashi_deposits: ctx.hashi_deposits,
             own_pq: ctx.own_pq,
+            unidentified: false,
+            unknown_call: false,
         }
     }
 
@@ -530,17 +566,25 @@ impl<'a> Analyzer<'a> {
         if self.own_pq.contains(a) { "your post-quantum account" } else { "your account" }
     }
 
-    /// "you" (or "you (post-quantum account)") for own addresses, the full
-    /// address otherwise.
-    fn who(&self, a: &Address) -> String {
+    /// "you" for the sender itself; for any other address of this device
+    /// "you (another account)" (or "you (post-quantum account)") and the full
+    /// address, so the user can tell which one; else the full address.
+    fn who_lines(&self, a: &Address) -> Vec<String> {
         if !self.is_own(a) {
-            a.to_string()
-        } else if self.own_pq.contains(a) {
-            "you (post-quantum account)".into()
-        } else {
-            "you".into()
+            return vec![a.to_string()];
         }
+        let label = if self.own_pq.contains(a) {
+            "you (post-quantum account)"
+        } else if *a == self.tx.sender {
+            "you"
+        } else {
+            "you (another account)"
+        };
+        if *a == self.tx.sender { vec![label.into()] } else { vec![label.into(), a.to_string()] }
     }
+
+    /// `who_lines` inside a sentence.
+    fn who(&self, a: &Address) -> String { self.who_lines(a).join(" ") }
 
     // --- amounts ----------------------------------------------------------
 
@@ -888,6 +932,10 @@ impl<'a> Analyzer<'a> {
 
     /// Record `v` as leaving the user's control, to `to`.
     fn leave(&mut self, v: &Val) {
+        if v.unidentified() {
+            self.review.badge(Badge::UnidentifiedObject);
+            self.unidentified = true;
+        }
         match &v.kind {
             Kind::Vector(items) => {
                 for it in items.clone() {
@@ -1010,7 +1058,11 @@ impl<'a> Analyzer<'a> {
                 v.verified = true;
                 v
             }
-            None => Val::new(Kind::Object { ty: None }, "Object"),
+            None => {
+                let mut v = Val::new(Kind::Object { ty: None }, "Object");
+                v.unseen = true;
+                v
+            }
         };
         v.id = Some(id);
         v.owned_input = true;
@@ -1162,6 +1214,7 @@ impl<'a> Analyzer<'a> {
             };
             let mut nv = Val::new(Kind::Coin { ty: ty.clone(), amt: v }, format!("#{}.{}", k + 1, j));
             nv.counted = split_credit(&mut credit, v);
+            nv.unseen = src.unseen;
             let d = self.amount(&ty, v);
             lines.push(format!("-> #{}.{}: {}", k + 1, j, d));
             parts.push(nv);
@@ -1196,6 +1249,7 @@ impl<'a> Analyzer<'a> {
         let mut nd = d.clone();
         nd.kind = Kind::Coin { ty, amt };
         nd.counted = counted;
+        nd.unseen |= srcs.iter().any(|s| s.unseen);
         self.set(dst, nd);
     }
 
@@ -1218,8 +1272,17 @@ impl<'a> Analyzer<'a> {
     /// Destination line(s) + whether it is the user.
     fn recipient(&mut self, addr: Result<Option<Address>, ()>) -> (Vec<String>, bool) {
         match addr {
-            Ok(Some(a)) if self.is_own(&a) => (vec![format!("-> {}", self.who(&a))], true),
-            Ok(Some(a)) => (vec!["-> to:".into(), a.to_string()], false),
+            Ok(Some(a)) if self.is_own(&a) => {
+                let mut l = self.who_lines(&a);
+                l[0] = format!("-> {}", l[0]);
+                (l, true)
+            }
+            Ok(Some(a)) => {
+                if a == Address::ZERO {
+                    self.review.badge(Badge::ZeroAddress);
+                }
+                (vec!["-> to:".into(), a.to_string()], false)
+            }
             _ => {
                 if self.coverage == Coverage::Full {
                     self.coverage = Coverage::Generic;
@@ -1400,6 +1463,7 @@ impl<'a> Analyzer<'a> {
                     self.review.badge(Badge::RecipientNotSelf);
                     let mut v = Val::new(Kind::Coin { ty: tt.clone(), amt }, "split coin");
                     v.counted = part;
+                    v.unseen = c.unseen;
                     self.leave(&v);
                 }
                 self.set_res(k, vec![]);
@@ -1465,6 +1529,7 @@ impl<'a> Analyzer<'a> {
                 lines.push(format!("-> {}: {}", res_name(0), a));
                 let mut nv = Val::new(Kind::Coin { ty: tt.clone(), amt }, res_name(0));
                 nv.counted = part;
+                nv.unseen = c.unseen;
                 self.set_res(k, vec![nv]);
             }
             Fw::CoinZero | Fw::BalanceZero => {
@@ -1489,6 +1554,7 @@ impl<'a> Analyzer<'a> {
                 let mut nv = Val::new(kind, res_name(0));
                 nv.counted = v.counted;
                 nv.gas = v.gas;
+                nv.unseen = v.unseen;
                 lines.push(format!("-> {}", res_name(0)));
                 self.set_res(k, vec![nv]);
             }
@@ -1509,6 +1575,7 @@ impl<'a> Analyzer<'a> {
                 };
                 let mut nv = Val::new(kind, res_name(0));
                 nv.counted = v.counted;
+                nv.unseen = v.unseen;
                 let a = self.amount(&tt, amt);
                 lines.push(format!("-> {}: {}", res_name(0), a));
                 self.set_res(k, vec![nv]);
@@ -1525,6 +1592,7 @@ impl<'a> Analyzer<'a> {
                 let mut nd = d.clone();
                 nd.kind = Kind::Balance { ty: tt.clone(), amt: a.plus(b) };
                 nd.counted = d.counted.saturating_add(s.counted);
+                nd.unseen |= s.unseen;
                 self.set(args[0], nd);
                 self.set_res(k, vec![]);
             }
@@ -1571,7 +1639,9 @@ impl<'a> Analyzer<'a> {
                 };
                 if e.kind == Fw::AddStakeNonEntry {
                     lines.push(format!("-> {}: StakedSui", res_name(0)));
-                    self.set_res(k, vec![Val::new(Kind::Staked { principal: stake_amt }, res_name(0))]);
+                    let mut st = Val::new(Kind::Staked { principal: stake_amt }, res_name(0));
+                    st.unseen = items.iter().any(|x| x.unseen);
+                    self.set_res(k, vec![st]);
                 } else {
                     self.set_res(k, vec![]);
                 }
@@ -1583,13 +1653,14 @@ impl<'a> Analyzer<'a> {
                     Fw::WithdrawStake => lines.push("SUI + rewards return to you".into()),
                     Fw::WithdrawStakeNonEntry => {
                         lines.push(format!("-> {}: SUI balance (+ rewards)", res_name(0)));
-                        let b =
+                        let mut b =
                             Val::new(Kind::Balance { ty: Some(sui_type()), amt: Amt::Unknown }, res_name(0));
+                        b.unseen = v.unseen;
                         self.set_res(k, vec![b]);
                     }
                     Fw::ConvertToFungible => {
                         lines.push(format!("-> {}: FungibleStakedSui", res_name(0)));
-                        let o = Val::new(
+                        let mut o = Val::new(
                             Kind::Object {
                                 ty: Some(StructTag::new(
                                     Address::THREE,
@@ -1600,12 +1671,14 @@ impl<'a> Analyzer<'a> {
                             },
                             res_name(0),
                         );
+                        o.unseen = v.unseen;
                         self.set_res(k, vec![o]);
                     }
                     _ => {
                         lines.push(format!("-> {}: SUI balance", res_name(0)));
-                        let b =
+                        let mut b =
                             Val::new(Kind::Balance { ty: Some(sui_type()), amt: Amt::Unknown }, res_name(0));
+                        b.unseen = v.unseen;
                         self.set_res(k, vec![b]);
                     }
                 }
@@ -1801,7 +1874,7 @@ impl<'a> Analyzer<'a> {
             (Format::Address, MoveValue::Address(a)) | (Format::ObjectId, MoveValue::Address(a)) => {
                 let a = Address::new(*a);
                 let mine = self.is_own(&a);
-                (vec![self.who(&a)], *f == Format::Address && !mine)
+                (self.who_lines(&a), *f == Format::Address && !mine)
             }
             (Format::Address, MoveValue::Option(o)) | (Format::ObjectId, MoveValue::Option(o)) => match o {
                 None => (vec!["none".into()], false),
@@ -1940,6 +2013,17 @@ impl<'a> Analyzer<'a> {
         }
     }
 
+    /// Does a decoded value hold an address that is not the user's, however
+    /// deep (list, option)? For recipients whose pack format is not `Address`.
+    fn names_foreign_address(&self, v: &MoveValue) -> bool {
+        match v {
+            MoveValue::Address(a) => !self.is_own(&Address::new(*a)),
+            MoveValue::Vector(items) => items.iter().any(|x| self.names_foreign_address(x)),
+            MoveValue::Option(Some(x)) => self.names_foreign_address(x),
+            _ => false,
+        }
+    }
+
     /// Render a MoveCall described by a pack entry; None if the call does not
     /// match the entry (then the generic view is used).
     fn pack_call(&mut self, k: usize, m: &MoveCall, se: &StoredEntry) -> Option<(String, Vec<String>)> {
@@ -2007,8 +2091,12 @@ impl<'a> Analyzer<'a> {
         for f in &fields {
             let i = f.param as usize;
             let (vals, other) = self.pack_field(f, &params[i], decoded[i].as_ref(), m.arguments[i], m);
-            if f.role == Role::Recipient && other {
+            let foreign = decoded[i].as_ref().map_or(false, |mv| self.names_foreign_address(mv));
+            if f.role == Role::Recipient && (other || foreign) {
                 self.review.badge(Badge::RecipientNotSelf);
+                // Unlike a transfer the user set up, the recipient is one
+                // argument among many of a protocol call: easy to overlook.
+                self.review.badge(Badge::PaysThirdParty);
             }
             let fl = if vals.len() == 1
                 && f.label.len() + 2 + vals[0].chars().count() <= crate::crypto::display::WRAP_CHARS
@@ -2198,7 +2286,12 @@ impl<'a> Analyzer<'a> {
                 l.push("WARNING: No recipient: Hashi mints no".into());
                 l.push("hBTC for this deposit".into());
             }
-            Some(a) if !self.is_own(&Address::new(a)) => l.push("WARNING: hBTC is minted to someone else".into()),
+            // Badge as well: the entry's own "recipient" mark may be missing,
+            // and a warning in the text alone would leave a plain yes/no.
+            Some(a) if !self.is_own(&Address::new(a)) => {
+                self.review.badge(Badge::PaysThirdParty);
+                l.push("WARNING: hBTC is minted to someone else".into())
+            }
             Some(_) => {}
         }
         let rec = outpoint
@@ -2254,6 +2347,7 @@ impl<'a> Analyzer<'a> {
 
     fn generic_call(&mut self, k: usize, m: &MoveCall) -> (String, Vec<String>) {
         let framework = fw::framework_pkg(&m.package).is_some();
+        self.unknown_call = true;
         if self.coverage == Coverage::Full {
             self.coverage = Coverage::Generic;
         }
@@ -2421,6 +2515,12 @@ impl<'a> Analyzer<'a> {
         // Gas
         let gp = &tx.gas_payment;
         let budget = units(gp.budget, 9);
+        // A sponsor's fee is not the user's money, unless the sponsor is
+        // another account of this device.
+        let user_pays = gp.owner == tx.sender || self.is_own(&gp.owner);
+        if user_pays && gp.budget > HIGH_GAS_BUDGET_MIST {
+            self.review.badge(Badge::HighFee(format!("{} SUI", budget)));
+        }
         self.review.fee.push(Field::new("Gas budget", format!("{} SUI", budget)));
         self.review.fee.push(Field::new("Gas price", format!("{} MIST", gp.price)));
         if gp.owner != tx.sender {
@@ -2456,9 +2556,15 @@ impl<'a> Analyzer<'a> {
             }
         }
 
+        if self.unidentified && self.coverage == Coverage::Full {
+            self.coverage = Coverage::Generic;
+        }
         self.review.coverage = self.coverage;
         if self.coverage == Coverage::Generic {
-            self.review.fee.push(Field::new("", "Generic view: contract semantics"));
+            // Without an unknown call it is a value or a recipient that the
+            // device could not work out.
+            let what = if self.unknown_call { "contract semantics" } else { "some details are" };
+            self.review.fee.push(Field::new("", format!("Generic view: {}", what)));
             self.review.fee.push(Field::new("", "unknown. All coins and objects it"));
             self.review.fee.push(Field::new("", "can touch are listed above."));
         }

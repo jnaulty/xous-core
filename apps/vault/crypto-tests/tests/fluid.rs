@@ -70,13 +70,15 @@ fn pure_u64(tx: &[u8], i: usize) -> u64 {
 }
 
 /// Reviewed by the pack: fully decoded, no generic call, no mismatch.
-fn decoded(name: &str) -> (Review, String) {
+fn decoded(name: &str) -> (Review, String) { decoded_as(name, Coverage::Full) }
+
+fn decoded_as(name: &str, coverage: Coverage) -> (Review, String) {
     let set = installed();
     let tx = fixture(name);
     let r = review(&tx, &[sender(&tx)], &set);
     let t = text(&r);
     println!("===== {}\n{}", name, t);
-    assert_eq!(r.coverage, Coverage::Full, "{}:\n{}", name, t);
+    assert_eq!(r.coverage, coverage, "{}:\n{}", name, t);
     assert!(!r.badges.contains(&Badge::PackMismatch), "{}:\n{}", name, t);
     assert!(!r.badges.contains(&Badge::UnknownContract), "{}:\n{}", name, t);
     assert!(!r.badges.contains(&Badge::UnknownToken), "{}:\n{}", name, t);
@@ -173,7 +175,12 @@ fn repay_all_debt() {
 
 #[test]
 fn withdraw_all_and_close() {
-    let (_, f) = decoded("close");
+    // The fixture has no object contents, so the position key that is given
+    // up is [unverified]: every call is decoded, but the device cannot say
+    // which position this closes.
+    let (r, f) = decoded_as("close", Coverage::Generic);
+    assert!(r.badges.contains(&Badge::UnidentifiedObject), "{}", f);
+    assert!(f.contains("Generic view: some details are unknown"), "{}", f);
     assert!(f.contains("Collateral: withdraw all"), "{}", f);
     assert!(f.contains("Fluid: Vault: close position [pack]"), "{}", f);
     // The key is destroyed by close_position: shown as leaving.
@@ -266,4 +273,25 @@ fn installs_next_to_the_hashi_pack() {
     for p in vault_crypto_tests::crypto::display::paginate("Install display pack", &s) {
         assert!(p.lines().count() <= ROWS_PER_PAGE + 1);
     }
+}
+
+/// Recorded mainnet budgets stay far from the high-fee limit.
+#[test]
+fn recorded_gas_budgets_are_ordinary() {
+    use vault_crypto_tests::crypto::clear::sui_ptb::HIGH_GAS_BUDGET_MIST;
+    let mut n = 0;
+    for dir in ["tests/data/fluid", "tests/data/hashi"] {
+        for f in std::fs::read_dir(dir).unwrap() {
+            let p = f.unwrap().path();
+            if p.extension().map_or(true, |e| e != "b64") {
+                continue;
+            }
+            let tx = Base64::decode_vec(std::fs::read_to_string(&p).unwrap().trim()).unwrap();
+            let budget = decode_tx(&tx).unwrap().gas_payment.budget;
+            println!("{}: {}", p.display(), budget);
+            assert!(budget <= HIGH_GAS_BUDGET_MIST / 10, "{}: {}", p.display(), budget);
+            n += 1;
+        }
+    }
+    assert!(n >= 5);
 }
