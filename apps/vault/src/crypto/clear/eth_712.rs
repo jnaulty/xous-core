@@ -11,8 +11,8 @@ use serde_json::Value;
 use super::chains::evm_chain_label;
 use super::digest::hex0x;
 use super::eth_calls::{
-    DecodedCall, EthCtx, addr_value, approval, deadline, host_string, owner_field, recipient, token_amount,
-    token_field,
+    DecodedCall, EthCtx, addr_value, allowance_amount, approval, deadline, host_string, owner_field,
+    recipient, spender_field, token_amount, token_field,
 };
 use super::eth_tx::EthClearError;
 use super::tokens::{EVM_TOKENS, PERMIT2, evm_token, is_permit2, is_usdc};
@@ -174,11 +174,12 @@ fn recognise(
         owner_field(chain_id, ctx, &jaddr(g(m, "holder"))?, &mut d);
         token_field(chain_id, vc, &mut d);
         let spender = jaddr(g(m, "spender"))?;
-        d.fields.push(Field::new("Spender", addr_value(chain_id, &spender, ctx.own.contains(&spender))));
         if allowed {
+            spender_field(chain_id, ctx, &spender, &mut d);
             d.badge(Badge::UnlimitedApproval);
             d.field("Amount", "UNLIMITED".into());
         } else {
+            d.field("Spender", addr_value(chain_id, &spender, ctx.own.contains(&spender)));
             d.field("Amount", "0 (revoke)".into());
         }
         let dl = deadline(ctx, &juint(g(m, "expiry"))?, &mut d);
@@ -232,7 +233,7 @@ fn recognise(
     if enc == t_permit_transfer() || enc == t_permit_batch_transfer() || witness {
         d.title = "Permit2 transfer signature".into();
         let spender = jaddr(g(m, "spender"))?;
-        d.fields.push(Field::new("Spender", addr_value(chain_id, &spender, ctx.own.contains(&spender))));
+        spender_field(chain_id, ctx, &spender, &mut d);
         let perms: Vec<&Value> = match g(m, "permitted")? {
             Value::Array(a) => a.iter().collect(),
             v => vec![v],
@@ -240,7 +241,7 @@ fn recognise(
         for p in perms {
             let tok = jaddr(g(p, "token"))?;
             token_field(chain_id, &tok, &mut d);
-            let amt = token_amount(chain_id, &tok, &juint(g(p, "amount"))?, &mut d);
+            let amt = allowance_amount(chain_id, &tok, &juint(g(p, "amount"))?, 256, &mut d);
             d.fields.push(Field::new("Up to", amt));
         }
         d.fields.push(Field::new("Nonce", juint(g(m, "nonce"))?.to_decimal()));

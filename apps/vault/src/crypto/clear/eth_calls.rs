@@ -7,7 +7,7 @@
 //! that contract on that chain. Anything else is left to the caller as Blind.
 
 use super::abi::{AbiValue, decode_call};
-use super::tokens::{evm_contract_name, evm_token, is_permit2, is_usdc, is_weth};
+use super::tokens::{evm_contract_name, evm_token, is_known_spender, is_permit2, is_usdc, is_weth};
 use super::u256::U256;
 use super::{Badge, Field, format_utc};
 use crate::crypto::eth::address::to_checksum;
@@ -109,11 +109,13 @@ pub const ALL_SIGNATURES: &[&str] = &[
     SIG_P2_INVALIDATE,
 ];
 
-/// Approvals at or above 2^255 are treated as unlimited (common "max" values
-/// are 2^256-1 and 2^255).
-fn is_unlimited(v: &U256, bits: u32) -> bool {
-    if bits == 256 { *v >= U256::pow2(255) } else { *v == U256::max_bits(bits) }
-}
+/// Approvals of 2^128 raw units or more are unlimited in effect. A test for
+/// the exact maximum (2^160-1, 2^256-1) is dodged by asking for one unit less.
+/// 2^128 is 3.4e38: 3.4e20 whole tokens at 18 decimals, thousands of times
+/// the supply of even the tokens with quadrillions in circulation, and far
+/// below both maximums, so the same limit serves uint160 and uint256.
+/// Smaller amounts can still exceed what the user holds; they are shown.
+fn is_unlimited(v: &U256) -> bool { *v >= U256::pow2(128) }
 
 const SECS_PER_DAY: u64 = 86_400;
 /// Approvals / signatures valid longer than this get a LongLived badge.
@@ -206,6 +208,36 @@ pub(super) fn recipient(
     }
 }
 
+/// How much a spender may take: "UNLIMITED" (with the badge) for amounts that
+/// are unlimited in effect, followed by the number unless it is the maximum
+/// of the field's type (`bits`).
+pub(super) fn allowance_amount(
+    chain_id: u64,
+    token: &[u8; 20],
+    amount: &U256,
+    bits: u32,
+    out: &mut DecodedCall,
+) -> String {
+    if !is_unlimited(amount) {
+        return token_amount(chain_id, token, amount, out);
+    }
+    out.badge(Badge::UnlimitedApproval);
+    if *amount == U256::max_bits(bits) {
+        return "UNLIMITED".into();
+    }
+    format!("UNLIMITED in effect:\n{}", token_amount(chain_id, token, amount, out))
+}
+
+/// The spender line of something that lets `spender` take tokens. Warns if it
+/// is neither the user nor a contract this device knows.
+pub(super) fn spender_field(chain_id: u64, ctx: &EthCtx, spender: &[u8; 20], out: &mut DecodedCall) {
+    let own = ctx.is_own(spender);
+    out.field("Spender", addr_value(chain_id, spender, own));
+    if !own && !is_known_spender(chain_id, spender) {
+        out.badge(Badge::UnknownSpender);
+    }
+}
+
 pub(super) fn approval(
     chain_id: u64,
     ctx: &EthCtx,
@@ -216,14 +248,14 @@ pub(super) fn approval(
     out: &mut DecodedCall,
 ) {
     token_field(chain_id, token, out);
-    out.field("Spender", addr_value(chain_id, spender, ctx.is_own(spender)));
-    if is_unlimited(amount, bits) {
-        out.badge(Badge::UnlimitedApproval);
-        out.field("Amount", "UNLIMITED".into());
+    if amount.is_zero() {
+        // A revoke gives the spender nothing: no warning.
+        out.field("Spender", addr_value(chain_id, spender, ctx.is_own(spender)));
     } else {
-        let a = token_amount(chain_id, token, amount, out);
-        out.field("Amount", a);
+        spender_field(chain_id, ctx, spender, out);
     }
+    let a = allowance_amount(chain_id, token, amount, bits, out);
+    out.field("Amount", a);
 }
 
 pub(super) fn owner_field(chain_id: u64, ctx: &EthCtx, owner: &[u8; 20], out: &mut DecodedCall) {
@@ -243,7 +275,9 @@ pub fn decode(chain_id: u64, to: &[u8; 20], value: u128, data: &[u8], ctx: &EthC
     if data.is_empty() {
         let mut d = DecodedCall::new("Send ETH");
         d.field("To", addr_value(chain_id, to, ctx.is_own(to)));
-        if evm_contract_name(chain_id, to).is_some() {
+        if *to == [0u8; 20] {
+            d.badge(Badge::ZeroAddress);
+        } else if evm_contract_name(chain_id, to).is_some() {
             d.badge(Badge::ValueToContract);
         } else if !ctx.is_own(to) && !ctx.own.is_empty() {
             d.badge(Badge::RecipientNotSelf);
@@ -358,11 +392,12 @@ fn decode_inner(chain_id: u64, to: &[u8; 20], data: &[u8], ctx: &EthCtx) -> Opti
         let mut d = DecodedCall::new(if allowed { "Submit permit" } else { "Revoke permit" });
         owner_field(chain_id, ctx, &a(&args[0]), &mut d);
         token_field(chain_id, to, &mut d);
-        d.field("Spender", addr_value(chain_id, &a(&args[1]), ctx.is_own(&a(&args[1]))));
         if allowed {
+            spender_field(chain_id, ctx, &a(&args[1]), &mut d);
             d.badge(Badge::UnlimitedApproval);
             d.field("Amount", "UNLIMITED".into());
         } else {
+            d.field("Spender", addr_value(chain_id, &a(&args[1]), ctx.is_own(&a(&args[1]))));
             d.field("Amount", "0 (revoke)".into());
         }
         let dl = deadline(ctx, &u(&args[3]), &mut d);

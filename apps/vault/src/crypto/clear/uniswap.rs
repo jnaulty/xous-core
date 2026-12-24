@@ -149,6 +149,24 @@ const BIPS: u64 = 10_000;
 /// already deducted from "You receive (at least)".
 const MAX_FEE_BIPS: u64 = 100;
 
+/// Is `v` of an asset with `decimals` (None: unknown token) too little to be
+/// a real minimum output?
+///
+/// The device has no prices, so this only tells "a minimum was set" from "a
+/// token amount was filled in to get past a zero check": at most one
+/// millionth of a whole unit (100 satoshi of WBTC, 1e-6 ETH, the smallest
+/// unit of USDC), or 1000 raw units when the decimals are unknown. Anything
+/// above that passes, however bad the price: 0.01 USDC for 1000 WETH is not
+/// caught. The user has to compare "You send" with "You receive".
+pub fn is_dust(v: &U256, decimals: Option<u8>) -> bool {
+    let limit = match decimals {
+        Some(d) => 10u128.checked_pow((d as u32).saturating_sub(6)),
+        None => Some(1000),
+    };
+    // No built-in token has the 45 decimals it would take to overflow.
+    limit.map_or(false, |l| *v <= U256::from_u128(l))
+}
+
 /// Frontend tag some interfaces append after the ABI data: "unix" plus 18
 /// bytes (a millisecond timestamp and 10 more bytes). The router never reads
 /// past its arguments, so it cannot change what the call does; owner
@@ -305,6 +323,11 @@ struct Dec<'a, 'b> {
     fees: Vec<(Asset, u64)>,
     swaps: usize,
     commands: usize,
+    /// (input, output) of every swap, with WETH counted as ETH.
+    traded: Vec<(Asset, Asset)>,
+    /// Assets some command pays to the signer, even if nothing is guaranteed
+    /// (WETH counted as ETH).
+    paid_to_you: Vec<Asset>,
 }
 
 fn dec(types: &[T], input: &[u8]) -> Option<Vec<AbiValue>> { abi::decode(types, input).ok() }
@@ -433,7 +456,7 @@ impl<'a, 'b> Dec<'a, 'b> {
     /// `exact`: exactly `v` arrives (not just at least).
     fn deliver_x(&mut self, to: Who, a: Asset, v: &U256, exact: bool) -> Option<()> {
         match to {
-            Who::You => self.recv.add(a, v),
+            Who::You => self.receive(a, v),
             Who::Router => {
                 if !exact {
                     self.mark_loose(a);
@@ -442,6 +465,62 @@ impl<'a, 'b> Dec<'a, 'b> {
             }
             Who::Other(_) => Some(()),
         }
+    }
+
+    /// At least `v` of `a` reaches the signer.
+    fn receive(&mut self, a: Asset, v: &U256) -> Option<()> {
+        let c = self.merge_weth(a);
+        if !self.paid_to_you.contains(&c) {
+            self.paid_to_you.push(c);
+        }
+        self.recv.add(a, v)
+    }
+
+    /// ETH and WETH are the same thing for "what did the trade give me":
+    /// wrapping is not a trade.
+    fn merge_weth(&self, a: Asset) -> Asset {
+        if a == Asset::Token(self.ur.weth) { Asset::Native } else { a }
+    }
+
+    fn note_swap(&mut self, i: Asset, o: Asset) {
+        self.swaps += 1;
+        let pair = (self.merge_weth(i), self.merge_weth(o));
+        self.traded.push(pair);
+    }
+
+    /// Does a swap in this call leave the signer without a real minimum?
+    ///
+    /// Judged on the whole call, not per swap: routes normally set 0 on the
+    /// inner swaps and check the total in the final SWEEP / UNWRAP / TAKE.
+    /// Each asset the trade ends in (bought and not sold on, or bought and
+    /// paid to the signer) must be guaranteed above dust, less what the
+    /// signer put in of it: a token amount of their own going round through
+    /// the router is not output.
+    fn no_minimum_out(&self) -> bool {
+        let total = |list: &mut dyn Iterator<Item = (Asset, U256)>, a: Asset| {
+            list.filter(|(x, _)| self.merge_weth(*x) == a)
+                .fold(U256::ZERO, |s, (_, v)| s.checked_add(&v).unwrap_or(U256::MAX))
+        };
+        let sent = |a: Asset| total(&mut self.send.iter().map(|(x, v, _)| (*x, *v)), a);
+        let got = |a: Asset| total(&mut self.recv.0.iter().copied(), a);
+        // Everything sent is guaranteed to come back (e.g. an arbitrage loop).
+        if self.send.iter().all(|(a, _, _)| {
+            let a = self.merge_weth(*a);
+            got(a) >= sent(a)
+        }) {
+            return false;
+        }
+        self.traded.iter().map(|(_, o)| *o).any(|o| {
+            let last = !self.traded.iter().any(|(i, _)| *i == o);
+            if !last && !self.paid_to_you.contains(&o) {
+                return false;
+            }
+            let decimals = match o {
+                Asset::Native => Some(18),
+                Asset::Token(t) => evm_token(self.chain(), &t).map(|k| k.decimals),
+            };
+            is_dust(&got(o).saturating_sub(&sent(o)), decimals)
+        })
     }
 
     fn mark_loose(&mut self, a: Asset) {
@@ -741,7 +820,7 @@ impl<'a, 'b> Dec<'a, 'b> {
         }
         let tin = Asset::Token(tokens[0]);
         let tout = Asset::Token(*tokens.last()?);
-        self.swaps += 1;
+        self.note_swap(tin, tout);
         self.heading(
             label,
             &format!(
@@ -1000,7 +1079,7 @@ impl<'a, 'b> Dec<'a, 'b> {
                 self.amount_field("At least", &c, &min);
                 // Takes the full credit and reverts below `min`.
                 let got = max(min, st.credit.take(c));
-                self.recv.add(c, &got)
+                self.receive(c, &got)
             }
             TAKE => {
                 let v = dec(&[T::Address, T::Address, T::Uint(256)], p)?;
@@ -1054,7 +1133,7 @@ impl<'a, 'b> Dec<'a, 'b> {
     ) -> Option<()> {
         let cout = hops.last()?.to;
         let hooked = hops.iter().any(|h| h.hooks != [0u8; 20]);
-        self.swaps += 1;
+        self.note_swap(cin, cout);
         self.heading(label, &format!("Swap, exact {}", if exact_in { "in" } else { "out" }));
         if exact_in {
             if amount.is_zero() {
@@ -1141,6 +1220,8 @@ pub fn decode(ur: &'static UniversalRouter, value: u128, data: &[u8], ctx: &EthC
         fees: Vec::new(),
         swaps: 0,
         commands: 0,
+        traded: Vec::new(),
+        paid_to_you: Vec::new(),
     };
     if value != 0 {
         let v = U256::from_u128(value);
@@ -1168,6 +1249,9 @@ pub fn decode(ur: &'static UniversalRouter, value: u128, data: &[u8], ctx: &EthC
         "You receive (at least)",
         if lines.is_empty() { "nothing guaranteed".into() } else { lines.join("\n") },
     );
+    if d.no_minimum_out() {
+        out.badge(Badge::NoMinimumOut);
+    }
     match dl {
         Some(t) => {
             let s = deadline(ctx, &t, &mut out);
@@ -1239,5 +1323,15 @@ mod tests {
         assert_eq!(bips_pct(25), "0.25%");
         assert_eq!(bips_pct(10_000), "100%");
         assert_eq!(bips_pct(15), "0.15%");
+    }
+
+    #[test]
+    fn test_dust_limits() {
+        let u = U256::from_u128;
+        assert!(is_dust(&u(0), Some(6)) && is_dust(&u(1), Some(6)) && !is_dust(&u(2), Some(6)));
+        assert!(is_dust(&u(100), Some(8)) && !is_dust(&u(101), Some(8)));
+        assert!(is_dust(&u(1_000_000_000_000), Some(18)) && !is_dust(&u(1_000_000_000_001), Some(18)));
+        assert!(is_dust(&u(0), Some(2)) && is_dust(&u(1), Some(0)));
+        assert!(is_dust(&u(1000), None) && !is_dust(&u(1001), None));
     }
 }

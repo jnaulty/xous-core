@@ -88,6 +88,13 @@ pub enum Badge {
     HookContract,
     /// An approval inside a router call names a spender other than the router.
     ThirdPartySpender,
+    /// An approval, or a signature that lets someone pull tokens, names a
+    /// spender that is not in the device's table of known contracts
+    /// (`tokens::is_known_spender`), whatever the amount.
+    UnknownSpender,
+    /// A swap whose guaranteed output is nothing, or too small to mean
+    /// anything (`uniswap::is_dust`). Not a price check: the device has none.
+    NoMinimumOut,
     /// A router call delivers swap output, or a share over 1%, to an address
     /// that is not this wallet's. Unlike a plain send this is never routine,
     /// so it stays a warning (typed confirmation).
@@ -154,6 +161,8 @@ impl Badge {
             Badge::PackMismatch => "Pack entry does not match call".into(),
             Badge::HookContract => "Pool runs a hook contract".into(),
             Badge::ThirdPartySpender => "Approves a spender other than the router".into(),
+            Badge::UnknownSpender => "SPENDER IS NOT A CONTRACT THIS DEVICE KNOWS".into(),
+            Badge::NoMinimumOut => "NO REAL MINIMUM: you could get nothing for this swap".into(),
             Badge::Fee(pct) => format!("Pays a {} fee to a third party", pct),
             Badge::FundsLeftInRouter => "LEAVES FUNDS IN THE ROUTER: anyone can take them".into(),
             Badge::FeesTotal(pct) => format!("Fees to third parties total up to {}", pct),
@@ -185,6 +194,8 @@ impl Badge {
             | Badge::HighRisk
             | Badge::OldPack { .. }
             | Badge::ThirdPartySpender
+            | Badge::UnknownSpender
+            | Badge::NoMinimumOut
             | Badge::FundsLeftInRouter
             | Badge::HighFee(_)
             | Badge::HashiNoRecipient

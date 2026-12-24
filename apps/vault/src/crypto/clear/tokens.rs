@@ -169,6 +169,13 @@ pub fn evm_contract_name(chain_id: u64, address: &[u8; 20]) -> Option<&'static s
     evm_token(chain_id, address).map(|t| t.symbol)
 }
 
+/// Is `address` a contract people normally approve: Permit2 or an entry of
+/// `EVM_CONTRACTS` on this chain? Tokens have a name too, but nobody has a
+/// reason to approve a token contract as spender, so they do not count.
+pub fn is_known_spender(chain_id: u64, address: &[u8; 20]) -> bool {
+    is_permit2(chain_id, address) || EVM_CONTRACTS.iter().any(|(c, a, _)| *c == chain_id && a == address)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SuiToken {
     /// Canonical coin type, address fully expanded to 64 hex digits except

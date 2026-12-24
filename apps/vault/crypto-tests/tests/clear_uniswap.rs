@@ -1119,3 +1119,149 @@ fn v4_native_exact_in_without_sweep_leaves_nothing() {
     let r = review(1, UR2, 2 * ETH, execute(&[C::V4_SWAP], vec![v4_input(&actions, params(2 * ETH))], Some(NOW + 600)));
     assert!(r.review.badges.contains(&Badge::FundsLeftInRouter), "{}", r.text);
 }
+
+// ---------------------------------------------------------------- minimum output
+
+const DAI: &str = "0x6B175474E89094C44Da98b954EedeAC495271d0F";
+
+fn assert_no_minimum(r: &Run, what: &str) {
+    full(r);
+    assert!(r.review.badges.contains(&Badge::NoMinimumOut), "{}\n{}", what, r.text);
+    assert!(r.text.contains("WARNING: NO REAL MINIMUM: you could get nothing for this swap\n"), "{}", r.text);
+    assert_eq!(policy::confirmation(&r.review, policy::BlindSign::Off), policy::Confirm::Typed("yes"), "{}", what);
+}
+
+/// 1000 WETH for a minimum of `min` DAI (raw), paid by the user.
+fn weth_for_dai(min: u128, to: Address) -> Vec<u8> {
+    (to, u(1000 * ETH), u(min), v3_path(&[WETH, DAI], &[10_000]), true).abi_encode_params()
+}
+
+#[test]
+fn swap_without_a_real_minimum_is_flagged() {
+    for min in [0, 1, 1_000_000_000_000] {
+        let data = execute(&[C::V3_SWAP_EXACT_IN], vec![weth_for_dai(min, msg_sender())], Some(NOW + 60));
+        assert_no_minimum(&review(1, UR2, 0, data), &format!("min {}", min));
+    }
+    // An ordinary minimum: plain yes/no, as before.
+    let data = execute(&[C::V3_SWAP_EXACT_IN], vec![weth_for_dai(3_000_000 * ETH, msg_sender())], Some(NOW + 60));
+    let r = review(1, UR2, 0, data);
+    full(&r);
+    assert!(r.review.badges.is_empty(), "{:?}", r.review.badges);
+    assert_eq!(policy::confirmation(&r.review, policy::BlindSign::Off), policy::Confirm::YesNo);
+    // Documented limit: a bad price is not detected (1 DAI for 1000 WETH).
+    let data = execute(&[C::V3_SWAP_EXACT_IN], vec![weth_for_dai(ETH, msg_sender())], Some(NOW + 60));
+    assert!(!review(1, UR2, 0, data).review.badges.contains(&Badge::NoMinimumOut));
+    // Token with unknown decimals: raw units.
+    let unknown = |min: u128| {
+        let i = (msg_sender(), u(ETH), u(min), v3_path(&[WETH, UNKNOWN_TOKEN], &[3000]), true).abi_encode_params();
+        review(1, UR2, 0, execute(&[C::V3_SWAP_EXACT_IN], vec![i], Some(NOW + 60)))
+    };
+    assert_no_minimum(&unknown(1000), "unknown token");
+    assert!(!unknown(1001).review.badges.contains(&Badge::NoMinimumOut));
+}
+
+/// The minimum may be enforced by the last step instead of the swap, which is
+/// how the Uniswap app builds fee-paying routes.
+#[test]
+fn minimum_checked_by_the_final_step_is_enough() {
+    let plan = |sweep_min: u64| {
+        let data = execute(
+            &[C::V3_SWAP_EXACT_IN, C::PAY_PORTION, C::SWEEP],
+            vec![
+                (this(), u(ETH), u(0), v3_path(&[WETH, USDC], &[500]), true).abi_encode_params(),
+                (ad(USDC), ad(OTHER), u(25)).abi_encode_params(),
+                (ad(USDC), msg_sender(), U160::from(sweep_min)).abi_encode_params(),
+            ],
+            Some(NOW + 60),
+        );
+        review(1, UR2, 0, data)
+    };
+    let r = plan(2_990_000_000);
+    full(&r);
+    assert!(!r.review.badges.contains(&Badge::NoMinimumOut), "{}", r.text);
+    assert_no_minimum(&plan(0), "sweep 0");
+    // v4: the same with TAKE_ALL.
+    let v4 = |min: u128| {
+        let swap = ExactInputSingleParams {
+            poolKey: eth_usdc_pool(ZERO),
+            zeroForOne: true,
+            amountIn: ETH,
+            amountOutMinimum: 0,
+            hookData: Bytes::new(),
+        };
+        let i = v4_input(
+            &[A::SWAP_EXACT_IN_SINGLE, A::SETTLE_ALL, A::TAKE_ALL],
+            vec![
+                swap.abi_encode(),
+                (Address::ZERO, u(ETH)).abi_encode_params(),
+                (ad(USDC), u(min)).abi_encode_params(),
+            ],
+        );
+        review(1, UR2, ETH, execute(&[C::V4_SWAP], vec![i], Some(NOW + 600)))
+    };
+    assert!(!v4(3_000_000_000).review.badges.contains(&Badge::NoMinimumOut));
+    assert_no_minimum(&v4(0), "v4 take 0");
+}
+
+/// Something else coming back to the user must not hide a swap that
+/// guarantees nothing.
+#[test]
+fn decoy_receipts_do_not_hide_a_missing_minimum() {
+    // The user's own 5 DAI, pulled into the router and swept back with it.
+    let data = execute(
+        &[C::PERMIT2_TRANSFER_FROM, C::V3_SWAP_EXACT_IN, C::SWEEP],
+        vec![
+            (ad(DAI), this(), U160::from(5 * ETH)).abi_encode_params(),
+            weth_for_dai(0, this()),
+            (ad(DAI), msg_sender(), U160::from(0u64)).abi_encode_params(),
+        ],
+        Some(NOW + 60),
+    );
+    let r = review(1, UR2, 0, data);
+    assert!(r.text.contains("You receive (at least): 5 DAI"), "{}", r.text);
+    assert_no_minimum(&r, "own DAI returned");
+    // 1 ETH wrapped back to the user.
+    let data = execute(
+        &[C::WRAP_ETH, C::V3_SWAP_EXACT_IN],
+        vec![(msg_sender(), u(ETH)).abi_encode_params(), weth_for_dai(0, msg_sender())],
+        Some(NOW + 60),
+    );
+    assert_no_minimum(&review(1, UR2, ETH, data), "wrapped ETH");
+    // A second, honest swap that sells a little of the first one's output.
+    let small = (msg_sender(), u(ETH), u(990_000), v3_path(&[DAI, USDC], &[100]), true).abi_encode_params();
+    let data = execute(&[C::V3_SWAP_EXACT_IN, C::V3_SWAP_EXACT_IN], vec![weth_for_dai(0, msg_sender()), small], Some(NOW + 60));
+    assert_no_minimum(&review(1, UR2, 0, data), "second swap");
+    // The output goes to someone else.
+    let data = execute(&[C::V3_SWAP_EXACT_IN], vec![weth_for_dai(3_000_000 * ETH, ad(OTHER))], Some(NOW + 60));
+    let r = review(1, UR2, 0, data);
+    assert_no_minimum(&r, "paid to a third party");
+    assert!(r.review.badges.contains(&Badge::PaysThirdParty));
+}
+
+/// The new warnings hit only recorded mainnet / Base trades that really were
+/// signed with nothing guaranteed to the signer, and each of those needed the
+/// typed word before too: no recorded trade changes its confirmation.
+#[test]
+fn real_transactions_do_not_gain_a_confirmation() {
+    let (mut full_count, mut hits) = (0, Vec::new());
+    for name in REAL {
+        let r = review_real(name);
+        println!("{}: {:?} {:?}", name, policy::confirmation(&r.review, policy::BlindSign::Off), r.review.badges);
+        if r.review.coverage != Coverage::Full {
+            continue;
+        }
+        full_count += 1;
+        assert!(!r.review.badges.contains(&Badge::UnknownSpender), "{}\n{}", name, r.text);
+        let flagged = r.review.badges.contains(&Badge::NoMinimumOut);
+        if flagged {
+            assert!(r.text.contains("nothing guaranteed"), "{}\n{}", name, r.text);
+            let others = r.review.badges.iter().any(|b| b.is_warning() && *b != Badge::NoMinimumOut);
+            assert!(others, "{} newly needs the typed word\n{}", name, r.text);
+            hits.push(*name);
+        }
+    }
+    assert!(full_count >= 10);
+    hits.sort();
+    // One set no minimum; the other pays the output to another address.
+    assert_eq!(hits, vec!["permit_v4_take", "v4_eth_in_sweep"]);
+}

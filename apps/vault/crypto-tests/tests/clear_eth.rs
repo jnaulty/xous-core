@@ -121,7 +121,8 @@ fn tx_payload_gas(chain_id: u64, to: &str, value: u128, data: Vec<u8>, max_fee: 
         gas_limit,
         max_fee_per_gas: max_fee,
         max_priority_fee_per_gas: 1_000_000_000,
-        to: TxKind::Call(Address::from_slice(&addr(to))),
+        // Not `addr`: that refuses the zero address, which a host may send.
+        to: TxKind::Call(to.parse().unwrap()),
         value: AU256::from(value),
         access_list: AccessList::default(),
         input: Bytes::from(data),
@@ -585,6 +586,142 @@ fn eip712_permit_2612_and_chain_mismatch() {
         review_typed_data(&TypedData::from_json(&mk(8453)).unwrap(), &ctx_me(&own)),
         Err(e) if e.code() == "chain_mismatch"
     ));
+}
+
+// ---------------------------------------------------------------- spenders, unlimited, zero address
+
+fn dec(v: AU256) -> String { v.to_string() }
+fn pow2(k: usize) -> AU256 { AU256::from(1) << k }
+
+fn typed_yes(r: &Review) -> bool {
+    policy::confirmation(r, policy::BlindSign::Off) == policy::Confirm::Typed("yes")
+}
+
+fn eth_review(to: &str, value: u128, data: Vec<u8>) -> Review {
+    let own = [addr(ME)];
+    let r = review_eth_tx(&tx_payload(1, to, value, data, 20_000_000_000), &ctx_me(&own)).unwrap().0;
+    assert_fits(&r);
+    r
+}
+
+fn typed_review(j: &serde_json::Value) -> Review {
+    let own = [addr(ME)];
+    let r = review_typed_data(&TypedData::from_json(j).unwrap(), &ctx_me(&own)).unwrap();
+    assert_fits(&r);
+    r
+}
+
+fn uint(v: AU256, bits: usize) -> DynSolValue { DynSolValue::Uint(v, bits) }
+
+#[test]
+fn eth_to_the_zero_address_warns() {
+    let zero = "0x0000000000000000000000000000000000000000";
+    let r = eth_review(zero, 10u128.pow(18), vec![]);
+    assert_eq!(r.badges, vec![Badge::ZeroAddress]);
+    assert!(typed_yes(&r));
+    // Also when the device has no cached address to compare with.
+    let (r, _) = review_eth_tx(&tx_payload(1, zero, 1, vec![], 20_000_000_000), &ctx_me(&[])).unwrap();
+    assert!(r.badges.contains(&Badge::ZeroAddress));
+}
+
+#[test]
+fn approve_to_an_unknown_spender_warns_for_any_amount() {
+    let approve = |token: &str, spender: &str, v: AU256| {
+        eth_review(token, 0, calldata(eth_calls::SIG_APPROVE, vec![a(spender), uint(v, 256)]))
+    };
+    // WETH is not upgradeable, so nothing else forces the typed word.
+    let r = approve(WETH, OTHER, AU256::from(1));
+    assert_eq!(r.badges, vec![Badge::UnknownSpender]);
+    assert!(render(&r).starts_with("WARNING: SPENDER IS NOT A CONTRACT THIS DEVICE KNOWS\n"));
+    assert!(typed_yes(&r));
+    // A token contract has a name, but is not something to approve.
+    assert!(approve(WETH, USDC, AU256::from(1)).badges.contains(&Badge::UnknownSpender));
+    // Known contracts, ordinary amount: still a plain yes/no.
+    for spender in [PERMIT2, UR, "0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2"] {
+        let r = approve(WETH, spender, AU256::from(10u128.pow(18)));
+        assert!(r.badges.is_empty(), "{} {:?}", spender, r.badges);
+        assert!(!typed_yes(&r));
+    }
+    // A revoke is safe whoever the spender is.
+    assert!(approve(WETH, OTHER, AU256::ZERO).badges.is_empty());
+    // increaseAllowance and submitted permits follow the same rule.
+    let r = eth_review(WETH, 0, calldata(eth_calls::SIG_INCREASE_ALLOWANCE, vec![a(OTHER), n(1, 256)]));
+    assert!(r.badges.contains(&Badge::UnknownSpender));
+    // Known contracts are per chain: the Aave pool address means nothing on Base.
+    assert!(!tokens::is_known_spender(8453, &addr("0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2")));
+}
+
+#[test]
+fn unlimited_is_a_threshold_not_an_exact_value() {
+    let approve = |v: AU256| eth_review(WETH, 0, calldata(eth_calls::SIG_APPROVE, vec![a(UR), uint(v, 256)]));
+    for v in [AU256::MAX, AU256::MAX - AU256::from(1), pow2(255), pow2(255) - AU256::from(1), pow2(160), pow2(128)] {
+        let r = approve(v);
+        assert_eq!(r.badges, vec![Badge::UnlimitedApproval], "{}", v);
+        assert!(render(&r).contains("UNLIMITED"), "{}", render(&r));
+        assert!(typed_yes(&r));
+    }
+    // Not the exact maximum: the number is still shown.
+    assert!(render(&approve(AU256::MAX)).contains("Amount: UNLIMITED\n"));
+    let t = render(&approve(pow2(128)));
+    assert!(t.contains("UNLIMITED in effect:\n340,282,366,920,938,463,463.374607431768211456 WETH"), "{}", t);
+    assert!(approve(pow2(128) - AU256::from(1)).badges.is_empty());
+
+    // Permit2 allowance on chain, one unit below 2^160-1.
+    let p2 = |spender: &str, v: AU256| {
+        let args = vec![a(WETH), a(spender), uint(v, 160), n((NOW + 86_400) as u128, 48)];
+        eth_review(PERMIT2, 0, calldata(eth_calls::SIG_P2_APPROVE, args))
+    };
+    let near = pow2(160) - AU256::from(2);
+    assert_eq!(p2(UR, near).badges, vec![Badge::UnlimitedApproval]);
+    let r = p2(OTHER, near);
+    assert!(r.badges.contains(&Badge::UnlimitedApproval) && r.badges.contains(&Badge::UnknownSpender));
+    assert_eq!(p2(OTHER, AU256::from(5)).badges, vec![Badge::UnknownSpender]);
+    assert!(p2(UR, AU256::from(10u128.pow(18))).badges.is_empty());
+}
+
+fn permit2_transfer_typed(spender: &str, amount: AU256) -> serde_json::Value {
+    let mut j = permit2_witness_typed("", spender, &dec(amount));
+    let types = j["types"].as_object_mut().unwrap();
+    types.remove("W");
+    let mut f = types.remove("PermitWitnessTransferFrom").unwrap();
+    f.as_array_mut().unwrap().pop();
+    types.insert("PermitTransferFrom".into(), f);
+    j["primaryType"] = json!("PermitTransferFrom");
+    j["message"].as_object_mut().unwrap().remove("witness");
+    j
+}
+
+/// Permit2 signatures let the spender move tokens with no transaction from
+/// the user: an unknown spender or an unlimited amount needs the typed word.
+#[test]
+fn permit2_signatures_warn_on_spender_and_amount() {
+    let r = typed_review(&permit2_transfer_typed(OTHER, AU256::MAX));
+    assert_eq!(r.title, "Permit2 transfer signature");
+    assert_eq!(r.coverage, Coverage::Full);
+    assert!(r.badges.contains(&Badge::UnlimitedApproval) && r.badges.contains(&Badge::UnknownSpender));
+    assert!(render(&r).contains("Up to: UNLIMITED\n"), "{}", render(&r));
+    assert!(typed_yes(&r));
+    assert_eq!(typed_review(&permit2_transfer_typed(OTHER, AU256::from(5))).badges, vec![Badge::UnknownSpender]);
+    assert_eq!(typed_review(&permit2_transfer_typed(UR, pow2(255) - AU256::from(1))).badges, vec![
+        Badge::UnlimitedApproval
+    ]);
+    // Known router, ordinary amount: nothing new.
+    let r = typed_review(&permit2_transfer_typed(UR, AU256::from(10u128.pow(18))));
+    assert!(r.badges.is_empty(), "{:?}", r.badges);
+    assert!(!typed_yes(&r));
+
+    // PermitSingle: one below the maximum used to pass as an ordinary amount.
+    let single = |spender: &str, amount: AU256| {
+        let mut j = permit2_single(PERMIT2, "Permit2", &dec(amount));
+        j["message"]["spender"] = json!(spender);
+        j["message"]["details"]["token"] = json!(WETH);
+        j["message"]["details"]["expiration"] = json!((NOW + 86_400).to_string());
+        typed_review(&j)
+    };
+    let r = single(OTHER, pow2(160) - AU256::from(2));
+    assert!(r.badges.contains(&Badge::UnlimitedApproval) && r.badges.contains(&Badge::UnknownSpender));
+    assert_eq!(single(OTHER, AU256::from(5)).badges, vec![Badge::UnknownSpender]);
+    assert!(single(UR, AU256::from(10u128.pow(18))).badges.is_empty());
 }
 
 // ---------------------------------------------------------------- host strings
