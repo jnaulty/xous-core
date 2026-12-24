@@ -1683,9 +1683,15 @@ const PRECURSOR_IMAGE_MAX: u64 = 0xA0_0000;
 const PRECURSOR_IMAGE_WARN_PERCENT: u64 = 95;
 
 /// Fail the build if xous.img would not fit its FLASH region; warn when it
-/// is close. `XOUS_IGNORE_IMAGE_SIZE=1` turns the error into a warning (for
-/// experiments that will never be flashed).
+/// is close. An image that does not fit is renamed to `xous.img.too-large`, so
+/// that a flashing script run after the failed build cannot pick it up.
+/// `XOUS_IGNORE_IMAGE_SIZE=1` turns the error into a warning and leaves the
+/// image in place (for experiments that will never be flashed).
 fn check_precursor_image_size(img: &Path) -> Result<(), DynError> {
+    check_image_size(img, env::var("XOUS_IGNORE_IMAGE_SIZE").is_ok_and(|v| v == "1"))
+}
+
+fn check_image_size(img: &Path, ignore: bool) -> Result<(), DynError> {
     let len = std::fs::metadata(img)?.len();
     let used = len * 100 / PRECURSOR_IMAGE_MAX;
     let free = PRECURSOR_IMAGE_MAX as i64 - len as i64;
@@ -1699,14 +1705,24 @@ fn check_precursor_image_size(img: &Path) -> Result<(), DynError> {
         if free >= 0 { "free" } else { "over" }
     );
     if len > PRECURSOR_IMAGE_MAX {
-        if env::var("XOUS_IGNORE_IMAGE_SIZE").is_ok_and(|v| v == "1") {
+        if ignore {
             println!("WARNING: image too large for the FLASH kernel region (ignored): {}", summary);
             return Ok(());
         }
+        let mut aside = img.as_os_str().to_owned();
+        aside.push(".too-large");
+        let aside = PathBuf::from(aside);
+        let moved = match std::fs::rename(img, &aside) {
+            Ok(()) => format!("It was renamed to {}", aside.display()),
+            Err(e) => match std::fs::remove_file(img) {
+                Ok(()) => format!("It was deleted (renaming failed: {})", e),
+                Err(e) => format!("DO NOT FLASH IT: it could not be moved away ({})", e),
+            },
+        };
         return Err(format!(
-            "image too large for the FLASH kernel region: {}. Remove features/apps, or set \
+            "image too large for the FLASH kernel region: {}. {}. Remove features/apps, or set \
              XOUS_IGNORE_IMAGE_SIZE=1 for an image that will not be flashed.",
-            summary
+            summary, moved
         )
         .into());
     }
@@ -1792,11 +1808,19 @@ mod image_size_tests {
     #[test]
     fn fits_and_overflows() {
         let ok = image_of(PRECURSOR_IMAGE_MAX);
-        assert!(check_precursor_image_size(&ok).is_ok());
+        assert!(check_image_size(&ok, false).is_ok());
+        assert!(ok.exists());
         let big = image_of(PRECURSOR_IMAGE_MAX + 1);
-        let e = check_precursor_image_size(&big).unwrap_err().to_string();
-        assert!(e.contains("too large") && e.contains("0 KiB over"), "{e}");
+        // Overridden: a warning, and the image stays.
+        assert!(check_image_size(&big, true).is_ok());
+        assert!(big.exists());
+        // Otherwise nothing flashable is left at the usual path.
+        let e = check_image_size(&big, false).unwrap_err().to_string();
+        assert!(e.contains("too large") && e.contains("0 KiB over") && e.contains("renamed to"), "{}", e);
+        assert!(!big.exists());
+        let aside = PathBuf::from(format!("{}.too-large", big.display()));
+        assert_eq!(std::fs::metadata(&aside).unwrap().len(), PRECURSOR_IMAGE_MAX + 1);
         std::fs::remove_file(ok).ok();
-        std::fs::remove_file(big).ok();
+        std::fs::remove_file(aside).ok();
     }
 }
