@@ -4022,7 +4022,7 @@ impl<'a> ActionManager<'a> {
     /// wallet password.
     #[cfg(feature = "crypto-wallet")]
     fn cache_wallet_addresses(&self, record: &storage::CryptoSeedRecord, seed: &[u8]) {
-        use crate::crypto::btc::BtcSigner;
+        use crate::crypto::btc::{BtcNetwork, BtcSigner};
         use crate::crypto::eth::EthSigner;
         use crate::crypto::{Chain, ExtendedKey, KeyDerivationType, SuiEd25519Signer};
         let acct = record.default_account;
@@ -4050,11 +4050,19 @@ impl<'a> ActionManager<'a> {
         if let Ok(s) = crate::crypto::sui::mldsa::SuiMlDsa65Signer::derive(seed, acct, 0) {
             entries.push(("sui-mldsa65".to_string(), s.address_string(), hex::encode(&s.public_key()[..])));
         }
-        if let Ok(s) = derive(KeyDerivationType::Secp256k1, &btc_net.bip84_path(acct, 0))
-            .and_then(|k| BtcSigner::new(&k))
-        {
-            if let Ok(a) = s.address_for(btc_net) {
-                entries.push((self.btc_addr_chain(), a, hex::encode(s.public_key())));
+        // The selected network, and once each of the others: Sui reviews
+        // recognise a Bitcoin address of ours on any network.
+        for net in BtcNetwork::all_names().into_iter().filter_map(BtcNetwork::from_name) {
+            let chain = format!("btc-{}", net.name());
+            if net != btc_net && self.get_pref(&Self::addr_pref_key(record, &chain)).is_some() {
+                continue;
+            }
+            if let Ok(s) =
+                derive(KeyDerivationType::Secp256k1, &net.bip84_path(acct, 0)).and_then(|k| BtcSigner::new(&k))
+            {
+                if let Ok(a) = s.address_for(net) {
+                    entries.push((chain, a, hex::encode(s.public_key())));
+                }
             }
         }
         for (chain, addr, pubkey) in entries {
@@ -5102,7 +5110,7 @@ networks.",
             },
             Err(_) => return Outcome::Error("key_derivation".into()),
         };
-        let mut rv = match psbt_mod::review(&p, &keys, network) {
+        let mut rv = match psbt_mod::review(&p, &keys, &self.cached_addresses(&self.btc_addr_chain()), network) {
             Ok(r) => r,
             Err(e) => {
                 let why = match &e {
@@ -5276,7 +5284,12 @@ networks.",
             .chain(self.cached_addresses("sui-mldsa65").iter())
             .filter_map(|a| crate::crypto::sui::transaction::parse_address(a).ok())
             .collect();
-        let own_btc = self.cached_addresses(&self.btc_addr_chain());
+        // Every network: the transaction names its own (a Hashi withdrawal on
+        // mainnet pays a mainnet address whatever network the menu is set to).
+        let own_btc: Vec<String> = crate::crypto::btc::BtcNetwork::all_names()
+            .iter()
+            .flat_map(|n| self.cached_addresses(&format!("btc-{}", n)))
+            .collect();
         let packs = packs::PddbPacks(self);
         let hashi_deposits = self.hashi_deposit_records();
         // Decode first: the sender picks the wallet, and only that wallet's

@@ -49,6 +49,8 @@ const IN_FINAL_SCRIPTWITNESS: u8 = 0x08;
 const IN_CLEARED_ON_FINALIZE: &[u8] =
     &[0x02, 0x03, 0x04, 0x05, 0x06, 0x0a, 0x0b, 0x0c, 0x0d, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18];
 
+/// Same words as the Ethereum / Sui warning (`Badge::RecipientNotSelf`).
+pub const RECIPIENT_NOT_SELF: &str = "Recipient is not your account";
 /// Fee above which the review needs a typed "yes" (0.002 BTC).
 pub const FEE_TYPED_ABOVE: u64 = 200_000;
 
@@ -607,8 +609,15 @@ fn estimate_vsize(p: &Psbt) -> u64 {
     (base * 4 + witness + 3) / 4
 }
 
-/// Check and summarise a PSBT for the account `keys`.
-pub fn review(p: &Psbt, keys: &OurKeys, network: BtcNetwork) -> std::result::Result<PsbtReview, PsbtError> {
+/// Check and summarise a PSBT for the account `keys`. `own` holds the
+/// addresses of the other wallets on this device. An output that pays
+/// neither needs the typed "yes", as on Ethereum and Sui.
+pub fn review(
+    p: &Psbt,
+    keys: &OurKeys,
+    own: &[String],
+    network: BtcNetwork,
+) -> std::result::Result<PsbtReview, PsbtError> {
     let mut inputs = Vec::new();
     let mut to_sign = Vec::new();
     let mut total_in: u64 = 0;
@@ -641,6 +650,7 @@ pub fn review(p: &Psbt, keys: &OurKeys, network: BtcNetwork) -> std::result::Res
     }
     let mut outputs = Vec::new();
     let (mut total_out, mut send, mut change) = (0u64, 0u64, 0u64);
+    let mut to_others = false;
     for (j, o) in p.tx.outputs.iter().enumerate() {
         if o.value > MAX_MONEY {
             return Err(PsbtError::Malformed("output amount over 21M BTC"));
@@ -653,17 +663,23 @@ pub fn review(p: &Psbt, keys: &OurKeys, network: BtcNetwork) -> std::result::Res
         } else {
             send += o.value;
         }
+        let address = script_address(&o.script_pubkey, network);
+        let other_wallet = !is_change && address.as_ref().map_or(false, |a| own.contains(a));
+        to_others |= !is_change && !other_wallet;
         outputs.push(OutputView {
-            address: script_address(&o.script_pubkey, network),
+            address,
             script_hex: hex::encode(&o.script_pubkey),
             value: o.value,
             change: is_change,
             path,
-            label: None,
+            label: other_wallet.then(|| "you (another account)".to_string()),
         });
     }
     let fee = total_in.checked_sub(total_out).ok_or(PsbtError::NegativeFee)?;
     let mut warnings = Vec::new();
+    if to_others {
+        warnings.push(RECIPIENT_NOT_SELF.into());
+    }
     let foreign = inputs.iter().filter(|i| !i.ours).count();
     if foreign > 0 {
         warnings.push(format!("{} input(s) are NOT yours: someone else adds their coins", foreign));
