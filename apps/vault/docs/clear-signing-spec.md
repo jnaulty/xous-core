@@ -376,6 +376,8 @@ Fully decoded
 
 Policy history: from 2026-12-09 to 2026-12-24 `RecipientNotSelf` was informational, so that ordinary sends would not train users to type `yes` by habit. The 2026-12-24 adversarial review showed that draining sends (all but a little of the gas coin; objects the host left unverified) then carried no other badge and needed only yes/no, so it is a warning again. A size limit is not a fix, because a thief can take several smaller amounts. The candidate for easier routine sends is yes/no only for recipients the user has saved on the device (not built).
 
+Bitcoin PSBTs are reviewed by `btc/psbt.rs`, outside this table: any warning there needs typed `yes`, and since 2026-12-26 that includes "Recipient is not your account" for every output that pays neither this wallet nor another wallet on the device. That includes a Hashi deposit address: it is derived from keys that arrive in a display pack, so it is labelled but not exempt.
+
 Setting: pref key `crypto.blind_sign` in `vault.prefs` (values `off` / `on`). Enabling requires the vault password and a warning screen. DECISION D1: persistent (Ledger-style) vs auto-off after one use / 1 hour.
 
 Blind screen (ETH):

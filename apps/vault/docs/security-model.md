@@ -215,6 +215,11 @@ analysis and dudect on the host build, a scan of the RV32 disassembly for
   written by the device.
 - A `WARNING:` line in the body of a review needs a warning badge as well: only
   badges make the device ask for a typed word.
+- Bitcoin PSBTs do not go through `policy.rs`; `btc/psbt.rs` lists its own
+  warnings. A change to the confirmation policy must be made, and tested, in
+  both.
+- A page never ends inside an address or digest, or between a label and its
+  value (`display::paginate`).
 - Every new badge must decide whether it is a warning (forces a typed word)
   or informational. A badge that appears on routine actions must be
   informational, or it trains users to type the word by habit (§3.4, UCA-U1).
@@ -328,8 +333,8 @@ soon / applied too long**.
 
 | ID | Type | Unsafe control action | Hazard | Constraint / mitigation |
 |---|---|---|---|---|
-| UCA-P1 | Provided too often | Asks for a typed word on routine actions, so typing it becomes habit. | H5 | **Open.** Every send to someone else needs typed `yes`. Making it yes/no (2026-12-09) caused UCA-P2 and was reverted on 2026-12-24. Candidate: yes/no only for recipients saved on the device. |
-| UCA-P2 | Not provided | A dangerous transaction gets only Yes/No. | H1, H5 | Every warning badge forces the typed word, including `RecipientNotSelf` on any transfer to someone else. The rule is only as good as the badges: a dangerous transaction that raises none gets Yes/No. Badges added on 2026-12-24: unidentified object leaving, unknown spender, no real minimum in a swap, high Sui gas budget, zero address on plain sends. **Residual:** the device has no prices, so a swap at a bad price with a non-dust minimum raises none. |
+| UCA-P1 | Provided too often | Asks for a typed word on routine actions, so typing it becomes habit. | H5 | **Open.** Every send to someone else needs typed `yes`, on Ethereum, Sui and Bitcoin. Making it yes/no (2026-12-09) caused UCA-P2 and was reverted on 2026-12-24. Candidate: yes/no only for recipients saved on the device. |
+| UCA-P2 | Not provided | A dangerous transaction gets only Yes/No. | H1, H5 | Every warning badge forces the typed word, including `RecipientNotSelf` on any transfer to someone else. Bitcoin PSBTs have their own warning list (`btc/psbt.rs`), which lacked this one until 2026-12-26: a PSBT sending everything away got Yes/No. The rule is only as good as the badges: a dangerous transaction that raises none gets Yes/No. Badges added on 2026-12-24: unidentified object leaving, unknown spender, no real minimum in a swap, high Sui gas budget, zero address on plain sends. **Residual:** the device has no prices, so a swap at a bad price with a non-dust minimum raises none. |
 | UCA-P3 | Provided | A dangerous change uses the same word as a routine warning. | H5 | Account-control changes use their own word (`control`); blind signing uses `blind`. |
 
 **Vault: show / verify address**
