@@ -115,40 +115,104 @@ pub fn wrap_rows(text: &str) -> Vec<String> {
     rows
 }
 
+/// How strongly a row belongs with the one after it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Keep {
+    /// A page may end here.
+    No,
+    /// A label ("To:"): its value should start on the same page.
+    Label,
+    /// The same value goes on (an address, a digest): splitting it over two
+    /// pages makes it easy to miss the end of it.
+    Value,
+}
+
+/// A value of up to this many rows is kept on one page. Longer ones (a
+/// message) are split wherever the page ends.
+const KEEP_ROWS: usize = 6;
+
+/// `wrap_rows`, with whether a page may end after each row.
+fn keep_rows(text: &str) -> Vec<(String, Keep)> {
+    let mut out: Vec<(String, Keep)> = Vec::new();
+    for line in text.lines() {
+        // A value (or anything but a blank line) follows the label before it.
+        if line.is_empty() {
+            if let Some(last) = out.last_mut() {
+                last.1 = Keep::No;
+            }
+        }
+        let mut rows = Vec::new();
+        wrap_line(line, TEXT_WIDTH_PX, &mut rows);
+        let n = rows.len();
+        // Quoted host text never counts as a label.
+        let label = line.ends_with(':') && !line.starts_with(QUOTE_PREFIX);
+        for (i, r) in rows.into_iter().enumerate() {
+            let keep = match i + 1 < n {
+                true if n <= KEEP_ROWS => Keep::Value,
+                false if label => Keep::Label,
+                _ => Keep::No,
+            };
+            out.push((r, keep));
+        }
+    }
+    out
+}
+
+/// Split rows into pages of at most `per_page`, ending a page early (by at
+/// most KEEP_ROWS rows) rather than inside a value or after a label.
+fn split_pages(rows: &[(String, Keep)], per_page: usize) -> Vec<&[(String, Keep)]> {
+    let mut pages = Vec::new();
+    let mut start = 0;
+    while rows.len() - start > per_page {
+        let full = start + per_page;
+        let earliest = full.saturating_sub(KEEP_ROWS).max(start + 1);
+        let end_at = |most: Keep| (earliest..=full).rev().find(|&e| rows[e - 1].1 <= most);
+        // Prefer whole values with their labels, then whole values.
+        let end = end_at(Keep::No).or_else(|| end_at(Keep::Label)).unwrap_or(full);
+        pages.push(&rows[start..end]);
+        start = end;
+    }
+    pages.push(&rows[start..]);
+    pages
+}
+
 /// Split `text` into pages that fit a notification, each headed by
 /// "<title> (i/n)". Every character of `text` appears on some page, and
-/// no row of any page is wider than TEXT_WIDTH_PX.
+/// no row of any page is wider than TEXT_WIDTH_PX. A short value (an
+/// address, a digest) is never split between pages, and a label stays with
+/// its value.
 pub fn paginate(title: &str, text: &str) -> Vec<String> {
-    let mut rows = wrap_rows(text);
-    while rows.last().map(|r| r.is_empty()).unwrap_or(false) {
+    let mut rows = keep_rows(text);
+    while rows.last().map(|r| r.0.is_empty()).unwrap_or(false) {
         rows.pop();
     }
     if rows.is_empty() {
-        rows.push(String::new());
+        rows.push((String::new(), Keep::No));
     }
     let head =
         |i: usize, n: usize| if n > 1 { format!("{} ({}/{})", title, i, n) } else { title.to_string() };
     // A long title takes more than one row; the page count can change the
     // header's width, so settle it (converges in a couple of rounds).
     let mut n = 1;
-    let mut per_page = ROWS_PER_PAGE;
-    for _ in 0..4 {
+    let mut pages;
+    let mut rounds = 0;
+    loop {
         let head_rows = wrap_rows(&head(n, n)).len().max(1);
-        per_page = (ROWS_PER_PAGE + 1).saturating_sub(head_rows).max(1);
-        let pages = (rows.len() + per_page - 1) / per_page;
-        if pages == n {
+        let per_page = (ROWS_PER_PAGE + 1).saturating_sub(head_rows).max(1);
+        pages = split_pages(&rows, per_page);
+        rounds += 1;
+        if pages.len() == n || rounds == 4 {
             break;
         }
-        n = pages;
+        n = pages.len();
     }
-    let chunks: Vec<&[String]> = rows.chunks(per_page).collect();
-    let n = chunks.len();
-    chunks
+    let n = pages.len();
+    pages
         .iter()
         .enumerate()
         .map(|(i, chunk)| {
             let mut page = wrap_rows(&head(i + 1, n)).join("\n");
-            for r in chunk.iter() {
+            for (r, _) in chunk.iter() {
                 page.push('\n');
                 page.push_str(r);
             }
@@ -273,6 +337,38 @@ mod tests {
         let strip = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
         assert_eq!(strip(&joined), strip(&text));
         assert!(pages[0].starts_with("Review (1/"));
+    }
+
+    /// Wherever the page ends, an address stays whole and under its label.
+    #[test]
+    fn test_values_are_not_split_between_pages() {
+        let eth = "0x8ba1f109551bD432803012645Ac136ddd64DBA72";
+        let sui = format!("0x{}", "7".repeat(64));
+        for before in 0..40 {
+            for v in [eth, sui.as_str()] {
+                let text = format!("{}To:\n{}\nValue: 1 ETH\n{}", "x\n".repeat(before), v, "y\n".repeat(20));
+                let pages = paginate("Send", &text);
+                let whole = |p: &String| {
+                    let body: Vec<&str> = p.lines().skip(1).collect();
+                    body.concat().contains(&format!("To:{}", v))
+                };
+                assert_eq!(pages.iter().filter(|p| whole(p)).count(), 1, "{} rows before {}", before, v);
+                assert!(pages.iter().all(|p| p.lines().count() <= ROWS_PER_PAGE + 1));
+            }
+        }
+        // Rows a host controls can waste only part of each page.
+        for host in ["a:\n".repeat(200), format!("{}\n", "z".repeat(150)).repeat(60)] {
+            let rows = wrap_rows(&host).len();
+            let n = paginate("T", &host).len();
+            assert!(n <= rows / (ROWS_PER_PAGE - KEEP_ROWS) + 1, "{} rows on {} pages", rows, n);
+            let after = paginate("T", &format!("{}{}\nend", host, eth));
+            assert!(after.iter().any(|p| p.lines().collect::<String>().contains(eth)));
+        }
+        // Nothing is lost when a value is longer than a page.
+        let long = "k".repeat(2000);
+        let joined: String =
+            paginate("T", &format!("Data:\n{}", long)).iter().flat_map(|p| p.lines().skip(1).map(String::from).collect::<Vec<_>>()).collect();
+        assert_eq!(joined, format!("Data:{}", long));
     }
 
     #[test]
