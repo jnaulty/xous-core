@@ -660,7 +660,8 @@ pub fn sign_message_review(chain: Chain, btc_format: BtcFormat, message: &[u8]) 
         (Chain::Btc, BtcFormat::Bip322) => " (BIP-322)",
         _ => "",
     };
-    out.push_str(&format!("Sign a {} message{}:\n\n", chain.name(), fmt));
+    let a = if chain.name().starts_with('E') { "an" } else { "a" };
+    out.push_str(&format!("Sign {} {} message{}:\n\n", a, chain.name(), fmt));
     if chain == Chain::Eth {
         // The value the computer shows for comparison.
         out.push_str(&format!(
