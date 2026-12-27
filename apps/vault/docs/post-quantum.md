@@ -79,8 +79,10 @@ assumes 100 MHz at 2–4 cycles per instruction.
 - Signing is 4.3 M of setup plus 2.3 M per rejection-loop attempt; the number
   of attempts is random (about 5 on average, no fixed maximum). Expect an
   occasional signature over 1 s. All of it is small next to the 9–18 s unlock.
-- `fips204` keeps everything on the stack: the signing thread needs at least
-  160 KiB of stack (256 KiB to be safe). No heap.
+- `fips204` keeps everything on the stack. No heap.
+- **Corrected 2026-12-27:** the stack column is for `fips204` alone. In the
+  vault, built at opt-level "z", signing needs 258 KiB and overflowed the 256 KiB
+  stack it had (reproduced in Renode). The device stack is now 512 KiB.
 - Code size: about 26 KiB including SHA-3.
 
 ## 5. Sui ML-DSA-65: the format (checked 2026-12-07)
@@ -131,7 +133,7 @@ Device notes:
   digests, hedged signing (TRNG via OsRng) with a self-verify before the
   signature leaves the device. `fips204` 0.5 (pure Rust); vendored in
   `imports/fips204` with one type annotation so it builds for Xous.
-- Signing runs on its own thread: 256 KiB stack on the device, 4 MiB on host
+- Signing runs on its own thread: 512 KiB stack on the device, 4 MiB on host
   builds (the hosted emulator overflowed 256 KiB while signing on x86-64).
 - Receive shows "Sui (post-quantum)"; the address is cached at unlock like the
   others (address-cache key `sui-mldsa65`).

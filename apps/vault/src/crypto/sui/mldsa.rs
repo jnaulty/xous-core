@@ -11,7 +11,7 @@
 //!   bytes from the caller;
 //! - serialized signature = 0x07 || signature (3309) || public key (1952).
 //!
-//! `fips204` keeps its working data on the stack (about 145 KiB to sign), more
+//! `fips204` keeps its working data on the stack (about 260 KiB to sign), more
 //! than a Xous thread has by default, so keygen and signing run on a thread
 //! with `STACK_BYTES` of stack.
 
@@ -34,11 +34,14 @@ pub const SERIALIZED_LEN: usize = 1 + SIGNATURE_LEN + PUBLIC_KEY_LEN;
 /// SLIP-0010 purpose for ML-DSA-65 (reserved in `bip32::PQ_RESERVED_PURPOSE`).
 pub const PURPOSE: u32 = 94;
 pub const COIN_TYPE: u32 = 784;
-/// Stack for the thread that runs keygen and signing. On the device
-/// (RV32, opt-level "s") signing peaks at 145 KiB. Host builds (the hosted
+/// Stack for the thread that runs keygen and signing. On the device (RV32,
+/// vault at opt-level "z") signing needs 258 KiB: frames of 127 (signing
+/// closure), 89 (keygen) and 42 KiB (`expand_a`); deriving an address needs
+/// 197. These depend on inlining, so check them again after changing the
+/// optimization level. Pages take RAM only once touched. Host builds (the hosted
 /// emulator, tests) use more: x86-64 release frames overflow 256 KiB when
 /// signing, and unoptimized builds need several times that.
-pub const STACK_BYTES: usize = if cfg!(target_os = "xous") { 256 * 1024 } else { 4 * 1024 * 1024 };
+pub const STACK_BYTES: usize = if cfg!(target_os = "xous") { 512 * 1024 } else { 4 * 1024 * 1024 };
 
 const MASTER_KEY: &[u8] = b"ML-DSA-65 seed";
 const HARDENED: u32 = 0x8000_0000;
