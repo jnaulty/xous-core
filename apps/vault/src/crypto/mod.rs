@@ -14,6 +14,7 @@
 pub mod addresses;
 pub mod bip32;
 pub mod error;
+mod kdf_memory;
 pub mod secret;
 pub mod seed_encryption;
 #[cfg(test)]

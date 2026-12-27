@@ -23,6 +23,9 @@ pub enum CryptoError {
     /// Decryption failed (wrong password or corrupted data)
     DecryptionError,
 
+    /// Not enough free RAM for the operation
+    OutOfMemory,
+
     /// Invalid network specified
     InvalidNetwork,
 
@@ -68,6 +71,7 @@ impl fmt::Display for CryptoError {
             CryptoError::InvalidKey => write!(f, "Invalid key data"),
             CryptoError::EncryptionError => write!(f, "Encryption failed"),
             CryptoError::DecryptionError => write!(f, "Decryption failed (wrong password or corrupted data)"),
+            CryptoError::OutOfMemory => write!(f, "Not enough free memory. Restart the Precursor and try again"),
             CryptoError::InvalidNetwork => write!(f, "Invalid network specified"),
             CryptoError::InvalidAddress => write!(f, "Invalid address format"),
             CryptoError::DerivationFailed(msg) => write!(f, "Key derivation failed: {}", msg),

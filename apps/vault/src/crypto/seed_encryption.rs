@@ -13,6 +13,7 @@ use rand_core::{OsRng, RngCore};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::crypto::error::{CryptoError, Result};
+use crate::crypto::kdf_memory::KdfMemory;
 
 /// Storage/format version. Bound into the AEAD associated data so it can't be
 /// silently downgraded.
@@ -181,11 +182,12 @@ impl SeedEncryption {
             .build()
             .map_err(|e| CryptoError::Other(format!("Argon2 params error: {:?}", e)))?;
 
+        let mut memory = KdfMemory::new(argon2_params.block_count())?;
         let argon2 = Argon2::new(argon2::Algorithm::Argon2id, Version::V0x13, argon2_params);
 
         let mut key = Zeroizing::new([0u8; 32]);
         argon2
-            .hash_password_into(password, salt, key.as_mut())
+            .hash_password_into_with_memory(password, salt, key.as_mut(), &mut memory)
             .map_err(|e| CryptoError::Other(format!("Argon2 derivation error: {:?}", e)))?;
 
         Ok(key)

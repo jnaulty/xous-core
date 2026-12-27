@@ -652,6 +652,13 @@ impl<'a> ActionManager<'a> {
                     Argon2Params::for_seed_at_rest(), // fits device RAM; see doc comment
                 ) {
                     Ok(enc) => enc,
+                    Err(crate::crypto::CryptoError::OutOfMemory) => {
+                        self.report_err(
+                            &format!("Wallet not saved.\n{}.", crate::crypto::CryptoError::OutOfMemory),
+                            None::<std::io::Error>,
+                        );
+                        return;
+                    }
                     Err(e) => {
                         self.report_err("Encryption failed", Some(e));
                         return;
@@ -1278,7 +1285,7 @@ impl<'a> ActionManager<'a> {
                 let mnemonic_bytes = match SeedEncryption::decrypt(&encrypted_seed, &password) {
                     Ok(bytes) => bytes,
                     Err(e) => {
-                        self.report_err("Failed to decrypt seed (wrong password?)", Some(e));
+                        self.report_unlock_err(e);
                         return;
                     }
                 };
@@ -2392,6 +2399,17 @@ impl<'a> ActionManager<'a> {
         }
     }
 
+    /// Explain a failed `SeedEncryption::decrypt`.
+    #[cfg(feature = "crypto-wallet")]
+    fn report_unlock_err(&self, e: crate::crypto::CryptoError) {
+        match e {
+            crate::crypto::CryptoError::OutOfMemory => {
+                self.report_err(&format!("{}.", e), None::<std::io::Error>)
+            }
+            e => self.report_err("Failed to decrypt seed (wrong password?)", Some(e)),
+        }
+    }
+
     #[cfg(feature = "crypto-wallet")]
     /// Item menu > Receive: the wallet's first address for one coin, grouped
     /// for reading and as a QR code, then its path and public key. Uses the
@@ -3284,7 +3302,7 @@ impl<'a> ActionManager<'a> {
             }
             Err(e) => {
                 log::debug!("***CRYPTO*** Failed to decrypt seed: {:?}", e);
-                self.report_err("Failed to decrypt seed (wrong password?)", Some(e));
+                self.report_unlock_err(e);
                 return;
             }
         };
@@ -3453,7 +3471,7 @@ impl<'a> ActionManager<'a> {
             }
             Err(e) => {
                 log::debug!("***CRYPTO*** Failed to decrypt seed: {:?}", e);
-                self.report_err("Failed to decrypt seed (wrong password?)", Some(e));
+                self.report_unlock_err(e);
                 return;
             }
         };
@@ -3710,7 +3728,7 @@ impl<'a> ActionManager<'a> {
         let decrypted_bytes = match SeedEncryption::decrypt(&encrypted_seed, &password) {
             Ok(bytes) => bytes,
             Err(e) => {
-                self.report_err("Failed to decrypt seed (wrong password?)", Some(e));
+                self.report_unlock_err(e);
                 return;
             }
         };
@@ -3990,7 +4008,11 @@ impl<'a> ActionManager<'a> {
         self.modals.dynamic_notification(Some("Unlocking wallet..."), None).ok();
         let decrypted = SeedEncryption::decrypt(&encrypted_seed, password);
         self.modals.dynamic_notification_close().ok();
-        let decrypted = decrypted.map_err(|_| SeedUnlockError::WrongPassword)?;
+        let decrypted = decrypted.map_err(|e| match e {
+            // Not a wrong password: must not use up a try.
+            crate::crypto::CryptoError::OutOfMemory => SeedUnlockError::Other(e.to_string()),
+            _ => SeedUnlockError::WrongPassword,
+        })?;
         let mnemonic_str = utf8_to_zeroizing(decrypted.as_slice())
             .map_err(|_| SeedUnlockError::Other("Invalid mnemonic encoding".into()))?;
         let secret = crate::crypto::secret::WalletSecret::decode(mnemonic_str.as_str())

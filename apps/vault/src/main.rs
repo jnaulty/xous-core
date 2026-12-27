@@ -285,10 +285,38 @@ pub struct SelectedEntry {
 
 const ERR_TIMEOUT_MS: usize = 5000;
 
+/// The kernel lets a process grow its heap to 512 KiB by default. Wallet
+/// requests (256 KiB of staged data plus its decoded form) and display packs
+/// need more. This only moves the ceiling: RAM is used as the heap grows.
+/// Argon2's buffer is not on the heap, see `crypto::kdf_memory`.
+#[cfg(feature = "crypto-wallet")]
+fn raise_heap_limit() {
+    const HEAP_LIMIT: usize = 4 * 1024 * 1024;
+    let set = |current| {
+        xous::rsyscall(xous::SysCall::AdjustProcessLimit(
+            xous::Limits::HeapMaximum as usize,
+            current,
+            HEAP_LIMIT,
+        ))
+    };
+    // The kernel applies the new limit only if `current` matches; the first
+    // call reads it.
+    let result = match set(0) {
+        Ok(xous::Result::Scalar2(_, current)) if current < HEAP_LIMIT => set(current),
+        other => other,
+    };
+    match result {
+        Ok(xous::Result::Scalar2(_, limit)) => log::info!("heap limit: {}", limit),
+        other => log::error!("couldn't raise the heap limit: {:?}", other),
+    }
+}
+
 fn main() -> ! {
     log_server::init_wait().unwrap();
     log::set_max_level(log::LevelFilter::Info);
     log::info!("my PID is {}", xous::process::id());
+    #[cfg(feature = "crypto-wallet")]
+    raise_heap_limit();
 
     let xns = xous_names::XousNames::new().unwrap();
     let sid = xous::create_server().unwrap();
