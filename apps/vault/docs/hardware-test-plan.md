@@ -20,8 +20,15 @@ copied into RAM at boot.
 
 The wallet adds 2.26 MiB before anything runs. On top of that, each unlock
 allocates a 2 MiB Argon2 buffer (`Argon2Params::for_seed_at_rest`, 2 MiB × 8
-passes on `target_os = "xous"`). Whether the remaining RAM covers all services'
-heaps, the PDDB cache and that buffer can only be seen on the device.
+passes on `target_os = "xous"`).
+
+**Update 2026-12-27, first hardware run:** importing a wallet crashed with
+"memory allocation of 2097152 bytes failed". The cause was not RAM but the
+kernel's default heap limit of 512 KiB per process. The buffer is now mapped
+outside the heap (`crypto/kdf_memory.rs`): claimed up front, refused with an
+error if 256 KiB would not stay free, wiped and returned after each unlock.
+Measured in Renode with vault + snake, a full-size PDDB and no Wi-Fi: 13.1 MiB in
+use when idle, 3.0 MiB free in one block, of which an unlock needs 2.25 MiB.
 
 Largest contributors to the vault's growth (code, from the ELF symbol table):
 
@@ -107,8 +114,8 @@ crash or reboot.
    then the BIP39 passphrase). ⏱ from the last confirmation to the wallet
    list.
    - Expect the master fingerprint `b4e3f5ed`.
-   - This is the first 2 MiB Argon2 allocation. **A crash or reboot here
-     means the device is out of memory.** See §1, "If memory runs out".
+   - This is the first 2 MiB Argon2 allocation. "Not enough free memory" here
+     means RAM is short: report it. See §1, "If memory runs out".
 3. **Unlock** once from the vault (any action that asks for the password).
    ⏱ Expect 9–18 s. Over 30 s is worth reporting.
 4. **Create a 24-word wallet** and pass the backup check. Write down nothing
@@ -134,7 +141,7 @@ crash or reboot.
 13. **Post-quantum Sui account.** Receive > "Sui (post-quantum)" shows an
     address; from the extension, "Add from Precursor" under "Sui,
     post-quantum", then send from it on devnet or testnet. ⏱ The signing
-    step adds 0.3–0.7 s to the unlock. **A crash here means the 256 KiB
+    step adds 0.3–0.7 s to the unlock. **A crash here means the 512 KiB
     signing stack is too small** (see post-quantum.md §4).
 14. **Power-cycle**, unlock again: wallets, packs and cached addresses
     survive.
